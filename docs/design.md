@@ -31,6 +31,9 @@ loop over w-planes: gridding, FFT and w-screen.
 
 If phase 3 misses its target, reassess before continuing.
 
+The CPU backend takes 0.44–0.79 × the time of ducc in the benchmarks, with four threads and the
+w-term.
+
 ## Decisions
 
 **CUDA through `cudarc`, with kernels in CUDA C.** They are compiled at run time and the
@@ -40,6 +43,25 @@ in Rust, but its FFT only supports powers of two, which enlarges a 6160² grid t
 **Callbacks are evaluated once per visibility.** ducc evaluates them once in its initial scan and
 again for each w-plane, eight times in all at an accuracy of 10⁻⁴.
 
+**Tiles hold all w-planes of a visibility.** ducc grids one plane at a time and computes the
+coordinates, phase and kernel of a visibility again for each. Here, a tile keeps a ring of
+planes, so this happens once. Tiles with few visibilities are gridded plane by plane instead,
+from stored samples, because a ring would need more memory than the samples. In a test with
+3.9 × 10⁷ visibilities and an image of 2048², this used 800 MB beyond the input, where ducc
+used 260 MB.
+
+**Tile buffers accept at most 4096 visibilities.** Adding many equal values to one cell in single
+precision loses accuracy. With a point source and 3.9 × 10⁷ visibilities, the error was ten times
+the requested 10⁻⁵ without this limit.
+
+**`fearless_simd` for vector code.** It selects the instruction set at run time and needs no
+`unsafe`.
+
+**Locks for parallel writes to scattered elements.** Tiles, grid columns and the visibilities of
+a block are not contiguous. Writing them without locks needs `unsafe`, and in tests with four
+threads this was only faster when degridding many visibilities per tile, by 6–10 %. `wgrid`
+therefore forbids `unsafe`.
+
 **`rustfft` for the CPU.** On grids of 3080² and 6160² it was 3–44 % faster than ducc's FFT in
 single precision, and between 15 % faster and 20 % slower in double precision.
 
@@ -48,12 +70,14 @@ single precision, and between 15 % faster and 20 % slower in double precision.
 w-towers and A-terms both grid onto small subgrids, multiply in image space, and add the result
 to the main grid. The first release must not rule this out:
 
-- **Correlations.** The number of correlations per visibility is a compile-time parameter, and
-  only one is supported at first. Images are sets of planes.
+- **Correlations.** The CPU backend handles one correlation, and only the inner loops, tiles and
+  transforms depend on that. For A-terms, the number becomes a compile-time parameter, and images
+  become sets of planes.
 - **Reversed baselines.** Moving a visibility to `w ≥ 0` conjugates a scalar. With A-terms it
   also swaps the stations and transposes the 2 × 2 matrix. A single function does this.
-- **Blocks.** Visibilities are grouped by tile and w. The key stores w as a coarse layer plus an
-  offset, for w-towers, and has an optional A-term index.
+- **Blocks.** Visibilities are grouped by tile and w-plane, under a key that is private to the
+  index. For w-towers it can split w into a coarse layer and an offset, and for A-terms it can
+  gain an index.
 - **Kernels.** The gridding method is interchangeable, and the padding of a tile is independent
   of the kernel width, because A-terms widen the kernel.
 - **Normalisation.** The final image correction can include an average beam.
@@ -71,4 +95,6 @@ Other features need only clean boundaries:
 
 ## Known differences from ducc
 
-With division by `n`, a pixel exactly on the horizon is zero. ducc returns infinity.
+- With division by `n`, a pixel exactly on the horizon is zero. ducc returns infinity.
+- ducc skips visibilities that are zero. Here they must be masked or have zero weight, because a
+  plan is made before the visibilities are known.

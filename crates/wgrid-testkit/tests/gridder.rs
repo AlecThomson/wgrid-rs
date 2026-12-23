@@ -1,0 +1,400 @@
+//! Checks the gridder against the direct sums.
+
+use std::error::Error;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use num_complex::{Complex, Complex64};
+use wgrid::{Baselines, ImageGeometry, Planner, Real, WTerm};
+use wgrid_testkit::{Array, Observation, Sample, direct, random_phasors, relative_l2};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const W_TERMS: [WTerm; 3] = [
+    WTerm::Neglect,
+    WTerm::Correct { divide_by_n: false },
+    WTerm::Correct { divide_by_n: true },
+];
+
+const FULL: WTerm = WTerm::Correct { divide_by_n: true };
+
+fn observation() -> Observation {
+    let array = Array {
+        stations: 7,
+        radius: 1.5e3,
+        latitude: -0.5,
+        seed: 1,
+    };
+    array.observe(-0.7, 5, vec![1.0e9, 1.1e9, 1.15e9, 1.4e9])
+}
+
+/// A field of view of about 30 degrees, wide enough for the w-term to matter.
+fn wide_field() -> Result<ImageGeometry, wgrid::Error> {
+    ImageGeometry::new([48, 64], [1.1e-2, 0.9e-2])
+}
+
+trait Narrow: Real + Sample + Into<f64> {
+    fn narrow(value: f64) -> Self;
+}
+
+impl Narrow for f32 {
+    #[expect(clippy::cast_possible_truncation, reason = "rounding is intended")]
+    fn narrow(value: f64) -> Self {
+        value as Self
+    }
+}
+
+impl Narrow for f64 {
+    fn narrow(value: f64) -> Self {
+        value
+    }
+}
+
+fn random_image(geometry: &ImageGeometry) -> Vec<f64> {
+    random_phasors(geometry.pixels(), 3)
+        .iter()
+        .map(|v| v.re)
+        .collect()
+}
+
+/// Inputs and exact results of both transforms.
+struct Reference<'a> {
+    baselines: &'a Baselines<'a>,
+    geometry: &'a ImageGeometry,
+    w_term: WTerm,
+    visibilities: Vec<Complex64>,
+    image: Vec<f64>,
+    gridded: Vec<f64>,
+    degridded: Vec<Complex64>,
+}
+
+impl<'a> Reference<'a> {
+    fn new(baselines: &'a Baselines<'a>, geometry: &'a ImageGeometry, w_term: WTerm) -> Self {
+        let visibilities = random_phasors(baselines.visibilities(), 2);
+        let image = random_image(geometry);
+        Self {
+            baselines,
+            geometry,
+            w_term,
+            gridded: direct::grid(baselines, geometry, w_term, &visibilities),
+            degridded: direct::degrid(baselines, geometry, w_term, &image),
+            visibilities,
+            image,
+        }
+    }
+
+    fn check<T: Narrow>(&self, epsilon: f64) -> TestResult {
+        let plan = Planner::new(self.baselines, self.geometry)
+            .w_term(self.w_term)
+            .epsilon(epsilon)
+            .plan::<T>()?;
+        let visibilities: Vec<Complex<T>> = self
+            .visibilities
+            .iter()
+            .map(|v| Complex::new(T::narrow(v.re), T::narrow(v.im)))
+            .collect();
+        let image: Vec<T> = self.image.iter().map(|&x| T::narrow(x)).collect();
+        let errors = [
+            relative_l2(&plan.grid(&visibilities), &self.gridded),
+            relative_l2(&plan.degrid(&image), &self.degridded),
+        ];
+        assert!(
+            errors.iter().all(|&error| error < epsilon),
+            "{:?}: {errors:?} exceed {epsilon:e}",
+            self.w_term
+        );
+        Ok(())
+    }
+}
+
+/// Checks all treatments of the w-term in both precisions.
+fn check(
+    baselines: &Baselines<'_>,
+    geometry: &ImageGeometry,
+    double: &[f64],
+    single: &[f64],
+) -> TestResult {
+    for w_term in W_TERMS {
+        let reference = Reference::new(baselines, geometry, w_term);
+        double
+            .iter()
+            .try_for_each(|&epsilon| reference.check::<f64>(epsilon))?;
+        single
+            .iter()
+            .try_for_each(|&epsilon| reference.check::<f32>(epsilon))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn reaches_every_accuracy() -> TestResult {
+    let observation = observation();
+    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    let double = [1e-2, 1e-4, 1e-6, 1e-8, 1e-10, 1e-12];
+    let single = [1e-2, 1e-3, 1e-4, 1e-5, 3e-6];
+    check(&baselines, &wide_field()?, &double, &single)
+}
+
+#[test]
+fn handles_shifted_images() -> TestResult {
+    let observation = observation();
+    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    for centre in [[0.1, -0.25], [-0.6, 0.55]] {
+        let geometry = wide_field()?.with_centre(centre)?;
+        check(&baselines, &geometry, &[1e-10], &[1e-4])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn handles_pixels_on_and_beyond_the_horizon() -> TestResult {
+    let observation = observation();
+    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    let geometry = ImageGeometry::new([48, 64], [0.05, 0.05])?;
+    check(&baselines, &geometry, &[1e-10], &[])
+}
+
+#[test]
+fn handles_flips() -> TestResult {
+    let observation = observation();
+    let geometry = wide_field()?.with_centre([0.1, -0.25])?;
+    for flips in [
+        [true, false, false],
+        [false, true, false],
+        [false, false, true],
+    ] {
+        let baselines =
+            Baselines::uniform(&observation.uvw, &observation.frequencies)?.with_flips(flips);
+        check(&baselines, &geometry, &[1e-10], &[])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn handles_ragged_channels() -> TestResult {
+    let observation = observation();
+    let band_of_row: Vec<usize> = (0..observation.uvw.len()).map(|row| row % 3).collect();
+    let frequencies = [1.2e9, 1.0e9, 1.1e9, 1.3e9, 1.05e9, 1.25e9];
+    let baselines = Baselines::ragged(&observation.uvw, &band_of_row, &[1, 3, 2], &frequencies)?;
+    check(&baselines, &wide_field()?, &[1e-10], &[])
+}
+
+/// Coverage that is narrow along u or v selects between the two storage orders.
+#[test]
+fn handles_elongated_coverage() -> TestResult {
+    let observation = observation();
+    let geometry = ImageGeometry::new([72, 40], [0.9e-2, 1.2e-2])?;
+    for axis in [0, 1] {
+        let mut uvw = observation.uvw.clone();
+        for coordinates in &mut uvw {
+            coordinates[axis] *= 0.02;
+        }
+        let baselines = Baselines::uniform(&uvw, &observation.frequencies)?;
+        check(&baselines, &geometry, &[1e-10], &[])?;
+    }
+    Ok(())
+}
+
+/// Many visibilities per tile exercise dense blocks and tiles shared between threads.
+#[test]
+fn handles_dense_coverage() -> TestResult {
+    let array = Array {
+        stations: 9,
+        radius: 60.0,
+        latitude: -0.5,
+        seed: 4,
+    };
+    let frequencies = (0..64).map(|i| 1.0e9 + 5e6 * f64::from(i)).collect();
+    let observation = array.observe(-0.2, 20, frequencies);
+    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    let geometry = ImageGeometry::new([24, 28], [2.2e-2, 1.8e-2])?;
+    check(&baselines, &geometry, &[1e-9], &[1e-4])
+}
+
+/// Without precautions, adding many equal values to one cell loses accuracy.
+#[test]
+fn keeps_single_precision_for_coherent_sums() -> TestResult {
+    let array = Array {
+        stations: 20,
+        radius: 5.0,
+        latitude: -0.5,
+        seed: 8,
+    };
+    let frequencies = (0..256).map(|i| 1.0e9 + 1e5 * f64::from(i)).collect();
+    let observation = array.observe(-0.2, 20, frequencies);
+    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    let geometry = ImageGeometry::new([8, 8], [1e-3, 1e-3])?;
+    let ones = vec![Complex64::ONE; baselines.visibilities()];
+    let expected = direct::grid(&baselines, &geometry, FULL, &ones);
+    let mut image = vec![0.0_f32; geometry.pixels()];
+    Planner::new(&baselines, &geometry)
+        .w_term(FULL)
+        .epsilon(3e-6)
+        .plan()?
+        .grid_into(|_| Complex::ONE, &mut image);
+    let error = relative_l2(&image, &expected);
+    assert!(error < 3e-6, "{error:e}");
+    Ok(())
+}
+
+/// Baselines beyond the grid's extent alias, as they do in the direct sums.
+#[test]
+fn handles_undersampled_images() -> TestResult {
+    let observation = observation();
+    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    let geometry = ImageGeometry::new([2, 6], [3e-2, 2e-2])?;
+    check(&baselines, &geometry, &[1e-10], &[])
+}
+
+#[test]
+fn applies_weights_and_masks() -> TestResult {
+    let observation = observation();
+    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    let geometry = wide_field()?;
+    let count = baselines.visibilities();
+    let mask: Vec<bool> = (0..count).map(|i| i % 5 != 1).collect();
+    let weights: Vec<f64> = (0..count).map(|i| (i % 4) as f64).collect();
+    let combined: Vec<f64> = weights
+        .iter()
+        .zip(&mask)
+        .map(|(&weight, &keep)| if keep { weight } else { 0.0 })
+        .collect();
+    let plan = Planner::new(&baselines, &geometry)
+        .w_term(FULL)
+        .epsilon(1e-10)
+        .mask(&mask)
+        .plan_weighted(&weights)?;
+
+    let mut visibilities = random_phasors(count, 7);
+    let weighted: Vec<Complex64> = visibilities
+        .iter()
+        .zip(&combined)
+        .map(|(v, w)| v * w)
+        .collect();
+    // Values that are masked must not be used, whatever they are.
+    for (visibility, keep) in visibilities.iter_mut().zip(&mask) {
+        if !keep {
+            *visibility = Complex64::new(f64::NAN, f64::INFINITY);
+        }
+    }
+    let expected = direct::grid(&baselines, &geometry, FULL, &weighted);
+    assert!(relative_l2(&plan.grid(&visibilities), &expected) < 1e-10);
+
+    let image = random_image(&geometry);
+    let expected: Vec<Complex64> = direct::degrid(&baselines, &geometry, FULL, &image)
+        .iter()
+        .zip(&combined)
+        .map(|(v, w)| v * w)
+        .collect();
+    let actual = plan.degrid(&image);
+    assert!(relative_l2(&actual, &expected) < 1e-10);
+    assert!(
+        actual
+            .iter()
+            .zip(&combined)
+            .all(|(v, &w)| w != 0.0 || *v == Complex64::ZERO)
+    );
+    Ok(())
+}
+
+#[test]
+fn gridding_and_degridding_are_adjoint() -> TestResult {
+    let observation = observation();
+    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    let geometry = wide_field()?.with_centre([0.1, 0.2])?;
+    let visibilities = random_phasors(baselines.visibilities(), 4);
+    let image = random_image(&geometry);
+    for w_term in W_TERMS {
+        // The identity holds to machine precision, not just to the requested accuracy.
+        let plan = Planner::new(&baselines, &geometry)
+            .w_term(w_term)
+            .epsilon(1e-3)
+            .plan()?;
+        let in_image: f64 = plan
+            .grid(&visibilities)
+            .iter()
+            .zip(&image)
+            .map(|(a, b)| a * b)
+            .sum();
+        let in_visibilities: f64 = plan
+            .degrid(&image)
+            .iter()
+            .zip(&visibilities)
+            .map(|(a, b)| (a.conj() * b).re)
+            .sum();
+        assert!(
+            (in_image / in_visibilities - 1.0).abs() < 1e-11,
+            "{w_term:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn calls_the_visibility_function_once() -> TestResult {
+    let observation = observation();
+    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    let visibilities = random_phasors(baselines.visibilities(), 5);
+    let mask: Vec<bool> = (0..visibilities.len()).map(|i| i % 3 != 0).collect();
+    let geometry = wide_field()?;
+    let plan = Planner::new(&baselines, &geometry).mask(&mask).plan()?;
+    let calls: Vec<AtomicU8> = visibilities.iter().map(|_| AtomicU8::new(0)).collect();
+    // Previous contents must not matter.
+    let mut image = vec![f64::NAN; geometry.pixels()];
+    let visibility = |index: usize| {
+        calls[index].fetch_add(1, Ordering::Relaxed);
+        visibilities[index]
+    };
+    plan.grid_into(visibility, &mut image);
+    assert!(relative_l2(&image, &plan.grid(&visibilities)) < 1e-12);
+    for (calls, &keep) in calls.iter().zip(&mask) {
+        assert_eq!(calls.load(Ordering::Relaxed), u8::from(keep));
+    }
+    Ok(())
+}
+
+#[test]
+fn accepts_empty_selections() -> TestResult {
+    let geometry = wide_field()?;
+    let baselines = Baselines::uniform(&[], &[1e9])?;
+    let plan = Planner::new(&baselines, &geometry).plan::<f32>()?;
+    assert!(plan.grid(&[]).iter().all(|&x| x == 0.0));
+    assert_eq!(plan.degrid(&vec![1.0; geometry.pixels()]), []);
+
+    let observation = observation();
+    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    let mask = vec![false; baselines.visibilities()];
+    let plan = Planner::new(&baselines, &geometry)
+        .mask(&mask)
+        .plan::<f64>()?;
+    let visibilities = plan.degrid(&vec![1.0; geometry.pixels()]);
+    assert!(visibilities.iter().all(|&v| v == Complex64::ZERO));
+    Ok(())
+}
+
+#[test]
+fn rejects_impossible_requests() -> TestResult {
+    let observation = observation();
+    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    let geometry = wide_field()?;
+    let planner = Planner::new(&baselines, &geometry);
+    assert!(matches!(
+        planner.clone().epsilon(1e-9).plan::<f32>(),
+        Err(wgrid::Error::Accuracy { .. })
+    ));
+    assert!(matches!(
+        planner.clone().mask(&[true]).plan::<f32>(),
+        Err(wgrid::Error::SelectionLength { actual: 1, .. })
+    ));
+    assert!(matches!(
+        planner.plan_weighted(&[1.0_f32]),
+        Err(wgrid::Error::SelectionLength { actual: 1, .. })
+    ));
+    let coarse = ImageGeometry::new([48, 64], [1e6, 1e6])?;
+    assert!(matches!(
+        Planner::new(&baselines, &coarse)
+            .w_term(WTerm::Neglect)
+            .plan::<f32>(),
+        Err(wgrid::Error::Undersampled)
+    ));
+    Ok(())
+}

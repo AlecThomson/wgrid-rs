@@ -13,6 +13,7 @@ pub const SPEED_OF_LIGHT: f64 = 299_792_458.0;
 pub struct Baselines<'a> {
     uvw: &'a [[f64; 3]],
     frequencies: &'a [f64],
+    signs: [f64; 3],
     layout: Layout<'a>,
 }
 
@@ -45,6 +46,7 @@ impl<'a> Baselines<'a> {
         Ok(Self {
             uvw,
             frequencies,
+            signs: [1.0; 3],
             layout: Layout::Uniform,
         })
     }
@@ -93,6 +95,7 @@ impl<'a> Baselines<'a> {
         Ok(Self {
             uvw,
             frequencies,
+            signs: [1.0; 3],
             layout: Layout::Ragged {
                 band_of_row,
                 band_offsets,
@@ -101,10 +104,23 @@ impl<'a> Baselines<'a> {
         })
     }
 
-    /// Baseline coordinates in metres.
+    /// Negates u, v or w wherever `flips` is true, for data with other sign conventions.
     #[must_use]
-    pub const fn uvw(&self) -> &'a [[f64; 3]] {
-        self.uvw
+    pub fn with_flips(self, flips: [bool; 3]) -> Self {
+        let signs = flips.map(|flip| if flip { -1.0 } else { 1.0 });
+        Self { signs, ..self }
+    }
+
+    /// Baseline coordinates of `row` in metres, after any flips.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `row` is out of range.
+    #[must_use]
+    #[inline]
+    pub fn uvw(&self, row: usize) -> [f64; 3] {
+        let uvw = &self.uvw[row];
+        std::array::from_fn(|axis| self.signs[axis] * uvw[axis])
     }
 
     /// Number of rows.
@@ -230,6 +246,18 @@ mod tests {
         assert_eq!(baselines.visibility_range(0), 0..3);
         assert_eq!(baselines.visibility_range(1), 3..4);
         assert_eq!(baselines.visibility_range(2), 4..7);
+    }
+
+    #[test]
+    fn flips_negate_coordinates() {
+        let baselines = Baselines::uniform(&UVW, &[1e9])
+            .expect("valid baselines")
+            .with_flips([false, true, true]);
+        let difference: f64 = (baselines.uvw(1).iter())
+            .zip([4.0, -5.0, -6.0])
+            .map(|(actual, expected)| (actual - expected).abs())
+            .sum();
+        assert!(difference < 1e-15);
     }
 
     #[test]

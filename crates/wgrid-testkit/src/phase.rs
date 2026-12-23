@@ -49,7 +49,7 @@ pub(crate) fn channels(
     baselines: &Baselines<'_>,
     row: usize,
 ) -> impl Iterator<Item = (usize, [f64; 3])> {
-    let uvw = baselines.uvw()[row];
+    let uvw = baselines.uvw(row);
     let frequencies = baselines.band(baselines.band_of_row(row));
     baselines
         .visibility_range(row)

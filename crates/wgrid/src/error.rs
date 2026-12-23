@@ -46,6 +46,32 @@ pub enum Error {
         bands: usize,
     },
 
+    /// No kernel reaches the requested accuracy at this precision and oversampling.
+    #[error("accuracy {requested:e} is out of reach, the best available is {reachable:e}")]
+    Accuracy {
+        /// Relative accuracy asked for.
+        requested: f64,
+        /// Best relative accuracy within the permitted oversampling.
+        reachable: f64,
+    },
+
+    /// Weights and masks need one entry per visibility.
+    #[error("{actual} weights or mask entries for {expected} visibilities")]
+    SelectionLength {
+        /// Number of visibilities.
+        expected: usize,
+        /// Number of entries supplied.
+        actual: usize,
+    },
+
+    /// A baseline is too long for the pixel size.
+    #[error("the pixels are too large for the longest baseline")]
+    Undersampled,
+
+    /// The problem needs more rows, channels or w-planes than can be indexed.
+    #[error("too many {0} to index")]
+    TooLarge(&'static str),
+
     /// A row refers to a band that does not exist.
     #[error("row {row} refers to missing band {band}")]
     UnknownBand {

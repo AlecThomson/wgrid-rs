@@ -1,4 +1,5 @@
-//! Times ducc on simulated observations. These are the numbers to match.
+//! Times the gridder and ducc on simulated observations. The gridder includes making its plan,
+//! which ducc does in every call.
 
 #![expect(
     clippy::significant_drop_tightening,
@@ -11,7 +12,7 @@ use std::hint::black_box;
 use criterion::{BenchmarkId, Criterion, SamplingMode, Throughput};
 use ducc::{Ducc, Precision};
 use num_complex::Complex;
-use wgrid::{Baselines, WTerm};
+use wgrid::{Baselines, Planner, Real, WTerm};
 use wgrid_testkit::Array;
 
 struct Workload {
@@ -20,7 +21,7 @@ struct Workload {
     epsilon: f64,
 }
 
-fn bench<T: Precision>(
+fn bench<T: Precision + Real>(
     criterion: &mut Criterion,
     name: &str,
     one: T,
@@ -53,10 +54,23 @@ fn bench<T: Precision>(
         let image = ducc.grid(&baselines, &geometry, w_term, &visibilities)?;
 
         group.throughput(Throughput::Elements(baselines.visibilities() as u64));
-        group.bench_function(BenchmarkId::new("grid", size), |bencher| {
+        let planner = Planner::new(&baselines, &geometry)
+            .w_term(w_term)
+            .epsilon(epsilon);
+        group.bench_function(BenchmarkId::new("wgrid/grid", size), |bencher| {
+            bencher.iter(|| {
+                planner
+                    .plan()
+                    .map(|plan| plan.grid(black_box(&visibilities)))
+            });
+        });
+        group.bench_function(BenchmarkId::new("wgrid/degrid", size), |bencher| {
+            bencher.iter(|| planner.plan().map(|plan| plan.degrid(black_box(&image))));
+        });
+        group.bench_function(BenchmarkId::new("ducc/grid", size), |bencher| {
             bencher.iter(|| ducc.grid(&baselines, &geometry, w_term, black_box(&visibilities)));
         });
-        group.bench_function(BenchmarkId::new("degrid", size), |bencher| {
+        group.bench_function(BenchmarkId::new("ducc/degrid", size), |bencher| {
             bencher.iter(|| ducc.degrid(&baselines, &geometry, w_term, black_box(&image)));
         });
     }
@@ -83,8 +97,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         times: 10,
         epsilon: 1e-10,
     }];
-    bench(&mut criterion, "ducc/f32", 1.0_f32, &single)?;
-    bench(&mut criterion, "ducc/f64", 1.0_f64, &double)?;
+    bench(&mut criterion, "f32", 1.0_f32, &single)?;
+    bench(&mut criterion, "f64", 1.0_f64, &double)?;
     criterion.final_summary();
     Ok(())
 }
