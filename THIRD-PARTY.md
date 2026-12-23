@@ -1,0 +1,19 @@
+# Third-party code
+
+## ducc0
+
+- Source: <https://gitlab.mpcdf.mpg.de/mtr/ducc>, included as the submodule `crates/ducc/vendor`
+- Copyright: Max-Planck-Society, Peter Bell, Philipp Arras, Ignace Bogaert, Albert M. W. Yau,
+  Matteo Frigo, Massachusetts Institute of Technology
+- Licence: GPL-2.0-or-later, see `crates/ducc/vendor/LICENSE`. The FFT and its dependencies may
+  alternatively be used under BSD-3-Clause, whose text is in their file headers.
+
+Only the tests and benchmarks link to ducc0. `wgrid` contains no code from it so far. Files that
+are ported from it later must keep its copyright notice.
+
+## Rust dependencies
+
+Cargo downloads these, so their code and licence texts are not part of this repository.
+`deny.toml` lists the permitted licences, and CI checks every dependency against it.
+
+Binary releases do contain them, and must ship with their licence texts.
