@@ -161,6 +161,14 @@ fn handles_ragged_channels() -> TestResult {
     check(&baselines, &wide_field()?, &[1e-10], &[])
 }
 
+#[test]
+fn handles_descending_channels() -> TestResult {
+    let mut observation = observation();
+    observation.frequencies.reverse();
+    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    check(&baselines, &wide_field()?, &[1e-10], &[1e-4])
+}
+
 /// Coverage that is narrow along u or v selects between the two storage orders.
 #[test]
 fn handles_elongated_coverage() -> TestResult {

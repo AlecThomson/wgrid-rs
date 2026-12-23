@@ -42,7 +42,7 @@ impl<'a> Baselines<'a> {
     /// # Errors
     ///
     /// Fails if a coordinate is not finite, or if the frequencies are not positive, finite and
-    /// ascending.
+    /// sorted in either direction.
     pub fn uniform(
         uvw: impl Into<Cow<'a, [[f64; 3]]>>,
         frequencies: impl Into<Cow<'a, [f64]>>,
@@ -212,7 +212,8 @@ fn check_uvw(uvw: &[[f64; 3]]) -> Result<(), Error> {
 }
 
 fn check_band(band: usize, frequencies: &[f64]) -> Result<(), Error> {
-    let valid = frequencies.iter().all(|f| f.is_finite() && *f > 0.0) && frequencies.is_sorted();
+    let sorted = frequencies.is_sorted() || frequencies.is_sorted_by(|a, b| a >= b);
+    let valid = sorted && frequencies.iter().all(|f| f.is_finite() && *f > 0.0);
     if valid {
         Ok(())
     } else {
@@ -275,7 +276,7 @@ mod tests {
             error(Baselines::uniform(&[[0.0; 3], [f64::NAN; 3]], &[1e9])),
             Error::Uvw { row: 1 }
         );
-        for frequencies in [&[2e9, 1e9][..], &[0.0], &[f64::NAN], &[-1e9, 1e9]] {
+        for frequencies in [&[1e9, 3e9, 2e9][..], &[0.0], &[f64::NAN], &[-1e9, 1e9]] {
             assert_eq!(
                 error(Baselines::uniform(&UVW, frequencies)),
                 Error::Frequencies { band: 0 }

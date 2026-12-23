@@ -27,7 +27,7 @@ void check(bool passed, const std::string &name) {
 // Coordinates, weights and mask of visibilities whose rows differ in their channels.
 struct Observation {
   std::vector<double> uvw;
-  std::vector<double> frequencies{1.0e8, 1.1e8, 1.4e8, 0.9e8, 1.2e8};
+  std::vector<double> frequencies{1.0e8, 1.1e8, 1.4e8, 1.2e8, 0.9e8};
   std::vector<std::size_t> band_sizes{3, 2};
   std::vector<std::size_t> band_of_row;
   // Frequency and row of each visibility.

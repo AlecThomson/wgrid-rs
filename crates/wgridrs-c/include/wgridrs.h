@@ -36,7 +36,7 @@ typedef struct {
   const double *uvw;
   size_t rows;
 
-  /* Channel frequencies in Hz, ascending. */
+  /* Channel frequencies in Hz, sorted in either direction. */
   const double *frequencies;
   size_t channels;
 
