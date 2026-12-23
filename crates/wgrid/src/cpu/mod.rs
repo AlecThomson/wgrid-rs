@@ -17,6 +17,8 @@ use crate::layout::{Axis, Layout, RowFrame};
 use crate::shared::Chunks;
 
 mod kernels;
+#[cfg(feature = "subgrid-prototype")]
+pub mod subgrid;
 mod tile;
 mod transform;
 

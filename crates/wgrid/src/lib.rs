@@ -29,6 +29,9 @@ mod real;
 mod shared;
 
 pub use baselines::{Baselines, SPEED_OF_LIGHT};
+#[cfg(feature = "subgrid-prototype")]
+#[doc(hidden)]
+pub use cpu::subgrid;
 pub use error::Error;
 pub use image::{ImageGeometry, WTerm, n_minus_one};
 pub use plan::{Plan, Planner};

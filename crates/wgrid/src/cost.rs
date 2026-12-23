@@ -126,7 +126,7 @@ pub(crate) fn cheapest(workload: &Workload, kernels: &[Parameters]) -> Choice {
 }
 
 /// Smallest number that is not below `n` and has no prime factors above 11.
-fn smooth_at_least(mut n: usize) -> usize {
+pub(crate) fn smooth_at_least(mut n: usize) -> usize {
     let is_smooth = |n: usize| {
         let rest = [2, 3, 5, 7, 11].iter().fold(n, |mut rest, factor| {
             while rest % factor == 0 {

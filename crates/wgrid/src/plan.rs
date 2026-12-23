@@ -284,7 +284,7 @@ impl<T: Real> Plan<'_, T> {
         }
     }
 
-    fn engine(&self) -> Option<Engine<'_, T>> {
+    pub(crate) fn engine(&self) -> Option<Engine<'_, T>> {
         self.work.as_ref().map(|work| {
             Engine::new(
                 self.baselines,
