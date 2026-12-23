@@ -11,16 +11,16 @@ use rustfft::FftDirection;
 use crate::Real;
 use crate::baselines::Baselines;
 use crate::image::n_minus_one;
-use crate::index::{Index, Span, split_cell};
+use crate::index::{Index, Span, TILE, split_cell};
 use crate::kernel::{Correction, Parameters, Polynomials};
 use crate::layout::{Axis, Layout, RowFrame};
-use crate::shared::Scattered;
+use crate::shared::Chunks;
 
 mod kernels;
 mod tile;
 mod transform;
 
-use tile::{Bands, Column, Entries, Sample, Scratch};
+use tile::{Column, Entries, Sample, Scratch};
 use transform::Transform;
 
 /// Appends the visibilities with the given indices.
@@ -31,6 +31,9 @@ pub(crate) type Source<'s, T> = dyn Fn(Range<usize>, &mut Vec<Complex<T>>) + Syn
 /// This spreads crowded tiles over the threads. It also bounds the rounding error in single
 /// precision, which grows with the number of values added to the same cell.
 const MAX_BLOCK: usize = 4096;
+
+/// Number of consecutive visibilities that share a lock when they are written.
+const OUTPUT_CHUNK: usize = 1024;
 
 /// Grids and degrids on the CPU, using the current `rayon` thread pool.
 #[derive(Debug)]
@@ -75,7 +78,7 @@ impl<'p, T: Real> Engine<'p, T> {
         self.with_internal_order(image, |image| {
             for plane in 0..self.layout.plane_count() {
                 self.activate(&mut active, plane);
-                let bands = Bands::new(&mut grid, columns.cells);
+                let bands = Chunks::new(&mut grid, TILE * columns.cells);
                 active.par_iter_mut().for_each_init(
                     || Scratch::new(self.layout.support),
                     |scratch, column| column.grid(self, source, plane, scratch, &bands),
@@ -104,7 +107,7 @@ impl<'p, T: Real> Engine<'p, T> {
         self.correct(&mut image);
         let mut grid = vec![Complex::ZERO; rows.cells * columns.cells];
         let mut active = Vec::new();
-        let sink = Scattered::new(visibilities);
+        let sink = Chunks::new(visibilities, OUTPUT_CHUNK);
         for plane in 0..self.layout.plane_count() {
             self.activate(&mut active, plane);
             let occupied = self.occupied_rows(&active);
@@ -230,31 +233,34 @@ impl<'p, T: Real> Engine<'p, T> {
     }
 
     /// Stores the visibilities of `entries`, whose samples have been interpolated.
-    fn finish(
-        &self,
-        entries: Entries<'_>,
-        samples: &[Sample<T>],
-        sink: &Scattered<'_, Complex<T>>,
-    ) {
+    fn finish(&self, entries: Entries<'_>, samples: &[Sample<T>], sink: &Chunks<'_, Complex<T>>) {
         let mut samples = samples.iter();
         for (_, span) in entries {
             let row = span.row as usize;
             let offset = self.baselines.visibility_range(row).start;
             let frequencies = self.baselines.band(self.baselines.band_of_row(row));
             let frame = self.layout.frame(self.baselines.uvw(row));
-            for (channel, sample) in span.channels().zip(&mut samples) {
-                let mut value = sample.value;
-                if self.layout.has_phase() {
-                    value *= T::phasor(-Layout::phase(&frame, frequencies[channel]));
+            let mut channels = span.channels();
+            while !channels.is_empty() {
+                let chunk = (offset + channels.start) / sink.size();
+                let start = chunk * sink.size();
+                let end = channels.end.min(start + sink.size() - offset);
+                let mut output = sink.lock(chunk);
+                let values = &mut output[offset + channels.start - start..offset + end - start];
+                for ((output, channel), sample) in
+                    values.iter_mut().zip(channels.start..).zip(&mut samples)
+                {
+                    let mut value = sample.value;
+                    if self.layout.has_phase() {
+                        value *= T::phasor(-Layout::phase(&frame, frequencies[channel]));
+                    }
+                    if let Some(weights) = self.weights {
+                        value *= weights[offset + channel];
+                    }
+                    *output = conjugate_if(value, frame.conjugate);
                 }
-                if let Some(weights) = self.weights {
-                    value *= weights[offset + channel];
-                }
-                #[expect(unsafe_code, reason = "blocks are scattered over the visibilities")]
-                // SAFETY: each visibility belongs to exactly one block.
-                unsafe {
-                    sink.write(offset + channel, conjugate_if(value, frame.conjugate));
-                }
+                drop(output);
+                channels.start = end;
             }
         }
     }

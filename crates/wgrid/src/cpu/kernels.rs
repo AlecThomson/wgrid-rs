@@ -105,15 +105,14 @@ fn grid_simd<S: Simd, T: Real, const W: usize>(
                 *product = value * column * weights.planes[plane];
             }
             let tile = &mut slots[slot..slot + slot_len];
-            for row in 0..W {
+            for (row, &weight) in weights.rows[..W].iter().enumerate() {
+                let weight = T::Vector::<S>::splat(simd, weight);
                 let start =
                     (usize::from(sample.cell[0]) + row) * STRIDE + 2 * usize::from(sample.cell[1]);
-                let cells = &mut tile[start..start + count * lanes];
-                for (cells, &product) in cells.chunks_exact_mut(lanes).zip(&products) {
+                let cells = tile[start..start + count * lanes].chunks_exact_mut(lanes);
+                for (cells, &product) in cells.zip(&products) {
                     let sum = T::Vector::<S>::from_slice(simd, cells);
-                    product
-                        .mul_add(T::Vector::<S>::splat(simd, weights.rows[row]), sum)
-                        .store_slice(cells);
+                    product.mul_add(weight, sum).store_slice(cells);
                 }
             }
             slot = if slot + slot_len == slots.len() {
@@ -150,10 +149,10 @@ fn degrid_simd<S: Simd, T: Real, const W: usize>(
         for plane in kernel_planes.clone() {
             let mut sums = [zero; MAX_VECTORS];
             let tile = &slots[slot..slot + slot_len];
-            for row in 0..W {
+            for (row, &weight) in weights.rows[..W].iter().enumerate() {
+                let weight = T::Vector::<S>::splat(simd, weight);
                 let start =
                     (usize::from(sample.cell[0]) + row) * STRIDE + 2 * usize::from(sample.cell[1]);
-                let weight = T::Vector::<S>::splat(simd, weights.rows[row]);
                 let cells = tile[start..start + count * lanes].chunks_exact(lanes);
                 for (sum, cells) in sums.iter_mut().zip(cells) {
                     *sum = T::Vector::<S>::from_slice(simd, cells).mul_add(weight, *sum);

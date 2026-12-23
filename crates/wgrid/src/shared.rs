@@ -1,44 +1,36 @@
-//! Parallel writes to disjoint elements of a slice.
+//! Parallel writes to scattered parts of a slice.
 
-#![expect(
-    unsafe_code,
-    reason = "the borrow checker cannot express strided access"
-)]
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use std::marker::PhantomData;
-
-/// A slice that several threads may write to, provided they never touch the same element.
+/// A slice divided into chunks with a lock each.
 ///
-/// Slices can only be split into contiguous parts, but grid columns and the visibilities of a
-/// block are scattered.
+/// Grid columns, tiles and the visibilities of a block are not contiguous, so that threads
+/// cannot simply be given separate parts of a slice.
 #[derive(Debug)]
-pub(crate) struct Scattered<'a, T> {
-    start: *mut T,
-    len: usize,
-    slice: PhantomData<&'a mut [T]>,
+pub(crate) struct Chunks<'a, T> {
+    locks: Vec<Mutex<&'a mut [T]>>,
+    size: usize,
 }
 
-// SAFETY: the caller of `write` guarantees that no two threads access the same element.
-unsafe impl<T: Send> Sync for Scattered<'_, T> {}
-
-impl<'a, T: Copy> Scattered<'a, T> {
-    pub(crate) const fn new(slice: &'a mut [T]) -> Self {
+impl<'a, T> Chunks<'a, T> {
+    /// Divides `slice` into chunks of `size` elements. The last one may be shorter.
+    pub(crate) fn new(slice: &'a mut [T], size: usize) -> Self {
         Self {
-            start: slice.as_mut_ptr(),
-            len: slice.len(),
-            slice: PhantomData,
+            locks: slice.chunks_mut(size).map(Mutex::new).collect(),
+            size,
         }
     }
 
-    /// Stores `value` at `index`.
-    ///
-    /// # Safety
-    ///
-    /// No other thread may write to `index` while `self` is shared.
-    #[inline(always)]
-    pub(crate) unsafe fn write(&self, index: usize, value: T) {
-        assert!(index < self.len, "index {index} out of range");
-        // SAFETY: the index is in range, and the caller rules out data races.
-        unsafe { self.start.add(index).write(value) };
+    /// Number of elements per chunk.
+    pub(crate) const fn size(&self) -> usize {
+        self.size
+    }
+
+    /// Locks a chunk. A thread must not hold more than one, to rule out deadlocks.
+    pub(crate) fn lock(&self, chunk: usize) -> MutexGuard<'_, &'a mut [T]> {
+        // The elements are plain numbers, which a panic elsewhere cannot corrupt.
+        self.locks[chunk]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }

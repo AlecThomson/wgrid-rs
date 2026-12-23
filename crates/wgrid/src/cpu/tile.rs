@@ -2,7 +2,6 @@
 
 use std::collections::VecDeque;
 use std::ops::Range;
-use std::sync::{Mutex, PoisonError};
 
 use fearless_simd::Level;
 use num_complex::Complex;
@@ -11,7 +10,8 @@ use super::{Engine, Source, kernels};
 use crate::Real;
 use crate::index::{Key, Span, TILE, tile_origin};
 use crate::kernel::MAX_SUPPORT;
-use crate::shared::Scattered;
+use crate::layout::Layout;
+use crate::shared::Chunks;
 
 /// Distance between tile rows in units of `T`.
 ///
@@ -164,7 +164,7 @@ impl<'p, T: Real> Column<'p, T> {
         source: &Source<'_, T>,
         plane: usize,
         scratch: &mut Scratch<T>,
-        bands: &Bands<'_, T>,
+        grid: &Chunks<'_, Complex<T>>,
     ) {
         if let Some(entries) = self.admit(engine) {
             for (_, span) in entries {
@@ -197,7 +197,7 @@ impl<'p, T: Real> Column<'p, T> {
             );
         }
         let tile = slot(&mut self.ring, &mut scratch.slot, plane, engine);
-        bands.drain(engine.level, tile, self.tile);
+        drain(engine.level, tile, self.tile, grid, engine.layout);
         self.retire(engine, plane);
     }
 
@@ -217,7 +217,7 @@ impl<'p, T: Real> Column<'p, T> {
     pub(super) fn degrid(
         &mut self,
         engine: &Engine<'p, T>,
-        sink: &Scattered<'_, Complex<T>>,
+        sink: &Chunks<'_, Complex<T>>,
         plane: usize,
         scratch: &mut Scratch<T>,
         grid: &[Complex<T>],
@@ -269,7 +269,7 @@ impl<'p, T: Real> Column<'p, T> {
     }
 }
 
-fn first_plane(entries: Entries<'_>) -> usize {
+const fn first_plane(entries: Entries<'_>) -> usize {
     entries[0].0.plane as usize
 }
 
@@ -305,7 +305,7 @@ fn segments(start: usize, len: usize, cells: usize) -> impl Iterator<Item = (Ran
 fn load<T: Real>(slot: &mut [T], tile: [i32; 2], grid: &[Complex<T>], columns: usize) {
     let rows = grid.len() / columns;
     let edge = slot.len() / STRIDE;
-    for (offset, cells) in slot.chunks_exact_mut(STRIDE).enumerate() {
+    for (offset, cells) in slot.as_chunks_mut::<STRIDE>().0.iter_mut().enumerate() {
         let row = (tile_origin(tile[0], rows) + offset) % rows;
         for (range, column) in segments(tile_origin(tile[1], columns), edge, columns) {
             let source = &grid[row * columns + column..][..range.len()];
@@ -317,49 +317,41 @@ fn load<T: Real>(slot: &mut [T], tile: [i32; 2], grid: &[Complex<T>], columns: u
     }
 }
 
-/// The grid, divided into bands of rows with a lock each.
-pub(super) struct Bands<'g, T> {
-    locks: Vec<Mutex<&'g mut [Complex<T>]>>,
-    rows: usize,
-    columns: usize,
-}
-
-impl<'g, T: Real> Bands<'g, T> {
-    pub(super) fn new(grid: &'g mut [Complex<T>], columns: usize) -> Self {
-        Self {
-            rows: grid.len() / columns,
-            columns,
-            locks: grid.chunks_mut(TILE * columns).map(Mutex::new).collect(),
-        }
-    }
-
-    /// Adds one plane of a tile to the grid and clears it.
-    fn drain(&self, level: Level, slot: &mut [T], tile: [i32; 2]) {
-        let edge = slot.len() / STRIDE;
-        let first = tile_origin(tile[0], self.rows);
-        let mut cells = slot;
-        for (range, row) in segments(first, edge, self.rows) {
-            let end = row + range.len();
-            for band in row / TILE..end.div_ceil(TILE) {
-                let rows = row.max(band * TILE)..end.min((band + 1) * TILE);
-                let (part, rest) = cells.split_at_mut(rows.len() * STRIDE);
-                cells = rest;
-                let offset = (rows.start - band * TILE) * self.columns;
-                let mut grid = self.locks[band]
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                for (cells, grid) in part
-                    .chunks_exact_mut(STRIDE)
-                    .zip(grid[offset..].chunks_exact_mut(self.columns))
-                {
-                    let start = tile_origin(tile[1], self.columns);
-                    for (range, column) in segments(start, edge, self.columns) {
-                        let grid = &mut grid[column..column + range.len()];
-                        kernels::drain_row(level, &mut cells[2 * range.start..2 * range.end], grid);
-                    }
+/// Adds one plane of a tile to the grid, whose chunks have `TILE` rows each, and clears it.
+fn drain<T: Real>(
+    level: Level,
+    slot: &mut [T],
+    tile: [i32; 2],
+    grid: &Chunks<'_, Complex<T>>,
+    layout: &Layout,
+) {
+    let edge = slot.len() / STRIDE;
+    let columns = layout.columns.cells;
+    let mut cells = slot;
+    for (range, row) in segments(
+        tile_origin(tile[0], layout.rows.cells),
+        edge,
+        layout.rows.cells,
+    ) {
+        let end = row + range.len();
+        for band in row / TILE..end.div_ceil(TILE) {
+            let rows = row.max(band * TILE)..end.min((band + 1) * TILE);
+            let (part, rest) = cells.split_at_mut(rows.len() * STRIDE);
+            cells = rest;
+            let offset = (rows.start - band * TILE) * columns;
+            let mut grid = grid.lock(band);
+            for (cells, grid) in part
+                .as_chunks_mut::<STRIDE>()
+                .0
+                .iter_mut()
+                .zip(grid[offset..].chunks_exact_mut(columns))
+            {
+                for (range, column) in segments(tile_origin(tile[1], columns), edge, columns) {
+                    let grid = &mut grid[column..column + range.len()];
+                    kernels::drain_row(level, &mut cells[2 * range.start..2 * range.end], grid);
                 }
-                drop(grid);
             }
+            drop(grid);
         }
     }
 }

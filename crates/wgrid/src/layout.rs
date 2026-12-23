@@ -197,7 +197,7 @@ impl Layout {
                 let step = curvature.step(oversampling);
                 let count = curvature.planes(w_extent, oversampling, support);
                 let planes = WPlanes {
-                    first: 0.5 * (w_extent[0] + w_extent[1]) - 0.5 * (count - 1.0) * step,
+                    first: f64::midpoint(w_extent[0], w_extent[1]) - 0.5 * (count - 1.0) * step,
                     step,
                     count: to_count(count),
                     shift: -0.5 * (curvature.low + curvature.high),

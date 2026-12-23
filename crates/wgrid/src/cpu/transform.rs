@@ -12,8 +12,9 @@ use rayon::prelude::*;
 use rustfft::{Fft, FftDirection, FftPlanner};
 
 use crate::Real;
+use crate::index::TILE;
 use crate::layout::Layout;
-use crate::shared::Scattered;
+use crate::shared::Chunks;
 
 /// Largest number of image rows that are transformed together.
 const MAX_BATCH: usize = 32;
@@ -209,15 +210,7 @@ impl<'p, T: Real> Transform<'p, T> {
         occupied: &[bool],
     ) {
         let Layout { rows, columns, .. } = self.layout;
-        let scattered = Scattered::new(grid);
-        let write = |row: usize, column: usize, value| {
-            #[expect(unsafe_code, reason = "each batch writes to its own grid columns")]
-            // SAFETY: batches cover disjoint image rows, which map to distinct grid columns.
-            unsafe {
-                scattered.write(row * columns.cells + column, value);
-            }
-        };
-        let occupied_rows = || (0..rows.cells).filter(|&row| occupied[row]);
+        let bands = Chunks::new(grid, TILE * columns.cells);
         image
             .par_chunks(batch::<T>() * rows.pixels)
             .with_min_len(MIN_JOB / (batch::<T>() * rows.cells) + 1)
@@ -227,31 +220,24 @@ impl<'p, T: Real> Transform<'p, T> {
                 |buffers, (index, image)| {
                     let first = index * batch::<T>();
                     if self.layout.w_planes.is_some() {
-                        self.read_screened(plane, first, image, buffers, occupied_rows(), write);
+                        self.read_screened(plane, first, image, buffers);
+                        self.scatter(first, &buffers.lines, occupied, &bands);
                     } else {
-                        self.read_pairs(first, image, buffers, occupied_rows(), write);
+                        self.read_pairs(image, buffers);
+                        self.scatter_pairs(first, &buffers.lines, occupied, &bands);
                     }
                 },
             );
+        drop(bands);
         let half = columns.pixels / 2;
         self.transform_rows(grid, occupied, |row| {
             row[half..columns.cells - half].fill(Complex::ZERO);
         });
     }
 
-    /// Reverses [`Transform::add_screened`]. Passes the values of the given grid rows, with
-    /// their row and column, to `write`.
-    fn read_screened(
-        &self,
-        plane: usize,
-        first: usize,
-        image: &[T],
-        buffers: &mut Buffers<T>,
-        occupied: impl Iterator<Item = usize>,
-        write: impl Fn(usize, usize, Complex<T>),
-    ) {
+    /// Transforms a batch of image rows, starting at `first`, after applying a w-screen.
+    fn read_screened(&self, plane: usize, first: usize, image: &[T], buffers: &mut Buffers<T>) {
         let rows = &self.layout.rows;
-        let targets = self.grid_columns(first);
         let lines = &mut buffers.lines[..image.len() / rows.pixels * rows.cells];
         lines.fill(Complex::ZERO);
         for (i, (line, image)) in lines
@@ -270,25 +256,11 @@ impl<'p, T: Real> Transform<'p, T> {
         }
         self.along_rows
             .process_with_scratch(lines, &mut buffers.scratch);
-        for row in occupied {
-            for (line, &column) in lines.chunks_exact(rows.cells).zip(&targets) {
-                write(row, column, line[row]);
-            }
-        }
     }
 
-    /// Reverses [`Transform::add_pairs`]. The arguments are those of
-    /// [`Transform::read_screened`].
-    fn read_pairs(
-        &self,
-        first: usize,
-        image: &[T],
-        buffers: &mut Buffers<T>,
-        occupied: impl Iterator<Item = usize>,
-        write: impl Fn(usize, usize, Complex<T>),
-    ) {
+    /// Transforms a batch of image rows without a w-screen, two at a time.
+    fn read_pairs(&self, image: &[T], buffers: &mut Buffers<T>) {
         let rows = &self.layout.rows;
-        let targets = self.grid_columns(first);
         let lines = &mut buffers.lines[..image.len() / (2 * rows.pixels) * rows.cells];
         lines.fill(Complex::ZERO);
         for (line, image) in lines
@@ -302,16 +274,71 @@ impl<'p, T: Real> Transform<'p, T> {
         }
         self.along_rows
             .process_with_scratch(lines, &mut buffers.scratch);
-        let half = T::from_f64_lossy(0.5);
-        for row in occupied {
-            let mirrored = (rows.cells - row) % rows.cells;
-            let pairs = targets.as_chunks::<2>().0;
-            for (line, pair) in lines.chunks_exact(rows.cells).zip(pairs) {
-                let (value, mirror) = (line[row], line[mirrored].conj());
-                write(row, pair[0], (value + mirror) * half);
-                write(row, pair[1], times_i(mirror - value) * half);
+    }
+
+    /// Calls `write` with each occupied grid row and its index.
+    fn for_occupied_rows(
+        &self,
+        occupied: &[bool],
+        bands: &Chunks<'_, Complex<T>>,
+        mut write: impl FnMut(usize, &mut [Complex<T>]),
+    ) {
+        for (band, occupied) in occupied.chunks(TILE).enumerate() {
+            if occupied.contains(&true) {
+                let mut grid = bands.lock(band);
+                for (i, row) in grid
+                    .chunks_exact_mut(self.layout.columns.cells)
+                    .enumerate()
+                    .filter(|&(i, _)| occupied[i])
+                {
+                    write(band * TILE + i, row);
+                }
             }
         }
+    }
+
+    /// Writes the results of [`Transform::read_screened`] to the grid.
+    fn scatter(
+        &self,
+        first: usize,
+        lines: &[Complex<T>],
+        occupied: &[bool],
+        bands: &Chunks<'_, Complex<T>>,
+    ) {
+        let targets = &self.grid_columns(first)[..self.batch_len(first)];
+        self.for_occupied_rows(occupied, bands, |row, cells| {
+            let lines = lines.chunks_exact(self.layout.rows.cells);
+            for (line, &column) in lines.zip(targets) {
+                cells[column] = line[row];
+            }
+        });
+    }
+
+    /// Writes the results of [`Transform::read_pairs`] to the grid.
+    fn scatter_pairs(
+        &self,
+        first: usize,
+        lines: &[Complex<T>],
+        occupied: &[bool],
+        bands: &Chunks<'_, Complex<T>>,
+    ) {
+        let rows = &self.layout.rows;
+        let targets = &self.grid_columns(first)[..self.batch_len(first)];
+        let half = T::from_f64_lossy(0.5);
+        self.for_occupied_rows(occupied, bands, |row, cells| {
+            let mirrored = (rows.cells - row) % rows.cells;
+            let pairs = targets.as_chunks::<2>().0;
+            for (line, &[a, b]) in lines.chunks_exact(rows.cells).zip(pairs) {
+                let (value, mirror) = (line[row], line[mirrored].conj());
+                cells[a] = (value + mirror) * half;
+                cells[b] = times_i(mirror - value) * half;
+            }
+        });
+    }
+
+    /// Number of image rows in the batch that starts at `first`.
+    fn batch_len(&self, first: usize) -> usize {
+        batch::<T>().min(self.layout.columns.pixels - first)
     }
 
     /// Computes `exp(−2πi w (n − 1))` along an image row, with the tilt and shift of the

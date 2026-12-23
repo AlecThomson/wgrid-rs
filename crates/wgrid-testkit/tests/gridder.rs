@@ -358,7 +358,7 @@ fn accepts_empty_selections() -> TestResult {
     let baselines = Baselines::uniform(&[], &[1e9])?;
     let plan = Planner::new(&baselines, &geometry).plan::<f32>()?;
     assert!(plan.grid(&[]).iter().all(|&x| x == 0.0));
-    assert!(plan.degrid(&vec![1.0; geometry.pixels()]).is_empty());
+    assert_eq!(plan.degrid(&vec![1.0; geometry.pixels()]), []);
 
     let observation = observation();
     let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;

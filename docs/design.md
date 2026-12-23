@@ -55,7 +55,12 @@ precision loses accuracy. With a point source and 3.9 × 10⁷ visibilities, the
 the requested 10⁻⁵ without this limit.
 
 **`fearless_simd` for vector code.** It selects the instruction set at run time and needs no
-`unsafe`. `unsafe` is confined to parallel writes to scattered elements, in `shared.rs`.
+`unsafe`.
+
+**Locks for parallel writes to scattered elements.** Tiles, grid columns and the visibilities of
+a block are not contiguous. Writing them without locks needs `unsafe`, and in tests with four
+threads this was only faster when degridding many visibilities per tile, by 6–10 %. `wgrid`
+therefore forbids `unsafe`.
 
 **`rustfft` for the CPU.** On grids of 3080² and 6160² it was 3–44 % faster than ducc's FFT in
 single precision, and between 15 % faster and 20 % slower in double precision.

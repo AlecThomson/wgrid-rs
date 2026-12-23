@@ -13,6 +13,8 @@
 //! applies `exp(+i phase)` and degridding applies `exp(−i phase)`, which makes the two
 //! operations adjoint. Images are stored with `m` varying fastest.
 
+#![forbid(unsafe_code)]
+
 mod baselines;
 mod cost;
 mod cpu;
