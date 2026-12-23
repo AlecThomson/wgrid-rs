@@ -717,6 +717,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wgridrs-c"
+version = "0.0.0"
+dependencies = [
+ "num-complex",
+ "rayon",
+ "thiserror",
+ "wgridrs",
+]
+
+[[package]]
 name = "wgridrs-testkit"
 version = "0.0.0"
 dependencies = [

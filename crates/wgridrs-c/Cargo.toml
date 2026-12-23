@@ -1,0 +1,26 @@
+[package]
+name = "wgridrs-c"
+description = "C and C++ interface to wgridrs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "wgridrs"
+crate-type = ["cdylib", "staticlib"]
+# `CMakeLists.txt` runs the tests, from C and C++.
+test = false
+doctest = false
+# The headers have the documentation, and `wgridrs` has the same library name.
+doc = false
+
+[dependencies]
+num-complex.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+wgridrs.workspace = true
+
+[lints]
+workspace = true

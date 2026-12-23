@@ -148,8 +148,7 @@ int wtowers_degrid_f32(const Problem *problem, const float *image, complex<float
   return degrid(*problem, image, visibilities);
 }
 
-int wtowers_degrid_f64(const Problem *problem, const double *image,
-                       complex<double> *visibilities) {
+int wtowers_degrid_f64(const Problem *problem, const double *image, complex<double> *visibilities) {
   return degrid(*problem, image, visibilities);
 }
 

@@ -1,0 +1,71 @@
+/* Checks that the interface works from C. test.cpp covers the results in detail. */
+
+#include <complex.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "wgridrs.h"
+
+static wgridrs_complex_f64 one(void *context, size_t index) {
+  const wgridrs_complex_f64 value = {1.0, 0.0};
+  (void)context;
+  (void)index;
+  return value;
+}
+
+int main(void) {
+  const double uvw[] = {0.0, 0.0, 0.0, 10.0, -20.0, 5.0};
+  const double frequencies[] = {1.0e9, 1.1e9};
+  float complex visibilities[4];
+  float image[8 * 6] = {0.0f};
+  double unit_image[8 * 6];
+  size_t i;
+
+  wgridrs_problem problem = wgridrs_problem_default();
+  problem.uvw = uvw;
+  problem.rows = 2;
+  problem.frequencies = frequencies;
+  problem.channels = 2;
+  problem.size[0] = 8;
+  problem.size[1] = 6;
+
+  if (wgridrs_plan_new_f32(&problem, NULL) != NULL ||
+      strstr(wgridrs_last_error(), "pixel") == NULL) {
+    fprintf(stderr, "accepts pixels without a size\n");
+    return 1;
+  }
+  problem.pixel_size[0] = problem.pixel_size[1] = 1e-3;
+
+  /* A source at the phase centre gives the same visibility everywhere. */
+  wgridrs_plan_f32 *single = wgridrs_plan_new_f32(&problem, NULL);
+  if (single == NULL) {
+    fprintf(stderr, "%s\n", wgridrs_last_error());
+    return 1;
+  }
+  image[4 * 6 + 3] = 2.0f;
+  wgridrs_degrid_f32(single, image, (wgridrs_complex_f32 *)visibilities);
+  wgridrs_plan_free_f32(single);
+  for (i = 0; i < 4; ++i) {
+    if (cabsf(visibilities[i] - 2.0f) > 1e-3f) {
+      fprintf(stderr, "visibility %zu is %g%+gi\n", i, crealf(visibilities[i]),
+              cimagf(visibilities[i]));
+      return 1;
+    }
+  }
+
+  wgridrs_plan_f64 *twice = wgridrs_plan_new_f64(&problem, NULL);
+  if (twice == NULL) {
+    fprintf(stderr, "%s\n", wgridrs_last_error());
+    return 1;
+  }
+  wgridrs_grid_from_f64(twice, one, NULL, unit_image);
+  wgridrs_plan_free_f64(twice);
+  if (fabs(unit_image[4 * 6 + 3] - 4.0) > 1e-3) {
+    fprintf(stderr, "central pixel is %g\n", unit_image[4 * 6 + 3]);
+    return 1;
+  }
+
+  wgridrs_plan_free_f32(NULL);
+  return 0;
+}

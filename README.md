@@ -5,25 +5,54 @@ of the wgridder in [ducc](https://gitlab.mpcdf.mpg.de/mtr/ducc)
 ([Arras et al. 2021](https://arxiv.org/abs/2010.10122),
 [Ye et al. 2021](https://arxiv.org/abs/2101.11172)).
 
-The CPU gridder works. A GPU backend, and C++ and Python bindings for WSClean and other imagers,
-are still to come. The interface may change until the bindings exist. See
-[docs/design.md](docs/design.md) for the plan.
+The CPU gridder works, from Rust, C and C++. Python bindings and a GPU backend are still to come.
+The interface may change until the first release. See [docs/design.md](docs/design.md) for the
+plan.
 
 ```rust
 use wgridrs::{Baselines, ImageGeometry, Planner};
 
 let baselines = Baselines::uniform(&uvw, &frequencies)?;
 let geometry = ImageGeometry::new([4096, 4096], [pixel_size, pixel_size])?;
-let plan = Planner::new(&baselines, &geometry).epsilon(1e-4).plan()?;
+let plan = Planner::new(baselines, &geometry).epsilon(1e-4).plan()?;
 let dirty = plan.grid(&visibilities);
 let predicted = plan.degrid(&model);
 ```
 
 A plan can be reused for any number of images with the same coordinates.
 
+## C and C++
+
+```cpp
+#include <wgridrs.hpp>
+
+wgridrs::Problem problem;
+problem.uvw = uvw.data();
+problem.rows = uvw.size() / 3;
+problem.frequencies = frequencies.data();
+problem.channels = frequencies.size();
+problem.size[0] = problem.size[1] = 4096;
+problem.pixel_size[0] = problem.pixel_size[1] = pixel_size;
+
+const wgridrs::Plan<float> plan(problem);
+plan.grid(visibilities.data(), dirty.data());
+plan.degrid(model.data(), predicted.data());
+```
+
+[`wgridrs.h`](crates/wgridrs-c/include/wgridrs.h) describes all options, and is the interface for C. With
+CMake, which runs `cargo` to build the library:
+
+```cmake
+add_subdirectory(wgrid-rs/crates/wgridrs-c)
+target_link_libraries(imager PRIVATE wgridrs::wgridrs)
+```
+
+## Crates
+
 | Crate | Purpose |
 |---|---|
 | `wgridrs` | The library |
+| `wgridrs-c` | C and C++ interface |
 | `wgridrs-testkit` | Direct sums, with and without A-terms, and simulated observations |
 | `ducc` | Bindings to ducc's wgridder, for tests and benchmarks only |
 | `ska-sdp-func` | Bindings to the w-towers gridder of ska-sdp-func, for tests only |
@@ -38,6 +67,12 @@ git submodule update --init
 
 ```bash
 cargo test --workspace
+```
+
+The tests of the C and C++ interface run separately:
+
+```bash
+cmake -S crates/wgridrs-c -B target/cmake && cmake --build target/cmake && ctest --test-dir target/cmake
 ```
 
 The benchmarks compare against ducc, which must be compiled for the host CPU to be fast:
