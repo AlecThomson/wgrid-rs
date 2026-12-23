@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+cc = { version = "1.15", features = ["parallel"] }
+criterion = "0.8"
+ducc = { path = "crates/ducc" }
+fastrand = "2.5"
+num-complex = "0.4"
+rayon = "1.12"
+thiserror = "2.0"
+wgrid = { path = "crates/wgrid" }
+wgrid-testkit = { path = "crates/wgrid-testkit" }
+
+[workspace.lints.rust]
+missing_docs = "deny"
+unreachable_pub = "deny"
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+float_cmp_const = "deny"
+print_stdout = "deny"
+todo = "deny"
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "deny"
+# Pixel, row and channel counts are far below 2^53, so they convert to f64 exactly.
+cast_precision_loss = "allow"
+# The conventional names in this field (u, v, w, l, m, n) are single letters.
+many_single_char_names = "allow"
+# Conflicts with rustc's `unreachable_pub`.
+redundant_pub_crate = "allow"
+# Without FMA enabled at compile time, `mul_add` is a slow library call.
+suboptimal_flops = "allow"
+
+# The direct sums and ducc are too slow to test unoptimised.
+[profile.test]
+opt-level = 3
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
