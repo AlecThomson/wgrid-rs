@@ -92,9 +92,15 @@ A prototype in `cpu/subgrid.rs` tests this. It combines w-towers and A-terms: th
 tile, a pair of A-terms and a range of w are gridded onto a small stack of planes, which is
 transformed, multiplied and transformed back. It reuses the layout, index, inner loops and
 transforms of the scalar gridder without changes. In both directions, and with towers of 1 to 16
-w-planes, it matches direct sums to the requested accuracy, down to 10⁻⁹. With identity A-terms it
+w-planes, it matches direct sums to the requested accuracy, down to 10⁻⁸. With identity A-terms it
 reproduces the scalar gridder. It is behind a feature that only the tests enable, and will not be
-released. It also showed what the public interface will need for A-terms:
+released.
+
+Dividing out the taper of the subgrids amplifies rounding errors in the corners of the image. With
+1.5 × oversampling they reach the requested accuracy at about 10⁻⁹. With 2 × they are 10⁴ times
+smaller.
+
+The prototype also showed what the public interface will need for A-terms:
 
 - the stations and time interval of each row
 - responses on a coarse raster that `wgrid` chooses. It extends beyond the image by the

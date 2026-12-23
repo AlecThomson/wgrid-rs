@@ -205,7 +205,7 @@ fn w_towers_match_the_direct_sums() -> TestResult {
     let reference = Reference::new(&observation, &geometry, w_term, identity)?;
     for height in HEIGHTS {
         reference.check::<f32>(1e-4, height, 0)?;
-        reference.check::<f64>(1e-9, height, 0)?;
+        reference.check::<f64>(1e-8, height, 0)?;
     }
     Ok(())
 }
@@ -217,7 +217,7 @@ fn smooth_a_terms_match_the_direct_sums() -> TestResult {
     let reference = Reference::new(&observation, &geometry, w_term, smooth)?;
     for height in HEIGHTS {
         reference.check::<f32>(1e-4, height, 12)?;
-        reference.check::<f64>(1e-9, height, 16)?;
+        reference.check::<f64>(1e-8, height, 16)?;
     }
     Ok(())
 }
@@ -251,7 +251,7 @@ fn a_terms_need_a_margin() -> TestResult {
 
 #[test]
 fn identity_a_terms_reproduce_the_scalar_gridder() -> TestResult {
-    const EPSILON: f64 = 1e-9;
+    const EPSILON: f64 = 1e-8;
     let (observation, geometry) = (observation(), wide_field()?);
     let w_term = WTerm::Correct { divide_by_n: false };
     let reference = Reference::new(&observation, &geometry, w_term, identity)?;
