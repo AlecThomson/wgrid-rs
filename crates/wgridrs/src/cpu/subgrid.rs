@@ -305,7 +305,7 @@ impl<'p, T: Real> SubgridPlan<'p, T> {
                 let source = visibilities[self.source_element(element, span)];
                 self.engine.prepare(
                     *span,
-                    Some(&|range, values| values.extend_from_slice(&source[range])),
+                    Some(&|run, values| values.copy_from_slice(&source[run.indices])),
                     &mut buffers.values,
                     &mut buffers.samples,
                 );

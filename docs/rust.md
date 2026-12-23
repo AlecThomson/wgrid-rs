@@ -43,11 +43,23 @@ let options = Options::<f64> {
 };
 ```
 
-Compute visibilities while gridding instead of storing them, for example to apply gains. The function
-is called once for each visibility:
+The type of the visibilities can differ from that of the image, if both are given:
 
 ```rust
-grid_into(&plan, |index| gains[index] * visibilities[index], &mut image);
+grid_into(&plan, &visibilities, &mut image);
+```
+
+Compute visibilities while gridding instead of storing them, for example to apply gains. The function
+gets consecutive channels of one row at a time, from several threads:
+
+```rust
+let read = |run: Run, output: &mut [Complex<f32>]| {
+    let gain = gains[run.row];
+    for (output, visibility) in output.iter_mut().zip(&visibilities[run.indices]) {
+        *output = gain * visibility;
+    }
+};
+grid_from(&plan, read, &mut image);
 ```
 
 Grid rows that differ in their channels:
@@ -63,6 +75,14 @@ let baselines = Baselines {
     }),
     ..Baselines::default()
 };
+```
+
+Decide how many visibilities to process at once, given the memory available. The estimate does not
+need their coordinates, and is an upper bound:
+
+```rust
+let memory = memory(&geometry, &Options::<f32>::default())?;
+let count = (available - memory.fixed) / memory.per_visibility;
 ```
 
 Limit the number of threads. The library runs on the current `rayon` pool:

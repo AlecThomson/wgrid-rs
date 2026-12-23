@@ -16,6 +16,7 @@ ducc = { path = "crates/ducc" }
 fastrand = "2.5"
 fearless_simd = "1.4"
 num-complex = "0.4"
+peak_alloc = "0.3"
 rayon = "1.12"
 rustfft = "6.4"
 ska-sdp-func = { path = "crates/ska-sdp-func" }

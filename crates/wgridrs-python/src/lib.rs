@@ -6,11 +6,11 @@
 use std::ops::RangeInclusive;
 
 use num_complex::Complex;
-use numpy::{Element, PyReadonlyArrayDyn, PyReadwriteArrayDyn};
+use numpy::{Element, PyArrayDyn, PyArrayMethods, PyReadonlyArrayDyn, PyReadwriteArrayDyn};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuilder};
-use wgridrs::{Bands, Baselines, Image, Options, Real, WTerm};
+use wgridrs::{Bands, Baselines, Image, Memory, Options, Real, WTerm};
 
 /// A plan of either precision.
 #[pyclass(frozen, module = "wgridrs._core")]
@@ -31,12 +31,39 @@ struct Handle<T: Real> {
     pool: Option<ThreadPool>,
 }
 
+/// Visibilities of either precision.
+#[derive(FromPyObject)]
+enum Visibilities<'py> {
+    Single(Bound<'py, PyArrayDyn<Complex<f32>>>),
+    Double(Bound<'py, PyArrayDyn<Complex<f64>>>),
+}
+
 /// Runs `f` on `pool`, or else on the threads that all plans share.
 fn install<R: Send>(pool: Option<&ThreadPool>, f: impl FnOnce() -> R + Send) -> R {
     match pool {
         Some(pool) => pool.install(f),
         None => f(),
     }
+}
+
+/// The given number of threads, or none to use those that all plans share.
+fn make_pool(threads: usize) -> PyResult<Option<ThreadPool>> {
+    (threads > 0)
+        .then(|| ThreadPoolBuilder::new().num_threads(threads).build())
+        .transpose()
+        .map_err(|error| PyRuntimeError::new_err(error.to_string()))
+}
+
+const fn w_term(correct_w: bool, divide_by_n: bool) -> WTerm {
+    if correct_w {
+        WTerm::Correct { divide_by_n }
+    } else {
+        WTerm::Neglect
+    }
+}
+
+fn value_error(error: &wgridrs::Error) -> PyErr {
+    PyValueError::new_err(error.to_string())
 }
 
 /// Copies an array, so that a plan does not depend on what Python does with it later.
@@ -79,47 +106,44 @@ fn make_plan<T: Real + Element>(
         weights: weights.map(Into::into),
         mask: mask.map(Into::into),
     };
-    let pool = (threads > 0)
-        .then(|| ThreadPoolBuilder::new().num_threads(threads).build())
-        .transpose()
-        .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+    let pool = make_pool(threads)?;
     let plan = py
         .detach(|| install(pool.as_ref(), || wgridrs::plan(baselines, &image, options)))
-        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        .map_err(|error| value_error(&error))?;
     Ok(Handle { plan, pool })
 }
 
-fn grid_into<T: Real + Element>(
+fn grid_into<T: Real + Element, V: Real>(
     handle: &Handle<T>,
-    visibilities: &Bound<'_, PyAny>,
+    visibilities: &Bound<'_, PyArrayDyn<Complex<V>>>,
     image: &Bound<'_, PyAny>,
 ) -> PyResult<()>
 where
-    Complex<T>: Element,
+    Complex<V>: Element,
 {
-    let visibilities: PyReadonlyArrayDyn<'_, Complex<T>> = visibilities.extract()?;
+    let visibilities = visibilities.try_readonly()?;
     let visibilities = visibilities.as_slice()?;
     let mut pixels: PyReadwriteArrayDyn<'_, T> = image.extract()?;
     let pixels = pixels.as_slice_mut()?;
     image.py().detach(|| {
         install(handle.pool.as_ref(), || {
-            wgridrs::grid_into(&handle.plan, |index| visibilities[index], pixels);
+            wgridrs::grid_into(&handle.plan, visibilities, pixels);
         });
     });
     Ok(())
 }
 
-fn degrid_into<T: Real + Element>(
+fn degrid_into<T: Real + Element, V: Real>(
     handle: &Handle<T>,
     image: &Bound<'_, PyAny>,
-    visibilities: &Bound<'_, PyAny>,
+    visibilities: &Bound<'_, PyArrayDyn<Complex<V>>>,
 ) -> PyResult<()>
 where
-    Complex<T>: Element,
+    Complex<V>: Element,
 {
     let pixels: PyReadonlyArrayDyn<'_, T> = image.extract()?;
     let pixels = pixels.as_slice()?;
-    let mut visibilities: PyReadwriteArrayDyn<'_, Complex<T>> = visibilities.extract()?;
+    let mut visibilities = visibilities.try_readwrite()?;
     let visibilities = visibilities.as_slice_mut()?;
     image.py().detach(|| {
         install(handle.pool.as_ref(), || {
@@ -171,11 +195,7 @@ fn plan(
             pixel_size,
             centre,
         },
-        w_term: if correct_w {
-            WTerm::Correct { divide_by_n }
-        } else {
-            WTerm::Neglect
-        },
+        w_term: w_term(correct_w, divide_by_n),
         epsilon,
         oversampling: oversampling[0]..=oversampling[1],
         mask: mask.as_ref().map(copy).transpose()?,
@@ -188,36 +208,84 @@ fn plan(
     }))
 }
 
-/// Overwrites `image` with the dirty image of `visibilities`. Both must have the precision of the
-/// plan.
+/// Returns upper bounds to the fixed memory and the memory for each visibility.
+#[pyfunction]
+fn memory(
+    double: bool,
+    size: [usize; 2],
+    correct_w: bool,
+    epsilon: f64,
+    oversampling: [f64; 2],
+    threads: usize,
+) -> PyResult<(usize, usize)> {
+    fn estimate<T: Real>(
+        image: &Image,
+        w_term: WTerm,
+        epsilon: f64,
+        [min, max]: [f64; 2],
+    ) -> Result<Memory, wgridrs::Error> {
+        let options = Options::<T> {
+            w_term,
+            epsilon,
+            oversampling: min..=max,
+            ..Options::default()
+        };
+        wgridrs::memory(image, &options)
+    }
+
+    let image = Image {
+        size,
+        // Does not matter.
+        pixel_size: [1.0; 2],
+        ..Image::default()
+    };
+    let w_term = w_term(correct_w, false);
+    let estimate = if double {
+        estimate::<f64>
+    } else {
+        estimate::<f32>
+    };
+    let memory = install(make_pool(threads)?.as_ref(), || {
+        estimate(&image, w_term, epsilon, oversampling)
+    })
+    .map_err(|error| value_error(&error))?;
+    Ok((memory.fixed, memory.per_visibility))
+}
+
+/// Overwrites `image`, which must have the precision of the plan, with the dirty image of
+/// `visibilities`.
 #[pyfunction]
 fn grid(
     plan: &Bound<'_, Plan>,
-    visibilities: &Bound<'_, PyAny>,
+    visibilities: Visibilities<'_>,
     image: &Bound<'_, PyAny>,
 ) -> PyResult<()> {
-    match &plan.get().0 {
-        Precision::Single(handle) => grid_into(handle, visibilities, image),
-        Precision::Double(handle) => grid_into(handle, visibilities, image),
+    match (&plan.get().0, visibilities) {
+        (Precision::Single(handle), Visibilities::Single(v)) => grid_into(handle, &v, image),
+        (Precision::Single(handle), Visibilities::Double(v)) => grid_into(handle, &v, image),
+        (Precision::Double(handle), Visibilities::Single(v)) => grid_into(handle, &v, image),
+        (Precision::Double(handle), Visibilities::Double(v)) => grid_into(handle, &v, image),
     }
 }
 
-/// Overwrites the selected `visibilities` with those predicted from `image`. Both must have the
+/// Overwrites the selected `visibilities` with those predicted from `image`, which must have the
 /// precision of the plan.
 #[pyfunction]
 fn degrid(
     plan: &Bound<'_, Plan>,
     image: &Bound<'_, PyAny>,
-    visibilities: &Bound<'_, PyAny>,
+    visibilities: Visibilities<'_>,
 ) -> PyResult<()> {
-    match &plan.get().0 {
-        Precision::Single(handle) => degrid_into(handle, image, visibilities),
-        Precision::Double(handle) => degrid_into(handle, image, visibilities),
+    match (&plan.get().0, visibilities) {
+        (Precision::Single(handle), Visibilities::Single(v)) => degrid_into(handle, image, &v),
+        (Precision::Single(handle), Visibilities::Double(v)) => degrid_into(handle, image, &v),
+        (Precision::Double(handle), Visibilities::Single(v)) => degrid_into(handle, image, &v),
+        (Precision::Double(handle), Visibilities::Double(v)) => degrid_into(handle, image, &v),
     }
 }
 
 #[pymodule]
 mod _core {
     #[pymodule_export]
-    use super::{Plan, degrid, grid, plan};
+    use super::{Plan, degrid, grid, memory, plan};
 }

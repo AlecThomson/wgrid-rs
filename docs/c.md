@@ -5,7 +5,7 @@
 
 ## Add it to a project
 
-With CMake 3.20, which runs `cargo` for you:
+With CMake 3.21, which runs `cargo` for you:
 
 ```cmake
 include(FetchContent)
@@ -24,6 +24,16 @@ Replace `main` with a commit, so that your builds are reproducible. If you have 
 repository, use `add_subdirectory(wgrid-rs/crates/wgridrs-c)` instead of `FetchContent`.
 
 The library is linked statically, unless `BUILD_SHARED_LIBS` is set.
+
+To install the library instead, with its headers and a CMake package:
+
+```bash
+cmake -S crates/wgridrs-c -B build -DCMAKE_INSTALL_PREFIX=/usr/local
+cmake --build build
+cmake --install build
+```
+
+Projects then find it with `find_package(wgridrs)` and do not need Rust.
 
 With another build system, build the library first:
 
@@ -55,35 +65,55 @@ These continue the example in C++. C has the same options and functions.
 Plans refer to the arrays in the baselines and options, and to the weights, so keep them until the plan is
 destroyed.
 
+Functions in C++ take pointers, or any contiguous container, whose size they check. For example, with
+`std::span` to use a part of an array:
+
+```cpp
+wgridrs::grid(plan, std::span(visibilities).first(plan.visibilities), image);
+```
+
 Apply weights, and skip flagged visibilities. A mask is true for visibilities to use:
 
 ```cpp
 options.mask = used;
-const auto plan = wgridrs::plan<float>(baselines, geometry, options, weights.data());
+const auto plan = wgridrs::plan<float>(baselines, geometry, options, weights);
 ```
 
-Use double precision:
+Flagged visibilities can also be zero. Gridding skips them, but a mask is faster.
+
+Use double precision. The visibilities can still be in single precision:
 
 ```cpp
 options.epsilon = 1e-10;
 const auto plan = wgridrs::plan<double>(baselines, geometry, options);
+std::vector<double> image(plan.pixels);
+wgridrs::grid(plan, visibilities, image);
 ```
 
 Compute visibilities while gridding instead of storing them, for example to apply gains. The function
-is called once for each visibility, from several threads at once:
+gets consecutive channels of one row at a time, from several threads at once:
 
 ```cpp
-const auto visibility = [&](std::size_t index) { return gains[index] * visibilities[index]; };
-wgridrs::grid_from(plan, visibility, image.data());
+const auto read = [&](const wgridrs::Run &run, std::complex<float> *output) {
+  const std::complex<float> gain = gains[run.row];
+  for (std::size_t i = 0; i < run.count; ++i) output[i] = gain * visibilities[run.index + i];
+};
+wgridrs::grid_from(plan, read, image);
 ```
 
 Grid rows that differ in their channels:
 
 ```cpp
-baselines.frequencies = frequencies.data();  // Of all bands, one after another.
-baselines.band_of_row = band_of_row.data();
-baselines.band_sizes = band_sizes.data();
-baselines.bands = band_sizes.size();
+// The frequencies of all bands follow one another.
+const wgridrs::Baselines baselines(uvw, frequencies, band_of_row, band_sizes);
+```
+
+Decide how many visibilities to process at once, given the memory available. The estimate does not
+depend on their coordinates, and is an upper bound:
+
+```cpp
+const wgridrs::Memory memory = wgridrs::memory<float>(geometry, options);
+const std::size_t count = (available - memory.fixed) / memory.per_visibility;
 ```
 
 Limit the number of threads:
@@ -92,8 +122,9 @@ Limit the number of threads:
 options.threads = 4;
 ```
 
-A plan that cannot be made throws `std::invalid_argument` in C++. In C, `wgridrs_plan_new_f32` returns null
-and `wgridrs_last_error` describes the reason. No other function can fail.
+A plan or estimate that cannot be made throws `std::invalid_argument` in C++. In C,
+`wgridrs_plan_new_f32` returns null, `wgridrs_memory_f32` returns false, and `wgridrs_last_error`
+describes the reason. No other function in C can fail.
 
 ## Reference
 

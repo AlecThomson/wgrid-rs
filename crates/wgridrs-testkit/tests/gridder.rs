@@ -4,7 +4,7 @@ use std::error::Error;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use num_complex::{Complex, Complex64};
-use wgridrs::{Bands, Baselines, Image, Options, WTerm};
+use wgridrs::{Bands, Baselines, Image, Options, Run, WTerm};
 use wgridrs_testkit::{Array, Narrow, Observation, direct, random_phasors, relative_l2};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -267,7 +267,7 @@ fn keeps_single_precision_for_coherent_sums() -> TestResult {
             ..Options::default()
         },
     )?;
-    wgridrs::grid_into(&plan, |_| Complex::ONE, &mut image);
+    wgridrs::grid_from(&plan, |_, values| values.fill(Complex::ONE), &mut image);
     let error = relative_l2(&image, &expected);
     assert!(error < 3e-6, "{error:e}");
     Ok(())
@@ -383,9 +383,16 @@ fn gridding_and_degridding_are_adjoint() -> TestResult {
 }
 
 #[test]
-fn calls_the_visibility_function_once() -> TestResult {
+fn reads_each_visibility_once() -> TestResult {
     let observation = observation();
-    let baselines = observation.baselines();
+    let band_of_row: Vec<usize> = (0..observation.uvw.len()).map(|row| row % 2).collect();
+    let baselines = Baselines {
+        bands: Some(Bands {
+            of_row: (&band_of_row).into(),
+            sizes: vec![1, 3].into(),
+        }),
+        ..observation.baselines()
+    };
     let visibilities = random_phasors(baselines.visibilities(), 5);
     let mask: Vec<bool> = (0..visibilities.len()).map(|i| i % 3 != 0).collect();
     let geometry = WIDE_FIELD;
@@ -397,18 +404,114 @@ fn calls_the_visibility_function_once() -> TestResult {
             ..Options::default()
         },
     )?;
-    let calls: Vec<AtomicU8> = visibilities.iter().map(|_| AtomicU8::new(0)).collect();
+    let reads: Vec<AtomicU8> = visibilities.iter().map(|_| AtomicU8::new(0)).collect();
     // Previous contents must not matter.
     let mut image = vec![f64::NAN; geometry.pixels()];
-    let visibility = |index: usize| {
-        calls[index].fetch_add(1, Ordering::Relaxed);
-        visibilities[index]
+    let read = |run: Run, values: &mut [Complex64]| {
+        // Rows have one and three channels in turn.
+        let start = 4 * (run.row / 2) + run.row % 2;
+        let (first, end) = (start + run.channels.start, start + run.channels.end);
+        assert_eq!(run.indices, first..end);
+        assert!(values.iter().all(|&value| value == Complex64::ZERO));
+        for read in &reads[run.indices.clone()] {
+            read.fetch_add(1, Ordering::Relaxed);
+        }
+        values.copy_from_slice(&visibilities[run.indices]);
     };
-    wgridrs::grid_into(&plan, visibility, &mut image);
+    wgridrs::grid_from(&plan, read, &mut image);
     assert!(relative_l2(&image, &wgridrs::grid(&plan, &visibilities)) < 1e-12);
-    for (calls, &keep) in calls.iter().zip(&mask) {
-        assert_eq!(calls.load(Ordering::Relaxed), u8::from(keep));
+    for (reads, &keep) in reads.iter().zip(&mask) {
+        assert_eq!(reads.load(Ordering::Relaxed), u8::from(keep));
     }
+    Ok(())
+}
+
+/// Zeros are skipped, which must not affect the visibilities next to them.
+#[test]
+fn accepts_zeros_for_flagged_visibilities() -> TestResult {
+    let observation = observation();
+    let baselines = observation.baselines();
+    let geometry = Image {
+        centre: [0.1, 0.2],
+        ..WIDE_FIELD
+    };
+    let mut visibilities = random_phasors(baselines.visibilities(), 6);
+    // Whole rows, single channels, and everything.
+    for zero in [
+        |i: usize| (i / 4).is_multiple_of(3),
+        |i: usize| i.is_multiple_of(3),
+        |_| true,
+    ] {
+        for (i, visibility) in visibilities.iter_mut().enumerate() {
+            if zero(i) {
+                *visibility = Complex64::ZERO;
+            }
+        }
+        let expected = direct::grid(&baselines, &geometry, FULL, &visibilities);
+        let plan = wgridrs::plan(
+            baselines.clone(),
+            &geometry,
+            Options {
+                w_term: FULL,
+                epsilon: 1e-10,
+                ..Options::default()
+            },
+        )?;
+        let image = wgridrs::grid(&plan, &visibilities);
+        if visibilities
+            .iter()
+            .all(|&visibility| visibility == Complex64::ZERO)
+        {
+            assert!(image.iter().all(|&pixel| pixel == 0.0));
+        } else {
+            assert!(relative_l2(&image, &expected) < 1e-10);
+        }
+    }
+    Ok(())
+}
+
+fn narrowed(value: Complex64) -> Complex<f32> {
+    Complex::new(f32::narrow(value.re), f32::narrow(value.im))
+}
+
+/// Visibilities in single precision do not limit the accuracy of a calculation in double precision.
+#[test]
+fn accepts_visibilities_of_either_precision() -> TestResult {
+    let observation = observation();
+    let baselines = observation.baselines();
+    let geometry = WIDE_FIELD;
+    let image = random_image(&geometry);
+    let narrow: Vec<Complex<f32>> = random_phasors(baselines.visibilities(), 9)
+        .iter()
+        .map(|&v| narrowed(v))
+        .collect();
+    let wide: Vec<Complex64> = narrow
+        .iter()
+        .map(|v| Complex64::new(v.re.into(), v.im.into()))
+        .collect();
+
+    let plan = wgridrs::plan(
+        baselines.clone(),
+        &geometry,
+        Options {
+            epsilon: 1e-10,
+            ..Options::<f64>::default()
+        },
+    )?;
+    let mut gridded = vec![0.0; geometry.pixels()];
+    wgridrs::grid_into(&plan, &narrow, &mut gridded);
+    assert!(relative_l2(&gridded, &wgridrs::grid(&plan, &wide)) < 1e-13);
+    let mut degridded = vec![Complex::<f32>::ZERO; baselines.visibilities()];
+    wgridrs::degrid_into(&plan, &image, &mut degridded);
+    for (narrow, wide) in degridded.iter().zip(wgridrs::degrid(&plan, &image)) {
+        let expected = narrowed(wide);
+        assert!((narrow - expected).norm() <= f32::EPSILON * expected.norm());
+    }
+
+    let plan = wgridrs::plan(baselines, &geometry, Options::<f32>::default())?;
+    let mut gridded = vec![0.0; geometry.pixels()];
+    wgridrs::grid_into(&plan, &wide, &mut gridded);
+    assert!(relative_l2(&gridded, &wgridrs::grid(&plan, &narrow)) < 1e-5);
     Ok(())
 }
 

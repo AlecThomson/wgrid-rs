@@ -30,6 +30,12 @@ const fn batch<T>() -> usize {
 /// Smallest number of cells that is worth handing to another thread.
 const MIN_JOB: usize = 1 << 14;
 
+/// Upper bound to the memory of [`Buffers`] and of a thread's share of the twiddle factors.
+pub(super) fn memory_per_thread<T: Real>(cells: [usize; 2]) -> usize {
+    // The transforms need scratch space and twiddle factors of a few times their length.
+    (batch::<T>() + 8) * cells[0].max(cells[1]) * size_of::<Complex<T>>()
+}
+
 pub(super) struct Transform<'p, T> {
     level: Level,
     layout: &'p Layout,

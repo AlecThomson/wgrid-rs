@@ -5,10 +5,10 @@ from typing import final
 import numpy as np
 from numpy.typing import NDArray
 
-__all__ = ["Plan", "degrid", "grid", "plan"]
+__all__ = ["Plan", "degrid", "grid", "memory", "plan"]
 
 type _Real = NDArray[np.float32] | NDArray[np.float64]
-type _Complex = NDArray[np.complex64] | NDArray[np.complex128]
+type _Complex = NDArray[np.complex64 | np.complex128]
 
 @final
 class Plan: ...
@@ -31,5 +31,13 @@ def plan(
     mask: NDArray[np.bool] | None,
     threads: int,
 ) -> Plan: ...
+def memory(
+    double: bool,
+    size: tuple[int, int],
+    correct_w: bool,
+    epsilon: float,
+    oversampling: tuple[float, float],
+    threads: int,
+) -> tuple[int, int]: ...
 def grid(plan: Plan, visibilities: _Complex, image: _Real) -> None: ...
 def degrid(plan: Plan, image: _Real, visibilities: _Complex) -> None: ...

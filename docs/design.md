@@ -55,8 +55,20 @@ them and returns an opaque plan, and `grid` and `degrid` apply it. This is all t
 the other languages need no concepts of their own. Later features add fields to the records.
 
 **The C interface is written by hand.** It is small, and the C++ tests set and check every member of
-its structures. Making a plan is the only call that can fail, because the others have nothing
-left to check.
+its structures. Making a plan and estimating memory are the only calls that can fail, because the
+others have nothing left to check.
+
+**The interface covers what WSClean needs.** This was tested by replacing ducc in its gridder class,
+in regular, irregular and corrected gridding and in prediction. The results agree within the
+requested accuracy. It led to these choices:
+
+- A function that provides visibilities gets a run of channels of one row. Corrections depend on the
+  row and the channel, and a flat index would have to be searched for every visibility.
+- Visibilities can be in single precision while the calculation is in double precision.
+- Zeros are skipped, because WSClean marks flagged visibilities that way.
+- The memory estimate is linear in the number of visibilities, because WSClean divides its data into
+  chunks before it knows their coordinates. It is an upper bound, which a test compares to the actual
+  allocations.
 
 **The Python package has a compiled part and a typed part.** The compiled part takes arrays of one type
 and layout. The functions around it convert the arguments, so type checkers and documentation tools

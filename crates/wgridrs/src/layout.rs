@@ -11,6 +11,11 @@
 use crate::baselines::{Coordinates, SPEED_OF_LIGHT};
 use crate::image::{Image, WTerm, n_minus_one};
 
+/// Largest number of cells along an axis, and of w-planes.
+///
+/// Both are indexed by `i32`. The margin covers tiles and tilted w-planes.
+pub(crate) const MAX_CELLS: f64 = (i32::MAX / 4) as f64;
+
 /// One axis of the uv-grid together with the image axis it transforms to.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Axis {
