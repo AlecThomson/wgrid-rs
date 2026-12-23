@@ -4,7 +4,7 @@ use std::error::Error;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use num_complex::{Complex, Complex64};
-use wgridrs::{Baselines, ImageGeometry, Planner, WTerm};
+use wgridrs::{Baselines, ImageGeometry, Options, WTerm};
 use wgridrs_testkit::{Array, Narrow, Observation, direct, random_phasors, relative_l2};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -66,10 +66,15 @@ impl<'a> Reference<'a> {
     }
 
     fn check<T: Narrow>(&self, epsilon: f64) -> TestResult {
-        let plan = Planner::new(self.baselines.clone(), self.geometry)
-            .w_term(self.w_term)
-            .epsilon(epsilon)
-            .plan::<T>()?;
+        let plan = wgridrs::plan(
+            self.baselines.clone(),
+            self.geometry,
+            Options {
+                w_term: self.w_term,
+                epsilon,
+                ..Options::default()
+            },
+        )?;
         let visibilities: Vec<Complex<T>> = self
             .visibilities
             .iter()
@@ -77,8 +82,8 @@ impl<'a> Reference<'a> {
             .collect();
         let image: Vec<T> = self.image.iter().map(|&x| T::narrow(x)).collect();
         let errors = [
-            relative_l2(&plan.grid(&visibilities), &self.gridded),
-            relative_l2(&plan.degrid(&image), &self.degridded),
+            relative_l2(&wgridrs::grid(&plan, &visibilities), &self.gridded),
+            relative_l2(&wgridrs::degrid(&plan, &image), &self.degridded),
         ];
         assert!(
             errors.iter().all(|&error| error < epsilon),
@@ -217,11 +222,16 @@ fn keeps_single_precision_for_coherent_sums() -> TestResult {
     let ones = vec![Complex64::ONE; baselines.visibilities()];
     let expected = direct::grid(&baselines, &geometry, FULL, &ones);
     let mut image = vec![0.0_f32; geometry.pixels()];
-    Planner::new(baselines.clone(), &geometry)
-        .w_term(FULL)
-        .epsilon(3e-6)
-        .plan()?
-        .grid_into(|_| Complex::ONE, &mut image);
+    let plan = wgridrs::plan(
+        baselines.clone(),
+        &geometry,
+        Options {
+            w_term: FULL,
+            epsilon: 3e-6,
+            ..Options::default()
+        },
+    )?;
+    wgridrs::grid_into(&plan, |_| Complex::ONE, &mut image);
     let error = relative_l2(&image, &expected);
     assert!(error < 3e-6, "{error:e}");
     Ok(())
@@ -249,11 +259,17 @@ fn applies_weights_and_masks() -> TestResult {
         .zip(&mask)
         .map(|(&weight, &keep)| if keep { weight } else { 0.0 })
         .collect();
-    let plan = Planner::new(baselines.clone(), &geometry)
-        .w_term(FULL)
-        .epsilon(1e-10)
-        .mask(&mask)
-        .plan_weighted(&weights)?;
+    let plan = wgridrs::plan(
+        baselines.clone(),
+        &geometry,
+        Options {
+            w_term: FULL,
+            epsilon: 1e-10,
+            weights: Some((&weights).into()),
+            mask: Some((&mask).into()),
+            ..Options::default()
+        },
+    )?;
 
     let mut visibilities = random_phasors(count, 7);
     let weighted: Vec<Complex64> = visibilities
@@ -268,7 +284,7 @@ fn applies_weights_and_masks() -> TestResult {
         }
     }
     let expected = direct::grid(&baselines, &geometry, FULL, &weighted);
-    assert!(relative_l2(&plan.grid(&visibilities), &expected) < 1e-10);
+    assert!(relative_l2(&wgridrs::grid(&plan, &visibilities), &expected) < 1e-10);
 
     let image = random_image(&geometry);
     let expected: Vec<Complex64> = direct::degrid(&baselines, &geometry, FULL, &image)
@@ -276,7 +292,7 @@ fn applies_weights_and_masks() -> TestResult {
         .zip(&combined)
         .map(|(v, w)| v * w)
         .collect();
-    let actual = plan.degrid(&image);
+    let actual = wgridrs::degrid(&plan, &image);
     assert!(relative_l2(&actual, &expected) < 1e-10);
     assert!(
         actual
@@ -296,18 +312,21 @@ fn gridding_and_degridding_are_adjoint() -> TestResult {
     let image = random_image(&geometry);
     for w_term in W_TERMS {
         // The identity holds to machine precision, not just to the requested accuracy.
-        let plan = Planner::new(baselines.clone(), &geometry)
-            .w_term(w_term)
-            .epsilon(1e-3)
-            .plan()?;
-        let in_image: f64 = plan
-            .grid(&visibilities)
+        let plan = wgridrs::plan(
+            baselines.clone(),
+            &geometry,
+            Options {
+                w_term,
+                epsilon: 1e-3,
+                ..Options::default()
+            },
+        )?;
+        let in_image: f64 = wgridrs::grid(&plan, &visibilities)
             .iter()
             .zip(&image)
             .map(|(a, b)| a * b)
             .sum();
-        let in_visibilities: f64 = plan
-            .degrid(&image)
+        let in_visibilities: f64 = wgridrs::degrid(&plan, &image)
             .iter()
             .zip(&visibilities)
             .map(|(a, b)| (a.conj() * b).re)
@@ -327,9 +346,14 @@ fn calls_the_visibility_function_once() -> TestResult {
     let visibilities = random_phasors(baselines.visibilities(), 5);
     let mask: Vec<bool> = (0..visibilities.len()).map(|i| i % 3 != 0).collect();
     let geometry = wide_field()?;
-    let plan = Planner::new(baselines.clone(), &geometry)
-        .mask(&mask)
-        .plan()?;
+    let plan = wgridrs::plan(
+        baselines.clone(),
+        &geometry,
+        Options {
+            mask: Some((&mask).into()),
+            ..Options::default()
+        },
+    )?;
     let calls: Vec<AtomicU8> = visibilities.iter().map(|_| AtomicU8::new(0)).collect();
     // Previous contents must not matter.
     let mut image = vec![f64::NAN; geometry.pixels()];
@@ -337,8 +361,8 @@ fn calls_the_visibility_function_once() -> TestResult {
         calls[index].fetch_add(1, Ordering::Relaxed);
         visibilities[index]
     };
-    plan.grid_into(visibility, &mut image);
-    assert!(relative_l2(&image, &plan.grid(&visibilities)) < 1e-12);
+    wgridrs::grid_into(&plan, visibility, &mut image);
+    assert!(relative_l2(&image, &wgridrs::grid(&plan, &visibilities)) < 1e-12);
     for (calls, &keep) in calls.iter().zip(&mask) {
         assert_eq!(calls.load(Ordering::Relaxed), u8::from(keep));
     }
@@ -349,17 +373,22 @@ fn calls_the_visibility_function_once() -> TestResult {
 fn accepts_empty_selections() -> TestResult {
     let geometry = wide_field()?;
     let baselines = Baselines::uniform(&[], &[1e9])?;
-    let plan = Planner::new(baselines.clone(), &geometry).plan::<f32>()?;
-    assert!(plan.grid(&[]).iter().all(|&x| x == 0.0));
-    assert_eq!(plan.degrid(&vec![1.0; geometry.pixels()]), []);
+    let plan = wgridrs::plan(baselines.clone(), &geometry, Options::<f32>::default())?;
+    assert!(wgridrs::grid(&plan, &[]).iter().all(|&x| x == 0.0));
+    assert_eq!(wgridrs::degrid(&plan, &vec![1.0; geometry.pixels()]), []);
 
     let observation = observation();
     let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
     let mask = vec![false; baselines.visibilities()];
-    let plan = Planner::new(baselines.clone(), &geometry)
-        .mask(&mask)
-        .plan::<f64>()?;
-    let visibilities = plan.degrid(&vec![1.0; geometry.pixels()]);
+    let plan = wgridrs::plan(
+        baselines.clone(),
+        &geometry,
+        Options {
+            mask: Some((&mask).into()),
+            ..Options::default()
+        },
+    )?;
+    let visibilities = wgridrs::degrid(&plan, &vec![1.0; geometry.pixels()]);
     assert!(visibilities.iter().all(|&v| v == Complex64::ZERO));
     Ok(())
 }
@@ -369,24 +398,39 @@ fn rejects_impossible_requests() -> TestResult {
     let observation = observation();
     let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
     let geometry = wide_field()?;
-    let planner = Planner::new(baselines.clone(), &geometry);
+    let plan =
+        |options: Options<'static, f32>| wgridrs::plan(baselines.clone(), &geometry, options);
     assert!(matches!(
-        planner.clone().epsilon(1e-9).plan::<f32>(),
+        plan(Options {
+            epsilon: 1e-9,
+            ..Options::default()
+        }),
         Err(wgridrs::Error::Accuracy { .. })
     ));
     assert!(matches!(
-        planner.clone().mask(&[true]).plan::<f32>(),
+        plan(Options {
+            mask: Some(vec![true].into()),
+            ..Options::default()
+        }),
         Err(wgridrs::Error::SelectionLength { actual: 1, .. })
     ));
     assert!(matches!(
-        planner.plan_weighted(&[1.0_f32]),
+        plan(Options {
+            weights: Some(vec![1.0].into()),
+            ..Options::default()
+        }),
         Err(wgridrs::Error::SelectionLength { actual: 1, .. })
     ));
     let coarse = ImageGeometry::new([48, 64], [1e6, 1e6])?;
     assert!(matches!(
-        Planner::new(baselines.clone(), &coarse)
-            .w_term(WTerm::Neglect)
-            .plan::<f32>(),
+        wgridrs::plan(
+            baselines.clone(),
+            &coarse,
+            Options {
+                w_term: WTerm::Neglect,
+                ..Options::<f32>::default()
+            }
+        ),
         Err(wgridrs::Error::Undersampled)
     ));
     Ok(())

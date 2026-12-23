@@ -1,12 +1,14 @@
-"""Checks what `wgridrs.Plan` adds to the functions that `test_ducc.py` covers."""
+"""Checks what `wgridrs.plan` adds to the functions that `test_ducc.py` covers."""
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import assert_type
 
 import numpy as np
 import pytest
+import wgridrs
 from numpy.typing import NDArray
-from wgridrs import Baselines, Image, Plan
+from wgridrs import Baselines, Image, degrid, grid
 
 SPEED_OF_LIGHT = 299792458.0
 IMAGE = Image((24, 36), (0.02, 0.01), (0.1, -0.2))
@@ -43,9 +45,9 @@ def error(actual: NDArray[np.inexact], expected: NDArray[np.inexact]) -> float:
 
 
 def test_default_is_single_precision() -> None:
-    plan = Plan(Baselines(UVW, FREQUENCIES), IMAGE)
-    image = plan.grid(VISIBILITIES)
-    visibilities = plan.degrid(MODEL)
+    plan = wgridrs.plan(Baselines(UVW, FREQUENCIES), IMAGE)
+    image = grid(plan, VISIBILITIES)
+    visibilities = degrid(plan, MODEL)
     assert_type(image, NDArray[np.float32])
     assert_type(visibilities, NDArray[np.complex64])
     assert image.dtype == np.dtype(np.float32)
@@ -55,9 +57,9 @@ def test_default_is_single_precision() -> None:
 
 
 def test_double_precision() -> None:
-    plan = Plan(Baselines(UVW, FREQUENCIES), IMAGE, epsilon=1e-10, dtype=np.float64)
-    image = plan.grid(VISIBILITIES)
-    visibilities = plan.degrid(MODEL)
+    plan = wgridrs.plan(Baselines(UVW, FREQUENCIES), IMAGE, epsilon=1e-10, dtype=np.float64)
+    image = grid(plan, VISIBILITIES)
+    visibilities = degrid(plan, MODEL)
     assert_type(image, NDArray[np.float64])
     assert_type(visibilities, NDArray[np.complex128])
     assert image.dtype == np.dtype(np.float64)
@@ -70,12 +72,12 @@ def test_bands() -> None:
     bands = [FREQUENCIES[:2], FREQUENCIES[2:]]
     band_of_row = [row % 2 for row in range(40)]
     used = np.tile([True, True, False, False, False, True], 20).reshape(40, 3)
-    baselines = Baselines.with_bands(UVW, bands, band_of_row)
-    assert baselines.visibility_shape == (60,)
-    plan = Plan(baselines, IMAGE, epsilon=1e-10, dtype=np.float64)
+    baselines = Baselines(UVW, bands, band_of_row)
+    plan = wgridrs.plan(baselines, IMAGE, epsilon=1e-10, dtype=np.float64)
+    assert plan.visibility_shape == (60,)
     expected = (PHASORS @ (used * VISIBILITIES).ravel()).real
-    assert error(plan.grid(VISIBILITIES[used]), expected) < 1e-10
-    assert error(plan.degrid(MODEL), EXACT_VISIBILITIES[used]) < 1e-10
+    assert error(grid(plan, VISIBILITIES[used]), expected) < 1e-10
+    assert error(degrid(plan, MODEL), EXACT_VISIBILITIES[used]) < 1e-10
 
 
 def test_weights_and_mask() -> None:
@@ -84,66 +86,68 @@ def test_weights_and_mask() -> None:
     baselines = Baselines(UVW, FREQUENCIES)
     expected = (PHASORS @ (used * weights * VISIBILITIES).ravel()).real
     for mask in (used, used.astype(np.uint8)):
-        plan = Plan(baselines, IMAGE, epsilon=1e-10, weights=weights, mask=mask, dtype=np.float64)
-        assert error(plan.grid(VISIBILITIES), expected) < 1e-10
+        plan = wgridrs.plan(
+            baselines, IMAGE, epsilon=1e-10, weights=weights, mask=mask, dtype=np.float64
+        )
+        assert error(grid(plan, VISIBILITIES), expected) < 1e-10
         out = np.full((40, 3), 7 + 7j)
-        assert plan.degrid(MODEL, out) is out
+        assert degrid(plan, MODEL, out) is out
         assert error(out, used * weights * EXACT_VISIBILITIES) < 1e-10
         assert np.all(out[~used] == 0)
 
 
 def test_memory_layouts() -> None:
     baselines = Baselines(np.asfortranarray(UVW), FREQUENCIES)
-    plan = Plan(baselines, IMAGE, epsilon=1e-10, dtype=np.float64)
-    expected_image, expected_visibilities = plan.grid(VISIBILITIES), plan.degrid(MODEL)
-    assert error(plan.grid(np.asfortranarray(VISIBILITIES)), expected_image) < 1e-14
-    assert error(plan.degrid(np.asfortranarray(MODEL)), expected_visibilities) < 1e-14
+    plan = wgridrs.plan(baselines, IMAGE, epsilon=1e-10, dtype=np.float64)
+    expected_image, expected_visibilities = grid(plan, VISIBILITIES), degrid(plan, MODEL)
+    assert error(grid(plan, np.asfortranarray(VISIBILITIES)), expected_image) < 1e-14
+    assert error(degrid(plan, np.asfortranarray(MODEL)), expected_visibilities) < 1e-14
 
     mosaic = np.full((48, 40), 7.0)
-    plan.grid(VISIBILITIES, mosaic[::2, 2:38])
+    grid(plan, VISIBILITIES, mosaic[::2, 2:38])
     assert error(mosaic[::2, 2:38], expected_image) < 1e-14
     assert np.all(mosaic[1::2] == 7)
     assert np.all(mosaic[:, [0, 1, 38, 39]] == 7)
     fortran = np.empty((40, 3), complex, order="F")
-    assert error(plan.degrid(MODEL, fortran), expected_visibilities) < 1e-14
+    assert error(degrid(plan, MODEL, fortran), expected_visibilities) < 1e-14
 
 
 def test_plan_does_not_depend_on_its_inputs() -> None:
     uvw, weights = UVW.copy(), np.ones((40, 3))
-    plan = Plan(
+    plan = wgridrs.plan(
         Baselines(uvw, FREQUENCIES), IMAGE, epsilon=1e-10, weights=weights, dtype=np.float64
     )
     uvw[:] = 0
     weights[:] = 0
-    assert error(plan.grid(VISIBILITIES), EXACT_IMAGE) < 1e-10
+    assert error(grid(plan, VISIBILITIES), EXACT_IMAGE) < 1e-10
 
 
 @pytest.mark.parametrize("threads", [0, 2])
 def test_plan_works_from_several_threads(threads: int) -> None:
-    plan = Plan(
+    plan = wgridrs.plan(
         Baselines(UVW, FREQUENCIES), IMAGE, epsilon=1e-10, dtype=np.float64, threads=threads
     )
     with ThreadPoolExecutor(4) as executor:
-        for image in executor.map(plan.grid, [VISIBILITIES] * 16):
+        for image in executor.map(partial(grid, plan), [VISIBILITIES] * 16):
             assert error(image, EXACT_IMAGE) < 1e-10
 
 
 def test_errors() -> None:
     baselines = Baselines(UVW, FREQUENCIES)
-    plan = Plan(baselines, IMAGE)
+    plan = wgridrs.plan(baselines, IMAGE)
     with pytest.raises(ValueError, match=r"uvw must have the shape \(any, 3\)"):
-        Baselines(UVW.T, FREQUENCIES)
+        wgridrs.plan(Baselines(UVW.T, FREQUENCIES), IMAGE)
     with pytest.raises(ValueError, match="one of the 1 bands"):
-        Baselines.with_bands(UVW, [FREQUENCIES], np.full(40, -1))
+        wgridrs.plan(Baselines(UVW, [FREQUENCIES], np.full(40, -1)), IMAGE)
     with pytest.raises(ValueError, match="must be even"):
-        Plan(baselines, Image((23, 36), (0.02, 0.01)))
+        wgridrs.plan(baselines, Image((23, 36), (0.02, 0.01)))
     with pytest.raises(ValueError, match="out of reach"):
-        Plan(baselines, IMAGE, epsilon=1e-9)
+        wgridrs.plan(baselines, IMAGE, epsilon=1e-9)
     with pytest.raises(ValueError, match="visibilities must have the shape"):
-        plan.grid(VISIBILITIES.T)
+        grid(plan, VISIBILITIES.T)
     with pytest.raises(ValueError, match="weights must have the shape"):
-        Plan(baselines, IMAGE, weights=np.ones(3))
+        wgridrs.plan(baselines, IMAGE, weights=np.ones(3))
     with pytest.raises(ValueError, match="out must have the shape"):
-        plan.grid(VISIBILITIES, np.empty((2, 2), np.float32))
+        grid(plan, VISIBILITIES, np.empty((2, 2), np.float32))
     with pytest.raises(TypeError, match="Cannot cast"):
-        plan.degrid(MODEL * 1j)
+        degrid(plan, MODEL * 1j)

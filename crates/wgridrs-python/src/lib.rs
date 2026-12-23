@@ -8,7 +8,7 @@ use numpy::{Element, PyArrayDyn, PyArrayMethods, PyReadonlyArrayDyn};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuilder};
-use wgridrs::{Baselines, ImageGeometry, Plan, Planner, Real, WTerm};
+use wgridrs::{Baselines, ImageGeometry, Options, Plan, Real, WTerm};
 
 /// A plan with the threads that run it.
 #[derive(Debug)]
@@ -19,14 +19,18 @@ struct Handle<T: Real> {
 }
 
 impl<T: Real> Handle<T> {
-    fn new(planner: Planner<'static>, weights: Option<Vec<T>>, threads: usize) -> PyResult<Self> {
+    fn new(
+        baselines: Baselines<'static>,
+        geometry: &ImageGeometry,
+        options: Options<'static, T>,
+        threads: usize,
+    ) -> PyResult<Self> {
         let pool = (threads > 0)
             .then(|| ThreadPoolBuilder::new().num_threads(threads).build())
             .transpose()
             .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
-        let plan = install(pool.as_ref(), || match weights {
-            Some(weights) => planner.plan_weighted(weights),
-            None => planner.plan(),
+        let plan = install(pool.as_ref(), || {
+            wgridrs::plan(baselines, geometry, options)
         });
         Ok(Self {
             plan: plan.map_err(|error| value_error(&error))?,
@@ -96,15 +100,14 @@ macro_rules! define {
                 } else {
                     WTerm::Neglect
                 };
-                let mut planner = Planner::new(baselines, &geometry)
-                    .w_term(w_term)
-                    .epsilon(epsilon)
-                    .oversampling(oversampling[0]..=oversampling[1]);
-                if let Some(mask) = mask {
-                    planner = planner.mask(copy(&mask)?);
-                }
-                let weights = weights.as_ref().map(copy).transpose()?;
-                py.detach(|| Handle::new(planner, weights, threads))
+                let options = Options {
+                    w_term,
+                    epsilon,
+                    oversampling: oversampling[0]..=oversampling[1],
+                    weights: weights.as_ref().map(copy).transpose()?.map(Into::into),
+                    mask: mask.as_ref().map(copy).transpose()?.map(Into::into),
+                };
+                py.detach(|| Handle::new(baselines, &geometry, options, threads))
                     .map(Self)
             }
 
@@ -121,7 +124,7 @@ macro_rules! define {
                 let image = image.as_slice_mut()?;
                 py.detach(|| {
                     install(pool.as_ref(), || {
-                        plan.grid_into(|index| visibilities[index], image);
+                        wgridrs::grid_into(plan, |index| visibilities[index], image);
                     });
                 });
                 Ok(())
@@ -138,7 +141,11 @@ macro_rules! define {
                 let image = image.as_slice()?;
                 let mut visibilities = visibilities.try_readwrite()?;
                 let visibilities = visibilities.as_slice_mut()?;
-                py.detach(|| install(pool.as_ref(), || plan.degrid_into(image, visibilities)));
+                py.detach(|| {
+                    install(pool.as_ref(), || {
+                        wgridrs::degrid_into(plan, image, visibilities)
+                    })
+                });
                 Ok(())
             }
         }

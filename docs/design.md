@@ -49,12 +49,17 @@ The fallback is CUDA alone, through `cudarc` and with kernels in CUDA C.
 **Plans own their description, which may borrow its arrays.** The bindings hold plans for longer than
 any Rust scope. If a plan borrowed the description too, they would need self-referential types.
 
+**All languages share one shape: data and functions.** The coordinates, the pixels and the options are
+plain data. `plan` turns them into a plan, and `grid` and `degrid` apply it. This is all that C can
+express, so the other languages need no concepts of their own. Later features add fields to the
+options.
+
 **The C interface is written by hand.** It is small, and the C++ tests set and check every member of
 its only structure. Making a plan is the only call that can fail, because the others have nothing
 left to check.
 
 **The Python package has a compiled part and a typed part.** The compiled part takes arrays of one type
-and layout. The classes around it convert the arguments, so type checkers and documentation tools
+and layout. The functions around it convert the arguments, so type checkers and documentation tools
 see their source and not only a stub.
 
 **ducc's Python tests run unmodified.** `wgridrs.ducc` has the functions of `ducc0.wgridder`, and CI runs

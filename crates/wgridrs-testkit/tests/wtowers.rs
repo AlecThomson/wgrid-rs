@@ -8,7 +8,7 @@ use std::error::Error;
 use num_complex::Complex64;
 use ska_sdp_func::WTowers;
 use wgridrs::subgrid::{ATerms, RowATerms, SubgridPlan};
-use wgridrs::{Baselines, ImageGeometry, Planner, WTerm};
+use wgridrs::{Baselines, ImageGeometry, Options, WTerm};
 use wgridrs_testkit::{Array, Jones, Observation, direct, random_phasors, relative_l2};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -99,12 +99,21 @@ fn gridders_agree_with_the_reference() -> TestResult {
             );
         };
 
-        let plan = Planner::new(baselines.clone(), &geometry)
-            .w_term(W_TERM)
-            .epsilon(EPSILON)
-            .oversampling(1.5..=2.6)
-            .plan()?;
-        check("gridder", &plan.grid(&visibilities), &plan.degrid(&image));
+        let plan = wgridrs::plan(
+            baselines.clone(),
+            &geometry,
+            Options {
+                w_term: W_TERM,
+                epsilon: EPSILON,
+                oversampling: 1.5..=2.6,
+                ..Options::default()
+            },
+        )?;
+        check(
+            "gridder",
+            &wgridrs::grid(&plan, &visibilities),
+            &wgridrs::degrid(&plan, &image),
+        );
 
         // This height results in several towers.
         let towers = SubgridPlan::new(&plan, &identity, 3, EPSILON)?.ok_or("no visibilities")?;

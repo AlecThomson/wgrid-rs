@@ -45,6 +45,7 @@ ignore = [
     "CPY001",  # LICENSE covers all files.
     "D203",    # Conflicts with D211.
     "D213",    # Conflicts with D212.
+    "SLF001",  # Functions access the private fields of plans.
     "PLR0913", # Gridding has many options.
     "PLR0917", # So does ducc.
 ]

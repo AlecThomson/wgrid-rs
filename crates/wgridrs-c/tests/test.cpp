@@ -141,14 +141,15 @@ void test_results(const Observation &observation, double epsilon, bool divide_by
                                                         : untouched);
   }
 
-  const wgridrs::Plan<T> plan(problem, weights.data());
+  const auto plan = wgridrs::plan<T>(problem, weights.data());
   std::vector<T> gridded(pixels, T(5));
-  plan.grid(visibilities.data(), gridded.data());
+  wgridrs::grid(plan, visibilities.data(), gridded.data());
   check(error(gridded, expected_image) < epsilon, name + " gridding");
 
   std::atomic<std::size_t> calls{0};
   std::vector<T> gridded_from(pixels, T(5));
-  plan.grid_from(
+  wgridrs::grid_from(
+      plan,
       [&](std::size_t i) {
         ++calls;
         return visibilities[i];
@@ -160,7 +161,7 @@ void test_results(const Observation &observation, double epsilon, bool divide_by
   check(calls == used, name + " number of calls");
 
   std::vector<std::complex<T>> degridded(count, untouched);
-  plan.degrid(image.data(), degridded.data());
+  wgridrs::degrid(plan, image.data(), degridded.data());
   check(error(degridded, expected_visibilities) < epsilon, name + " degridding");
   bool unchanged = true;
   for (std::size_t i = 0; i < count; ++i) {
@@ -174,17 +175,18 @@ void test_errors(const Observation &observation) {
   problem.size[0] = 23;
   std::string message;
   try {
-    const wgridrs::Plan<float> plan(problem);
+    wgridrs::plan<float>(problem);
   } catch (const std::invalid_argument &error) {
     message = error.what();
   }
   check(message.find("23") != std::string::npos, "message for an odd image size");
 
-  const wgridrs::Plan<float> plan(observation.problem());
+  const auto plan = wgridrs::plan<float>(observation.problem());
   std::vector<float> image(problem.size[0] * problem.size[1] + problem.size[1]);
   message.clear();
   try {
-    plan.grid_from(
+    wgridrs::grid_from(
+        plan,
         [](std::size_t) -> std::complex<float> { throw std::runtime_error("from the callback"); },
         image.data());
   } catch (const std::runtime_error &error) {

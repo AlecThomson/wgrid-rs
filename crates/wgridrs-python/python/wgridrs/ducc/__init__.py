@@ -4,7 +4,7 @@ Code that uses ducc works after changing its import::
 
     import wgridrs.ducc as wgridder
 
-These functions make a new `wgridrs.Plan` in every call. Keeping a plan is faster if the same
+These functions make a new plan in every call. Using `wgridrs.plan` is faster if the same
 visibilities are gridded or predicted more than once.
 """
 
@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Required, TypedDict, Unpack
 
 import numpy as np
 
-from wgridrs._plan import Baselines, Image, Plan
+from wgridrs._plan import Baselines, Image, Plan, degrid, grid, plan
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -100,8 +100,8 @@ def vis2dirty(
 
     """
     size = _image_size(npix_x, npix_y, dirty)
-    return _plan(Baselines(uvw, freq, flip=_flip(options)), size, vis.dtype, options).grid(
-        vis, dirty
+    return grid(
+        _plan(Baselines(uvw, freq, flip=_flip(options)), size, vis.dtype, options), vis, dirty
     )
 
 
@@ -130,8 +130,8 @@ def dirty2vis(
 
     """
     size = _image_size(0, 0, dirty)
-    return _plan(Baselines(uvw, freq, flip=_flip(options)), size, dirty.dtype, options).degrid(
-        dirty, vis
+    return degrid(
+        _plan(Baselines(uvw, freq, flip=_flip(options)), size, dirty.dtype, options), dirty, vis
     )
 
 
@@ -170,9 +170,9 @@ def vis2dirty_bda(
 
     """
     bands = _bands(freqlist_nfreqs, freqlist_freqs)
-    baselines = Baselines.with_bands(uvw, bands, freqlist_id, flip=_flip(options))
+    baselines = Baselines(uvw, bands, freqlist_id, flip=_flip(options))
     size = _image_size(npix_x, npix_y, dirty)
-    return _plan(baselines, size, vis.dtype, options).grid(vis, dirty)
+    return grid(_plan(baselines, size, vis.dtype, options), vis, dirty)
 
 
 def dirty2vis_bda(
@@ -206,8 +206,8 @@ def dirty2vis_bda(
 
     """
     bands = _bands(freqlist_nfreqs, freqlist_freqs)
-    baselines = Baselines.with_bands(uvw, bands, freqlist_id, flip=_flip(options))
-    return _plan(baselines, _image_size(0, 0, dirty), dirty.dtype, options).degrid(dirty, vis)
+    baselines = Baselines(uvw, bands, freqlist_id, flip=_flip(options))
+    return degrid(_plan(baselines, _image_size(0, 0, dirty), dirty.dtype, options), dirty, vis)
 
 
 # In ducc, these have required arguments after an optional one, which Python cannot express. The
@@ -288,7 +288,7 @@ def _plan(
         (options.get("center_x", 0.0), options.get("center_y", 0.0)),
     )
     precision: type[Any] = np.finfo(dtype).dtype.type
-    return Plan(
+    return plan(
         baselines,
         image,
         correct_w=options.get("do_wgridding", False),

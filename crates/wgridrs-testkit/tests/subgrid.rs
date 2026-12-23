@@ -4,7 +4,7 @@ use std::error::Error;
 
 use num_complex::{Complex, Complex64};
 use wgridrs::subgrid::{ATerms, RowATerms, SubgridPlan};
-use wgridrs::{Baselines, ImageGeometry, Plan, Planner, Real, WTerm};
+use wgridrs::{Baselines, ImageGeometry, Options, Plan, Real, WTerm};
 use wgridrs_testkit::{Array, Jones, Narrow, Observation, a_terms, random_phasors, relative_l2};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -132,11 +132,16 @@ where
         baselines: &'b Baselines<'b>,
         epsilon: f64,
     ) -> Result<Plan<'b, T>, wgridrs::Error> {
-        Planner::new(baselines.clone(), self.geometry)
-            .w_term(self.w_term)
-            .epsilon(epsilon)
-            .oversampling(1.5..=2.6)
-            .plan()
+        wgridrs::plan(
+            baselines.clone(),
+            self.geometry,
+            Options {
+                w_term: self.w_term,
+                epsilon,
+                oversampling: 1.5..=2.6,
+                ..Options::default()
+            },
+        )
     }
 
     /// Grids and degrids through subgrids.
@@ -259,9 +264,9 @@ fn identity_a_terms_reproduce_the_scalar_gridder() -> TestResult {
     let plan = reference.plan::<f64>(&baselines, EPSILON)?;
     let actual = reference.apply(&plan, EPSILON, 4, 0)?;
     for diagonal in [0, 3] {
-        let gridded = plan.grid(&reference.visibilities[diagonal]);
+        let gridded = wgridrs::grid(&plan, &reference.visibilities[diagonal]);
         assert!(relative_l2(&actual.gridded[diagonal], &gridded) < EPSILON);
-        let degridded = plan.degrid(&reference.image[diagonal]);
+        let degridded = wgridrs::degrid(&plan, &reference.image[diagonal]);
         assert!(relative_l2(&actual.degridded[diagonal], &degridded) < EPSILON);
     }
     Ok(())

@@ -10,13 +10,13 @@ The interface may change until the first release. See [docs/design.md](docs/desi
 plan.
 
 ```rust
-use wgridrs::{Baselines, ImageGeometry, Planner};
+use wgridrs::{Baselines, ImageGeometry, Options};
 
 let baselines = Baselines::uniform(&uvw, &frequencies)?;
 let geometry = ImageGeometry::new([4096, 4096], [pixel_size, pixel_size])?;
-let plan = Planner::new(baselines, &geometry).epsilon(1e-4).plan()?;
-let dirty = plan.grid(&visibilities);
-let predicted = plan.degrid(&model);
+let plan = wgridrs::plan(baselines, &geometry, Options::default())?;
+let dirty = wgridrs::grid(&plan, &visibilities);
+let predicted = wgridrs::degrid(&plan, &model);
 ```
 
 A plan can be reused for any number of images with the same coordinates.
@@ -34,9 +34,9 @@ problem.channels = frequencies.size();
 problem.size[0] = problem.size[1] = 4096;
 problem.pixel_size[0] = problem.pixel_size[1] = pixel_size;
 
-const wgridrs::Plan<float> plan(problem);
-plan.grid(visibilities.data(), dirty.data());
-plan.degrid(model.data(), predicted.data());
+const auto plan = wgridrs::plan<float>(problem);
+wgridrs::grid(plan, visibilities.data(), dirty.data());
+wgridrs::degrid(plan, model.data(), predicted.data());
 ```
 
 [`wgridrs.h`](crates/wgridrs-c/include/wgridrs.h) describes all options, and is the interface for C. With
@@ -54,9 +54,9 @@ import wgridrs
 
 baselines = wgridrs.Baselines(uvw, frequencies)
 image = wgridrs.Image((4096, 4096), (pixel_size, pixel_size))
-plan = wgridrs.Plan(baselines, image, epsilon=1e-4)
-dirty = plan.grid(visibilities)
-predicted = plan.degrid(model)
+plan = wgridrs.plan(baselines, image, epsilon=1e-4)
+dirty = wgridrs.grid(plan, visibilities)
+predicted = wgridrs.degrid(plan, model)
 ```
 
 To install it from a clone of this repository, which needs Rust:

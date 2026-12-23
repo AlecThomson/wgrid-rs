@@ -8,7 +8,7 @@ use std::error::Error;
 
 use ducc::Ducc;
 use num_complex::{Complex, Complex64};
-use wgridrs::{Baselines, ImageGeometry, Planner, WTerm};
+use wgridrs::{Baselines, ImageGeometry, Options, WTerm};
 use wgridrs_testkit::{Array, Narrow, Observation, random_phasors, relative_l2};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -48,17 +48,22 @@ fn compare<T: Narrow + ducc::Precision>(
         epsilon,
         threads: 0,
     };
-    let plan = Planner::new(baselines.clone(), geometry)
-        .w_term(w_term)
-        .epsilon(epsilon)
-        .plan::<T>()?;
+    let plan = wgridrs::plan(
+        baselines.clone(),
+        geometry,
+        Options {
+            w_term,
+            epsilon,
+            ..Options::default()
+        },
+    )?;
     let differences: [f64; 2] = [
         relative_l2(
-            &plan.grid(&visibilities),
+            &wgridrs::grid(&plan, &visibilities),
             &ducc.grid(&baselines, geometry, w_term, &visibilities)?,
         ),
         relative_l2(
-            &plan.degrid(&image),
+            &wgridrs::degrid(&plan, &image),
             &ducc.degrid(&baselines, geometry, w_term, &image)?,
         ),
     ];

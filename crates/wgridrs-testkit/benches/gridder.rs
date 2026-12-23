@@ -12,7 +12,7 @@ use std::hint::black_box;
 use criterion::{BenchmarkId, Criterion, SamplingMode, Throughput};
 use ducc::{Ducc, Precision};
 use num_complex::Complex;
-use wgridrs::{Baselines, Planner, Real, WTerm};
+use wgridrs::{Baselines, Options, Real, WTerm};
 use wgridrs_testkit::Array;
 
 struct Workload {
@@ -54,24 +54,22 @@ fn bench<T: Precision + Real>(
         let image = ducc.grid(&baselines, &geometry, w_term, &visibilities)?;
 
         group.throughput(Throughput::Elements(baselines.visibilities() as u64));
-        let planner = Planner::new(baselines.clone(), &geometry)
-            .w_term(w_term)
-            .epsilon(epsilon);
+        let plan = || {
+            wgridrs::plan(
+                baselines.clone(),
+                &geometry,
+                Options {
+                    w_term,
+                    epsilon,
+                    ..Options::default()
+                },
+            )
+        };
         group.bench_function(BenchmarkId::new("wgridrs/grid", size), |bencher| {
-            bencher.iter(|| {
-                planner
-                    .clone()
-                    .plan()
-                    .map(|plan| plan.grid(black_box(&visibilities)))
-            });
+            bencher.iter(|| plan().map(|plan| wgridrs::grid(&plan, black_box(&visibilities))));
         });
         group.bench_function(BenchmarkId::new("wgridrs/degrid", size), |bencher| {
-            bencher.iter(|| {
-                planner
-                    .clone()
-                    .plan()
-                    .map(|plan| plan.degrid(black_box(&image)))
-            });
+            bencher.iter(|| plan().map(|plan| wgridrs::degrid(&plan, black_box(&image))));
         });
         group.bench_function(BenchmarkId::new("ducc/grid", size), |bencher| {
             bencher.iter(|| ducc.grid(&baselines, &geometry, w_term, black_box(&visibilities)));

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, NamedTuple, Self, overload
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, NamedTuple, cast, overload
 
 import numpy as np
 
@@ -16,80 +16,31 @@ if TYPE_CHECKING:
     from numpy.typing import ArrayLike, NDArray
 
 
+@dataclass(frozen=True, eq=False)
 class Baselines:
     """Coordinates of a set of visibilities.
 
-    Each row is one baseline at one time. All rows cover the same channels, unless the object is
-    made by `with_bands`.
+    Each row is one baseline at one time.
 
     Parameters
     ----------
     uvw
         Baseline coordinates in metres, with the shape ``(rows, 3)``.
     frequencies
-        Channel frequencies in Hz, sorted in either direction.
+        Channel frequencies in Hz, sorted in either direction. If `band_of_row` is given, a sequence
+        of such arrays, one for each band.
+    band_of_row
+        Index of the band that each row covers, for rows that differ in their channels, as after
+        baseline-dependent averaging.
     flip
         Whether to negate u, v and w, for data with other sign conventions.
 
     """
 
-    visibility_shape: tuple[int, ...]
-    """Shape of the visibilities, weights and mask.
-
-    It is ``(rows, channels)``. If rows differ in their channels, the visibilities of all rows
-    follow one another along a single axis.
-    """
-
-    def __init__(
-        self,
-        uvw: ArrayLike,
-        frequencies: ArrayLike,
-        *,
-        flip: tuple[bool, bool, bool] = (False, False, False),
-    ) -> None:
-        """Describe rows that all cover the same `frequencies`."""
-        self.uvw = _convert("uvw", uvw, np.float64, (None, 3))
-        self.frequencies = _convert("frequencies", frequencies, np.float64, (None,))
-        self.band_of_row: NDArray[np.uintp] | None = None
-        self.band_sizes: list[int] = []
-        self.flip = flip
-        self.visibility_shape = (len(self.uvw), len(self.frequencies))
-
-    @classmethod
-    def with_bands(
-        cls,
-        uvw: ArrayLike,
-        bands: Sequence[ArrayLike],
-        band_of_row: ArrayLike,
-        *,
-        flip: tuple[bool, bool, bool] = (False, False, False),
-    ) -> Self:
-        """Describe rows that each cover one of several bands.
-
-        This is the case after baseline-dependent averaging.
-
-        Parameters
-        ----------
-        uvw
-            Baseline coordinates in metres, with the shape ``(rows, 3)``.
-        bands
-            Channel frequencies of each band in Hz, sorted in either direction.
-        band_of_row
-            Index of the band that each row covers.
-        flip
-            Whether to negate u, v and w, for data with other sign conventions.
-
-        """
-        frequencies = [_convert("bands", band, np.float64, (None,)) for band in bands]
-        baselines = cls(uvw, np.concatenate([np.empty(0), *frequencies]), flip=flip)
-        rows = _convert("band_of_row", band_of_row, np.intp, (len(baselines.uvw),))
-        if np.any((rows < 0) | (rows >= len(frequencies))):
-            message = f"band_of_row must refer to one of the {len(frequencies)} bands"
-            raise ValueError(message)
-        baselines.band_of_row = rows.astype(np.uintp)
-        baselines.band_sizes = [len(band) for band in frequencies]
-        baselines.visibility_shape = (sum(len(frequencies[band]) for band in rows),)
-        return baselines
+    uvw: ArrayLike
+    frequencies: ArrayLike | Sequence[ArrayLike]
+    band_of_row: ArrayLike | None = None
+    flip: tuple[bool, bool, bool] = (False, False, False)
 
 
 @dataclass(frozen=True)
@@ -112,11 +63,76 @@ class Image:
     centre: tuple[float, float] = (0.0, 0.0)
 
 
+@dataclass(frozen=True, eq=False)
 class Plan[R: np.floating, C: np.complexfloating]:
-    """Everything that does not depend on the visibilities or the image.
+    """Everything that does not depend on the visibilities or the image, made by `plan`.
 
     A plan can be used any number of times, in both directions, and from several threads at once.
-    It copies the arrays that describe the problem.
+    """
+
+    image_shape: tuple[int, int]
+    """Shape of the images, with l along the first axis."""
+
+    visibility_shape: tuple[int, ...]
+    """Shape of the visibilities, weights and mask.
+
+    It is ``(rows, channels)``. If rows differ in their channels, the visibilities of all rows
+    follow one another along a single axis.
+    """
+
+    _precision: _Precision[R, C] = field(repr=False)
+    _transforms: _core._Plan[R, C] = field(repr=False)
+
+
+# The overloads would only overlap for a type that is both float32 and float64.
+@overload
+def plan(  # type: ignore[overload-overlap]
+    baselines: Baselines,
+    image: Image,
+    *,
+    correct_w: bool = True,
+    divide_by_n: bool = False,
+    epsilon: float = 1e-4,
+    oversampling: tuple[float, float] = (1.1, 2.6),
+    weights: ArrayLike | None = None,
+    mask: ArrayLike | None = None,
+    dtype: type[np.float64],
+    threads: int = 0,
+) -> Plan[np.float64, np.complex128]: ...
+
+
+@overload
+def plan(
+    baselines: Baselines,
+    image: Image,
+    *,
+    correct_w: bool = True,
+    divide_by_n: bool = False,
+    epsilon: float = 1e-4,
+    oversampling: tuple[float, float] = (1.1, 2.6),
+    weights: ArrayLike | None = None,
+    mask: ArrayLike | None = None,
+    dtype: type[np.float32] = np.float32,
+    threads: int = 0,
+) -> Plan[np.float32, np.complex64]: ...
+
+
+def plan(
+    baselines: Baselines,
+    image: Image,
+    *,
+    correct_w: bool = True,
+    divide_by_n: bool = False,
+    epsilon: float = 1e-4,
+    oversampling: tuple[float, float] = (1.1, 2.6),
+    weights: ArrayLike | None = None,
+    mask: ArrayLike | None = None,
+    dtype: type[np.float32 | np.float64] = np.float32,
+    threads: int = 0,
+) -> Plan[Any, Any]:
+    """Choose the kernel and grid size, and sort the visibilities.
+
+    The plan does not refer to any of the given arrays.
 
     Parameters
     ----------
@@ -149,125 +165,95 @@ class Plan[R: np.floating, C: np.complexfloating]:
         If the problem is inconsistent or the accuracy is out of reach.
 
     """
+    precision = _PRECISIONS.get(np.dtype(dtype))
+    if precision is None:
+        message = f"dtype must be float32 or float64, not {np.dtype(dtype)}"
+        raise TypeError(message)
+    uvw = _convert("uvw", baselines.uvw, np.float64, (None, 3))
+    shape: tuple[int, ...]
+    if baselines.band_of_row is None:
+        band = cast("ArrayLike", baselines.frequencies)
+        frequencies = _convert("frequencies", band, np.float64, (None,))
+        band_of_row, band_sizes = None, []
+        shape = (len(uvw), len(frequencies))
+    else:
+        bands = [
+            _convert("each band", band, np.float64, (None,))
+            for band in cast("Sequence[ArrayLike]", baselines.frequencies)
+        ]
+        rows = _convert("band_of_row", baselines.band_of_row, np.intp, (len(uvw),))
+        if np.any((rows < 0) | (rows >= len(bands))):
+            message = f"band_of_row must refer to one of the {len(bands)} bands"
+            raise ValueError(message)
+        frequencies = np.concatenate([np.empty(0), *bands])
+        band_of_row, band_sizes = rows.astype(np.uintp), [len(band) for band in bands]
+        shape = (int(np.array(band_sizes, np.intp)[rows].sum()),)
+    transforms = precision.plan(
+        uvw=uvw,
+        frequencies=frequencies,
+        band_of_row=band_of_row,
+        band_sizes=band_sizes,
+        flip=baselines.flip,
+        size=image.size,
+        pixel_size=image.pixel_size,
+        centre=image.centre,
+        correct_w=correct_w,
+        divide_by_n=divide_by_n,
+        epsilon=epsilon,
+        oversampling=oversampling,
+        weights=None if weights is None else _convert("weights", weights, precision.real, shape),
+        mask=None if mask is None else _convert("mask", np.not_equal(mask, 0), np.bool, shape),
+        threads=threads,
+    )
+    return Plan(image.size, shape, precision, transforms)
 
-    image_shape: tuple[int, int]
-    """Shape of the images, with l along the first axis."""
 
-    visibility_shape: tuple[int, ...]
-    """Shape of the visibilities, weights and mask, as given by the baselines."""
+def grid[R: np.floating, C: np.complexfloating](
+    plan: Plan[R, C], visibilities: ArrayLike, out: NDArray[R] | None = None
+) -> NDArray[R]:
+    """Compute the dirty image, the sum over all visibilities V of ``Re(V exp(+i phase))``.
 
-    @overload
-    def __init__(
-        self: Plan[np.float32, np.complex64],
-        baselines: Baselines,
-        image: Image,
-        *,
-        correct_w: bool = True,
-        divide_by_n: bool = False,
-        epsilon: float = 1e-4,
-        oversampling: tuple[float, float] = (1.1, 2.6),
-        weights: ArrayLike | None = None,
-        mask: ArrayLike | None = None,
-        dtype: type[np.float32] = np.float32,
-        threads: int = 0,
-    ) -> None: ...
+    Parameters
+    ----------
+    plan
+        Result of `plan`.
+    visibilities
+        Array with the shape `Plan.visibility_shape`.
+    out
+        Array to overwrite with the image and return, instead of a new one.
 
-    @overload
-    def __init__(
-        self: Plan[np.float64, np.complex128],
-        baselines: Baselines,
-        image: Image,
-        *,
-        correct_w: bool = True,
-        divide_by_n: bool = False,
-        epsilon: float = 1e-4,
-        oversampling: tuple[float, float] = (1.1, 2.6),
-        weights: ArrayLike | None = None,
-        mask: ArrayLike | None = None,
-        dtype: type[np.float64],
-        threads: int = 0,
-    ) -> None: ...
+    """
+    precision = plan._precision
+    visibilities = _convert("visibilities", visibilities, precision.complex, plan.visibility_shape)
+    out = _output(out, precision.real, plan.image_shape)
+    with _contiguous(out) as image:
+        plan._transforms.grid(visibilities, image)
+    return out
 
-    def __init__(
-        self,
-        baselines: Baselines,
-        image: Image,
-        *,
-        correct_w: bool = True,
-        divide_by_n: bool = False,
-        epsilon: float = 1e-4,
-        oversampling: tuple[float, float] = (1.1, 2.6),
-        weights: ArrayLike | None = None,
-        mask: ArrayLike | None = None,
-        dtype: type[np.float32 | np.float64] = np.float32,
-        threads: int = 0,
-    ) -> None:
-        """Choose the kernel and grid size, and sort the visibilities."""
-        precision = _PRECISIONS.get(np.dtype(dtype))
-        if precision is None:
-            message = f"dtype must be float32 or float64, not {np.dtype(dtype)}"
-            raise TypeError(message)
-        shape = baselines.visibility_shape
-        self.image_shape = image.size
-        self.visibility_shape = shape
-        self._precision: _Precision[R, C] = precision
-        self._core = self._precision.plan(
-            uvw=baselines.uvw,
-            frequencies=baselines.frequencies,
-            band_of_row=baselines.band_of_row,
-            band_sizes=baselines.band_sizes,
-            flip=baselines.flip,
-            size=image.size,
-            pixel_size=image.pixel_size,
-            centre=image.centre,
-            correct_w=correct_w,
-            divide_by_n=divide_by_n,
-            epsilon=epsilon,
-            oversampling=oversampling,
-            weights=None
-            if weights is None
-            else _convert("weights", weights, self._precision.real, shape),
-            mask=None if mask is None else _convert("mask", np.not_equal(mask, 0), np.bool, shape),
-            threads=threads,
-        )
 
-    def grid(self, visibilities: ArrayLike, out: NDArray[R] | None = None) -> NDArray[R]:
-        """Compute the dirty image, the sum over all visibilities V of ``Re(V exp(+i phase))``.
+def degrid[R: np.floating, C: np.complexfloating](
+    plan: Plan[R, C], image: ArrayLike, out: NDArray[C] | None = None
+) -> NDArray[C]:
+    """Predict visibilities, the sum over all pixels I of ``I exp(−i phase)``.
 
-        Parameters
-        ----------
-        visibilities
-            Array with the shape `visibility_shape`.
-        out
-            Array to overwrite with the image and return, instead of a new one.
+    Visibilities that are not used are zero.
 
-        """
-        visibilities = _convert(
-            "visibilities", visibilities, self._precision.complex, self.visibility_shape
-        )
-        out = _output(out, self._precision.real, self.image_shape)
-        with _contiguous(out) as image:
-            self._core.grid(visibilities, image)
-        return out
+    Parameters
+    ----------
+    plan
+        Result of `plan`.
+    image
+        Array with the shape `Plan.image_shape`.
+    out
+        Array to overwrite with the visibilities and return, instead of a new one.
 
-    def degrid(self, image: ArrayLike, out: NDArray[C] | None = None) -> NDArray[C]:
-        """Predict visibilities, the sum over all pixels I of ``I exp(−i phase)``.
-
-        Visibilities that are not used are zero.
-
-        Parameters
-        ----------
-        image
-            Array with the shape `image_shape`.
-        out
-            Array to overwrite with the visibilities and return, instead of a new one.
-
-        """
-        image = _convert("image", image, self._precision.real, self.image_shape)
-        out = _output(out, self._precision.complex, self.visibility_shape)
-        with _contiguous(out) as visibilities:
-            self._core.degrid(image, visibilities)
-        return out
+    """
+    precision = plan._precision
+    image = _convert("image", image, precision.real, plan.image_shape)
+    out = _output(out, precision.complex, plan.visibility_shape)
+    with _contiguous(out) as visibilities:
+        plan._transforms.degrid(image, visibilities)
+    return out
 
 
 class _Precision[R: np.floating, C: np.complexfloating](NamedTuple):

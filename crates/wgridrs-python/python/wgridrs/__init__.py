@@ -7,6 +7,6 @@ by the phase ``2π (u l + v m − w (n − 1))``, with ``n = √(1 − l² − m
 `wgridrs.ducc` has the interface of ``ducc0.wgridder``.
 """
 
-from wgridrs._plan import Baselines, Image, Plan
+from wgridrs._plan import Baselines, Image, Plan, degrid, grid, plan
 
-__all__ = ["Baselines", "Image", "Plan"]
+__all__ = ["Baselines", "Image", "Plan", "degrid", "grid", "plan"]
