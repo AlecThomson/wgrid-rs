@@ -1,4 +1,5 @@
 use num_complex::{Complex, Complex64};
+use wgrid::Real;
 
 /// A real or complex number of either precision.
 pub trait Sample: Copy {
@@ -21,6 +22,25 @@ impl Sample for f64 {
 impl<T: Copy + Into<f64>> Sample for Complex<T> {
     fn widen(self) -> Complex64 {
         Complex64::new(self.re.into(), self.im.into())
+    }
+}
+
+/// A precision of the gridder, to which test data can be rounded.
+pub trait Narrow: Real + Sample + Into<f64> {
+    /// Rounds to this precision.
+    fn narrow(value: f64) -> Self;
+}
+
+impl Narrow for f32 {
+    #[expect(clippy::cast_possible_truncation, reason = "rounding is intended")]
+    fn narrow(value: f64) -> Self {
+        value as Self
+    }
+}
+
+impl Narrow for f64 {
+    fn narrow(value: f64) -> Self {
+        value
     }
 }
 

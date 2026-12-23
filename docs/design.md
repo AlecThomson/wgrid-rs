@@ -2,8 +2,8 @@
 
 ## Goal
 
-A wgridder with ducc's accuracy that runs on CPUs and NVIDIA GPUs, callable from Rust, C, C++ and
-Python. The CPU backend should match ducc's speed. The speed-up comes from the GPU.
+A wgridder with ducc's accuracy that runs on CPUs and GPUs, callable from Rust, C, C++ and Python.
+The CPU backend should match ducc's speed. The speed-up comes from the GPU.
 
 ducc spends a quarter to two thirds of its time in FFTs, so the GPU backend has to run the whole
 loop over w-planes: gridding, FFT and w-screen.
@@ -23,7 +23,7 @@ loop over w-planes: gridding, FFT and w-screen.
 | 0 | Reference transforms, ducc comparison, benchmarks, CI | Direct sums agree with ducc |
 | 1 | CPU backend; unreleased subgrid prototype | Error below the requested accuracy, run time at most 1.1 × ducc |
 | 2 | C, C++ and Python bindings | ducc's wgridder tests pass for everything in scope |
-| 3 | CUDA backend | Same accuracy, at least 3 × faster than ducc on a full CPU node |
+| 3 | Comparison of ways to support several GPU vendors, then a GPU backend | Same accuracy, at least 3 × faster than ducc on a full CPU node |
 | 4 | WSClean integration | Images match those of its current wgridder |
 | 5 | Tuning, automatic backend choice, packages | First release |
 | 6 | w-towers | Accuracy follows from the request; used where it is faster |
@@ -36,9 +36,15 @@ w-term.
 
 ## Decisions
 
-**CUDA through `cudarc`, with kernels in CUDA C.** They are compiled at run time and the
-libraries are loaded dynamically, so building needs no CUDA. CubeCL would allow portable kernels
-in Rust, but its FFT only supports powers of two, which enlarges a 6160² grid to 8192².
+**The GPU interface is open.** Supporting only NVIDIA is not enough, so phase 3 starts by comparing
+ways to cover several vendors. Whatever is chosen has to provide:
+
+- an FFT for sizes with factors up to 11. A library limited to powers of two, like that of CubeCL
+  when this was written, enlarges a 6160² grid to 8192².
+- double precision, or a way to do without it for the coordinates. Apple GPUs lack it.
+- loading at run time, so that building and installing `wgrid` needs no vendor's toolkit.
+
+The fallback is CUDA alone, through `cudarc` and with kernels in CUDA C.
 
 **Callbacks are evaluated once per visibility.** ducc evaluates them once in its initial scan and
 again for each w-plane, eight times in all at an accuracy of 10⁻⁴.
@@ -70,11 +76,11 @@ single precision, and between 15 % faster and 20 % slower in double precision.
 w-towers and A-terms both grid onto small subgrids, multiply in image space, and add the result
 to the main grid. The first release must not rule this out:
 
-- **Correlations.** The CPU backend handles one correlation, and only the inner loops, tiles and
-  transforms depend on that. For A-terms, the number becomes a compile-time parameter, and images
-  become sets of planes.
+- **Correlations.** Coherency images are Hermitian, so four correlations become four real images,
+  and transforms and corrections work on each as they do now. The inner loops can take the number
+  of correlations as a compile-time parameter, to evaluate each kernel only once.
 - **Reversed baselines.** Moving a visibility to `w ≥ 0` conjugates a scalar. With A-terms it
-  also swaps the stations and transposes the 2 × 2 matrix. A single function does this.
+  also swaps the stations and transposes the 2 × 2 matrix. A single function decides this.
 - **Blocks.** Visibilities are grouped by tile and w-plane, under a key that is private to the
   index. For w-towers it can split w into a coarse layer and an offset, and for A-terms it can
   gain an index.
@@ -82,15 +88,36 @@ to the main grid. The first release must not rule this out:
   of the kernel width, because A-terms widen the kernel.
 - **Normalisation.** The final image correction can include an average beam.
 
-The subgrid prototype in phase 1 tests these points before phase 2 fixes the public interface.
-Identity A-terms must reproduce the scalar gridder, and smooth ones must match the direct sum.
+A prototype in `cpu/subgrid.rs` tests this. It combines w-towers and A-terms: the visibilities of a
+tile, a pair of A-terms and a range of w are gridded onto a small stack of planes, which is
+transformed, multiplied and transformed back. It reuses the layout, index, inner loops and
+transforms of the scalar gridder without changes. In both directions, and with towers of 1 to 16
+w-planes, it matches direct sums to the requested accuracy, down to 10⁻⁸. With identity A-terms it
+reproduces the scalar gridder. It is behind a feature that only the tests enable, and will not be
+released.
+
+Dividing out the taper of the subgrids amplifies rounding errors in the corners of the image. With
+1.5 × oversampling they reach the requested accuracy at about 10⁻⁹. With 2 × they are 10⁴ times
+smaller.
+
+The prototype also showed what the public interface will need for A-terms:
+
+- the stations and time interval of each row
+- responses on a coarse raster that `wgrid` chooses. It extends beyond the image by the
+  oversampling factor, possibly to directions below the horizon.
+- the extent of the responses on the uv-grid, either given or measured, because it sets the margin
+  of the subgrids
+
+All of these are additions to a plan, so the interface for scalar gridding can be fixed first. The
+prototype says nothing about speed. Its subgrids had 80² to 180² cells for tiles of 32², and
+making them smaller is work for phase 6.
 
 Other features need only clean boundaries:
 
 - **Several GPUs, MPI.** Plans are immutable, backends accept a range of w-planes, and partial
   results add up.
-- **AMD and Apple GPUs.** GPU types stay out of the public interface. Double-precision
-  coordinates are handled in one stage, because Apple GPUs lack them.
+- **GPUs of several vendors.** GPU types stay out of the public interface, and double-precision
+  coordinates are handled in one stage.
 - **Splitting by w or facet.** The cost model is public, so that a layer above can use it.
 
 ## Known differences from ducc

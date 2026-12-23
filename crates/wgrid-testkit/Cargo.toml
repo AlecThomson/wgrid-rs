@@ -16,6 +16,7 @@ wgrid.workspace = true
 [dev-dependencies]
 criterion.workspace = true
 ducc.workspace = true
+wgrid = { workspace = true, features = ["subgrid-prototype"] }
 
 [[bench]]
 name = "gridder"

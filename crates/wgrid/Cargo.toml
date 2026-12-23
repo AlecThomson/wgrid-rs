@@ -14,5 +14,9 @@ rayon.workspace = true
 rustfft.workspace = true
 thiserror.workspace = true
 
+[features]
+# Tests the design for w-towers and A-terms. Not part of the interface, and never to be released.
+subgrid-prototype = []
+
 [lints]
 workspace = true
