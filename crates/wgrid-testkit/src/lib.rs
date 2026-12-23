@@ -11,6 +11,6 @@ mod jones;
 mod phase;
 mod simulate;
 
-pub use compare::{Sample, relative_l2};
+pub use compare::{Narrow, Sample, relative_l2};
 pub use jones::Jones;
 pub use simulate::{Array, Observation, random_phasors};

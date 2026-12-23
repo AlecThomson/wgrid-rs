@@ -100,7 +100,7 @@ impl<'p, T: Real> Engine<'p, T> {
         let Layout { rows, columns, .. } = self.layout;
         let transform = Transform::new(self.level, self.layout, FftDirection::Forward);
         let mut image = if self.layout.is_transposed() {
-            transposed(image, rows.pixels)
+            transposed(image, columns.pixels)
         } else {
             image.to_vec()
         };
@@ -124,7 +124,7 @@ impl<'p, T: Real> Engine<'p, T> {
         if self.layout.is_transposed() {
             let mut internal = vec![T::ZERO; image.len()];
             f(&mut internal);
-            image.copy_from_slice(&transposed(&internal, self.layout.columns.pixels));
+            image.copy_from_slice(&transposed(&internal, self.layout.rows.pixels));
         } else {
             f(image);
         }
