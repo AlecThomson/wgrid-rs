@@ -18,7 +18,7 @@ criterion.workspace = true
 ducc.workspace = true
 
 [[bench]]
-name = "ducc"
+name = "gridder"
 harness = false
 
 [lints]
