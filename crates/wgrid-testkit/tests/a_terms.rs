@@ -40,8 +40,10 @@ fn smooth_response(slot: usize, station: usize, [l, m]: [f64; 2]) -> Jones {
 
 fn random_jones(count: usize, seed: u64) -> Vec<Jones> {
     random_phasors(4 * count, seed)
-        .chunks_exact(4)
-        .map(|e| Jones([[e[0], e[1]], [e[2], e[3]]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&[a, b, c, d]| Jones([[a, b], [c, d]]))
         .collect()
 }
 
