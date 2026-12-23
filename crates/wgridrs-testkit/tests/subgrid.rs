@@ -132,7 +132,7 @@ where
         baselines: &'b Baselines<'b>,
         epsilon: f64,
     ) -> Result<Plan<'b, T>, wgridrs::Error> {
-        Planner::new(baselines, self.geometry)
+        Planner::new(baselines.clone(), self.geometry)
             .w_term(self.w_term)
             .epsilon(epsilon)
             .oversampling(1.5..=2.6)

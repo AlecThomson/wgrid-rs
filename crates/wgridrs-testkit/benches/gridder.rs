@@ -54,18 +54,24 @@ fn bench<T: Precision + Real>(
         let image = ducc.grid(&baselines, &geometry, w_term, &visibilities)?;
 
         group.throughput(Throughput::Elements(baselines.visibilities() as u64));
-        let planner = Planner::new(&baselines, &geometry)
+        let planner = Planner::new(baselines.clone(), &geometry)
             .w_term(w_term)
             .epsilon(epsilon);
         group.bench_function(BenchmarkId::new("wgridrs/grid", size), |bencher| {
             bencher.iter(|| {
                 planner
+                    .clone()
                     .plan()
                     .map(|plan| plan.grid(black_box(&visibilities)))
             });
         });
         group.bench_function(BenchmarkId::new("wgridrs/degrid", size), |bencher| {
-            bencher.iter(|| planner.plan().map(|plan| plan.degrid(black_box(&image))));
+            bencher.iter(|| {
+                planner
+                    .clone()
+                    .plan()
+                    .map(|plan| plan.degrid(black_box(&image)))
+            });
         });
         group.bench_function(BenchmarkId::new("ducc/grid", size), |bencher| {
             bencher.iter(|| ducc.grid(&baselines, &geometry, w_term, black_box(&visibilities)));

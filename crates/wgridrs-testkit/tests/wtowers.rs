@@ -99,7 +99,7 @@ fn gridders_agree_with_the_reference() -> TestResult {
             );
         };
 
-        let plan = Planner::new(&baselines, &geometry)
+        let plan = Planner::new(baselines.clone(), &geometry)
             .w_term(W_TERM)
             .epsilon(EPSILON)
             .oversampling(1.5..=2.6)
