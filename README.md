@@ -26,10 +26,11 @@ A plan can be reused for any number of images with the same coordinates.
 | `wgrid` | The library |
 | `wgrid-testkit` | Direct sums, with and without A-terms, and simulated observations |
 | `ducc` | Bindings to ducc's wgridder, for tests and benchmarks only |
+| `ska-sdp-func` | Bindings to the w-towers gridder of ska-sdp-func, for tests only |
 
 ## Development
 
-Needs Rust 1.97 and a C++20 compiler. ducc is a submodule:
+Needs Rust 1.97 and a C++20 compiler. ducc and ska-sdp-func are submodules:
 
 ```bash
 git submodule update --init

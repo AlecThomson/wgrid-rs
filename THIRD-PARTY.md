@@ -18,6 +18,18 @@ Only the tests and benchmarks link to ducc0. `wgrid` follows its algorithm, and 
 
 `wgrid` uses them under version 3 of the GPL, whose text is in `LICENSE`.
 
+## ska-sdp-func
+
+- Source: <https://gitlab.com/ska-telescope/sdp/ska-sdp-func>, included as the submodule
+  `crates/ska-sdp-func/vendor`
+- Copyright: SKA Organisation, Fred Dulwich, Andrew Ensor, Anthony Griffin, Seth Hall,
+  Adam Campbell, University of Oxford
+- Licence: BSD-3-Clause, see `crates/ska-sdp-func/vendor/LICENSE`. It contains PocketFFT, which is
+  also under BSD-3-Clause, and code converted from SciPy's `specfun`. Their notices are in
+  `pocketfft_hdronly.h` and `private_pswf.h`.
+
+Only the tests link to it. `wgrid` contains no code from it.
+
 ## Rust dependencies
 
 Cargo downloads these, so their code and licence texts are not part of this repository.
