@@ -18,7 +18,6 @@ num-complex = "0.4"
 rayon = "1.12"
 thiserror = "2.0"
 wgrid = { path = "crates/wgrid" }
-wgrid-testkit = { path = "crates/wgrid-testkit" }
 
 [workspace.lints.rust]
 missing_docs = "deny"

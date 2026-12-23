@@ -106,7 +106,6 @@ pub fn n_minus_one([l, m]: [f64; 2]) -> f64 {
 }
 
 #[cfg(test)]
-#[expect(clippy::float_cmp, reason = "the expected values are exact")]
 mod tests {
     use super::*;
 
