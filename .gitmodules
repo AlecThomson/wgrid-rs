@@ -1,3 +1,6 @@
 [submodule "crates/ducc/vendor"]
 	path = crates/ducc/vendor
 	url = https://github.com/mreineck/ducc.git
+[submodule "crates/ska-sdp-func/vendor"]
+	path = crates/ska-sdp-func/vendor
+	url = https://gitlab.com/ska-telescope/sdp/ska-sdp-func.git

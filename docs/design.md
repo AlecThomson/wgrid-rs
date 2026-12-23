@@ -109,8 +109,26 @@ The prototype also showed what the public interface will need for A-terms:
   of the subgrids
 
 All of these are additions to a plan, so the interface for scalar gridding can be fixed first. The
-prototype says nothing about speed. Its subgrids had 80² to 180² cells for tiles of 32², and
-making them smaller is work for phase 6.
+prototype has not been tuned. Its subgrids had 70² to 180² cells for tiles of 32², and making them
+smaller is work for phase 6.
+
+The reference for w-towers is the gridder of ska-sdp-func, which WSClean uses. The tests check that
+it agrees with the direct sums, and the scalar gridder and the prototype with it. Its accuracy
+depends on its parameters. It can choose the height of the towers itself, but this is not
+reliable: for 128² cells and a field of view of 34°, it chose 32 planes, and errors rose from
+2 × 10⁻⁵ to 0.2. With 8 planes or 256² cells it was accurate. The tests therefore set the height.
+
+These times are for gridding one correlation to 1024² pixels with one thread, in single precision:
+
+| Field of view | Visibilities | `wgrid` | ska-sdp-func | Prototype |
+|---|---|---|---|---|
+| 3.5° | 2.6 × 10⁵ | 0.22 s | 1.0 s | 0.4 s |
+| 25° | 1.3 × 10⁵ | 0.41 s | 1.6 s | 0.5 s |
+
+The errors were 3–5 × 10⁻⁶ for `wgrid` and about 10⁻⁴ for the others. The time of ska-sdp-func is
+the best of three settings, and that of the prototype a quarter of its time for four correlations.
+Each case is small and fits the memory. w-towers should pay off for large images, where the
+transforms dominate, and this remains to be measured.
 
 Other features need only clean boundaries:
 

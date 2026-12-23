@@ -18,6 +18,7 @@ fearless_simd = "1.4"
 num-complex = "0.4"
 rayon = "1.12"
 rustfft = "6.4"
+ska-sdp-func = { path = "crates/ska-sdp-func" }
 thiserror = "2.0"
 wgrid = { path = "crates/wgrid" }
 
