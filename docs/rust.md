@@ -1,0 +1,94 @@
+# Use from Rust
+
+The crate is called `wgridrs`. It needs Rust 1.97 and contains no `unsafe` code.
+
+## Add it to a project
+
+Until the first release, `Cargo.toml` has to refer to the repository:
+
+```toml
+[dependencies]
+wgridrs = { git = "https://github.com/AlecThomson/wgrid-rs" }
+```
+
+Visibilities are of the type `Complex` from `num-complex`, so most projects also need that crate.
+
+## Example
+
+```{literalinclude} ../crates/wgridrs/examples/image.rs
+:language: rust
+:start-at: use wgridrs
+```
+
+## Common tasks
+
+These continue the example.
+
+Apply weights, and skip flagged visibilities. A mask is true for visibilities to use:
+
+```rust
+let options = Options {
+    weights: Some((&weights).into()),
+    mask: Some((&used).into()),
+    ..Options::default()
+};
+```
+
+Use double precision, by gridding visibilities of the type `Complex<f64>` or by naming the type:
+
+```rust
+let options = Options::<f64> {
+    epsilon: 1e-10,
+    ..Options::default()
+};
+```
+
+Compute visibilities while gridding instead of storing them, for example to apply gains. The function
+is called once for each visibility:
+
+```rust
+grid_into(&plan, |index| gains[index] * visibilities[index], &mut image);
+```
+
+Grid rows that differ in their channels:
+
+```rust
+let baselines = Baselines {
+    uvw: (&uvw).into(),
+    // Of all bands, one after another.
+    frequencies: (&frequencies).into(),
+    bands: Some(Bands {
+        of_row: (&band_of_row).into(),
+        sizes: (&band_sizes).into(),
+    }),
+    ..Baselines::default()
+};
+```
+
+Limit the number of threads. The library runs on the current `rayon` pool:
+
+```rust
+let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build()?;
+let image = pool.install(|| grid(&plan, &visibilities));
+```
+
+Keep a plan in a struct. Plans borrow the arrays that describe them. If you pass owned arrays instead,
+the plan is a `Plan<'static, f32>`:
+
+```rust
+let baselines = Baselines {
+    uvw: uvw.into(),
+    frequencies: frequencies.into(),
+    ..Baselines::default()
+};
+```
+
+## Reference
+
+To read the documentation of the crate, run this in your project:
+
+```bash
+cargo doc --open --package wgridrs
+```
+
+It will be on [docs.rs](https://docs.rs) after the first release.

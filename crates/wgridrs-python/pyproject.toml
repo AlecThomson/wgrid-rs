@@ -29,7 +29,7 @@ python-source = "python"
 
 [tool.mypy]
 strict = true
-files = ["python", "tests"]
+files = ["examples", "python", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -52,4 +52,5 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "*.pyi" = ["PYI021"]
+"examples/*" = ["INP001", "T201"]
 "tests/*" = ["D103", "INP001", "PLR2004", "S101"]

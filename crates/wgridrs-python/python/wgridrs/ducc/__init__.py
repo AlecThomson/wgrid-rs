@@ -34,9 +34,9 @@ class Options(TypedDict, total=False):
     """Arguments that all functions share, with ducc's default values."""
 
     wgt: NDArray[np.floating] | None
-    """Factor for each visibility. Default: None."""
+    """Factor for each visibility (default None)."""
     mask: NDArray[np.uint8] | NDArray[np.bool] | None
-    """Visibilities whose entry is zero are not used. Default: None."""
+    """Visibilities whose entry is zero are not used (default None)."""
     pixsize_x: Required[float]
     """Pixel size along the first axis of the image, in direction cosines."""
     pixsize_y: Required[float]
@@ -44,25 +44,25 @@ class Options(TypedDict, total=False):
     epsilon: Required[float]
     """Relative accuracy."""
     do_wgridding: bool
-    """Whether to account for the w-term. Default: False."""
+    """Whether to account for the w-term (default False)."""
     nthreads: int
-    """Number of threads, or zero for one per processor. Default: 1."""
+    """Number of threads, or zero for one per processor (default 1)."""
     flip_u: bool
-    """Whether to negate u. Default: False."""
+    """Whether to negate u (default False)."""
     flip_v: bool
-    """Whether to negate v. Default: False."""
+    """Whether to negate v (default False)."""
     flip_w: bool
-    """Whether to negate w. Default: False."""
+    """Whether to negate w (default False)."""
     divide_by_n: bool
-    """Whether to divide the image by n. Has no effect without `do_wgridding`. Default: True."""
+    """Whether to divide the image by n. Has no effect without `do_wgridding` (default True)."""
     sigma_min: float
-    """Lower limit to the ratio of grid to image size. Default: 1.1."""
+    """Lower limit to the ratio of grid to image size (default 1.1)."""
     sigma_max: float
-    """Upper limit to the ratio of grid to image size. Default: 2.6."""
+    """Upper limit to the ratio of grid to image size (default 2.6)."""
     center_x: float
-    """Position of the image centre along the first axis, in direction cosines. Default: 0."""
+    """Position of the image centre along the first axis, in direction cosines (default 0)."""
     center_y: float
-    """Position of the image centre along the second axis, in direction cosines. Default: 0."""
+    """Position of the image centre along the second axis, in direction cosines (default 0)."""
     verbosity: int
     """Ignored, because nothing is printed."""
     allow_nshift: bool
