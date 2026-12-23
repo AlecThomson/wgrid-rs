@@ -1,8 +1,10 @@
 //! Gridding and degridding of radio interferometric visibilities.
 //!
-//! The crate currently defines the validated problem description shared by every backend:
-//! where the visibilities lie ([`Baselines`]), which pixels to image ([`ImageGeometry`]) and
-//! how to treat the w-term ([`WTerm`]).
+//! A [`Planner`] combines the coordinates of the visibilities ([`Baselines`]) with the pixels to
+//! image ([`ImageGeometry`]) and makes a [`Plan`], which grids and degrids.
+//!
+//! The work runs on the current [`rayon`] thread pool. To limit the number of threads, call the
+//! library from within [`rayon::ThreadPool::install`].
 //!
 //! # Conventions
 //!
@@ -12,9 +14,20 @@
 //! operations adjoint. Images are stored with `m` varying fastest.
 
 mod baselines;
+mod cost;
+mod cpu;
 mod error;
 mod image;
+mod index;
+mod kernel;
+mod layout;
+mod phasor;
+mod plan;
+mod real;
+mod shared;
 
 pub use baselines::{Baselines, SPEED_OF_LIGHT};
 pub use error::Error;
 pub use image::{ImageGeometry, WTerm, n_minus_one};
+pub use plan::{Plan, Planner};
+pub use real::Real;

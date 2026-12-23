@@ -104,8 +104,11 @@ impl Ducc {
             .collect();
         let band_sizes: Vec<u64> = bands().map(|band| band.len() as u64).collect();
         let frequencies: Vec<f64> = bands().flatten().copied().collect();
+        let uvw: Vec<[f64; 3]> = (0..baselines.rows())
+            .map(|row| baselines.uvw(row))
+            .collect();
         let problem = Problem {
-            uvw: baselines.uvw().as_ptr(),
+            uvw: uvw.as_ptr(),
             band_of_row: band_of_row.as_ptr(),
             rows: baselines.rows(),
             band_sizes: band_sizes.as_ptr(),

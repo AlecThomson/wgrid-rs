@@ -8,8 +8,15 @@
 - Licence: GPL-2.0-or-later, see `crates/ducc/vendor/LICENSE`. The FFT and its dependencies may
   alternatively be used under BSD-3-Clause, whose text is in their file headers.
 
-Only the tests and benchmarks link to ducc0. `wgrid` contains no code from it so far. Files that
-are ported from it later must keep its copyright notice.
+Only the tests and benchmarks link to ducc0. `wgrid` follows its algorithm, and these files in
+`crates/wgrid/src` contain material from it, under the notices at their top:
+
+- `kernel/table.rs`: the table of kernel parameters
+- `kernel/mod.rs`: the kernel, its polynomial approximation and its correction function
+- `layout.rs`: the tilt, shift and spacing of the w-planes
+- `cost.rs`: the way of choosing the kernel and grid size
+
+`wgrid` uses them under version 3 of the GPL, whose text is in `LICENSE`.
 
 ## Rust dependencies
 

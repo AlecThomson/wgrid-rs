@@ -14,8 +14,10 @@ cc = { version = "1.15", features = ["parallel"] }
 criterion = "0.8"
 ducc = { path = "crates/ducc" }
 fastrand = "2.5"
+fearless_simd = "1.4"
 num-complex = "0.4"
 rayon = "1.12"
+rustfft = "6.4"
 thiserror = "2.0"
 wgrid = { path = "crates/wgrid" }
 wgrid-testkit = { path = "crates/wgrid-testkit" }
@@ -40,6 +42,8 @@ undocumented_unsafe_blocks = "deny"
 unwrap_used = "deny"
 # Pixel, row and channel counts are far below 2^53, so they convert to f64 exactly.
 cast_precision_loss = "allow"
+# Functions that use SIMD must be inlined into the caller that enables the instruction set.
+inline_always = "allow"
 # The conventional names in this field (u, v, w, l, m, n) are single letters.
 many_single_char_names = "allow"
 # Conflicts with rustc's `unreachable_pub`.

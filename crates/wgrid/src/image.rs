@@ -96,12 +96,14 @@ impl ImageGeometry {
 /// Directions beyond the horizon have no physical `n`. They map to `−√(l² + m² − 1)`, which
 /// continues `n` monotonically and is negative.
 #[must_use]
+#[inline]
 pub fn n_minus_one([l, m]: [f64; 2]) -> f64 {
     let r2 = l * l + m * m;
+    let root = (1.0 - r2).abs().sqrt();
     if r2 <= 1.0 {
-        -r2 / ((1.0 - r2).sqrt() + 1.0)
+        -r2 / (root + 1.0)
     } else {
-        -(r2 - 1.0).sqrt() - 1.0
+        -root - 1.0
     }
 }
 
