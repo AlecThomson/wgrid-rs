@@ -4,8 +4,8 @@ use std::error::Error;
 
 use ducc::{Ducc, Precision};
 use num_complex::{Complex, Complex32, Complex64};
-use wgrid::{Baselines, ImageGeometry, WTerm};
-use wgrid_testkit::{Array, Observation, Sample, direct, random_phasors, relative_l2};
+use wgridrs::{Baselines, ImageGeometry, WTerm};
+use wgridrs_testkit::{Array, Observation, Sample, direct, random_phasors, relative_l2};
 
 const W_TERMS: [WTerm; 3] = [
     WTerm::Neglect,
@@ -24,7 +24,7 @@ fn observation() -> Observation {
 }
 
 /// A field of view of about 30 degrees, wide enough for the w-term to matter.
-fn wide_field() -> Result<ImageGeometry, wgrid::Error> {
+fn wide_field() -> Result<ImageGeometry, wgridrs::Error> {
     ImageGeometry::new([48, 64], [1.1e-2, 0.9e-2])
 }
 

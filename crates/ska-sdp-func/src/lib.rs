@@ -9,7 +9,7 @@
 use std::ffi::c_int;
 
 use num_complex::Complex;
-use wgrid::{Baselines, ImageGeometry};
+use wgridrs::{Baselines, ImageGeometry};
 
 /// A reason why the gridder failed. It logs the details to the standard error stream.
 #[derive(Debug, Clone, thiserror::Error)]

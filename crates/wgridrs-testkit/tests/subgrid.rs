@@ -3,9 +3,9 @@
 use std::error::Error;
 
 use num_complex::{Complex, Complex64};
-use wgrid::subgrid::{ATerms, RowATerms, SubgridPlan};
-use wgrid::{Baselines, ImageGeometry, Plan, Planner, Real, WTerm};
-use wgrid_testkit::{Array, Jones, Narrow, Observation, a_terms, random_phasors, relative_l2};
+use wgridrs::subgrid::{ATerms, RowATerms, SubgridPlan};
+use wgridrs::{Baselines, ImageGeometry, Plan, Planner, Real, WTerm};
+use wgridrs_testkit::{Array, Jones, Narrow, Observation, a_terms, random_phasors, relative_l2};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -22,7 +22,7 @@ fn observation() -> Observation {
     array.observe(0.6, 3, vec![1.4e8, 1.5e8, 1.6e8])
 }
 
-fn wide_field() -> Result<ImageGeometry, wgrid::Error> {
+fn wide_field() -> Result<ImageGeometry, wgridrs::Error> {
     ImageGeometry::new([48, 64], [7.5e-3, 5.0e-3])
 }
 
@@ -98,7 +98,7 @@ where
         geometry: &'a ImageGeometry,
         w_term: WTerm,
         response: F,
-    ) -> Result<Self, wgrid::Error> {
+    ) -> Result<Self, wgridrs::Error> {
         let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
         let a_terms = a_terms::ATerms {
             rows: &observation.stations,
@@ -123,7 +123,7 @@ where
         })
     }
 
-    fn baselines(&self) -> Result<Baselines<'a>, wgrid::Error> {
+    fn baselines(&self) -> Result<Baselines<'a>, wgridrs::Error> {
         Baselines::uniform(&self.observation.uvw, &self.observation.frequencies)
     }
 
@@ -131,7 +131,7 @@ where
         &self,
         baselines: &'b Baselines<'b>,
         epsilon: f64,
-    ) -> Result<Plan<'b, T>, wgrid::Error> {
+    ) -> Result<Plan<'b, T>, wgridrs::Error> {
         Planner::new(baselines, self.geometry)
             .w_term(self.w_term)
             .epsilon(epsilon)

@@ -1,5 +1,5 @@
 [package]
-name = "wgrid-testkit"
+name = "wgridrs-testkit"
 description = "Reference transforms and simulated observations for testing gridders"
 version.workspace = true
 edition.workspace = true
@@ -11,13 +11,13 @@ publish.workspace = true
 fastrand.workspace = true
 num-complex.workspace = true
 rayon.workspace = true
-wgrid.workspace = true
+wgridrs.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
 ducc.workspace = true
 ska-sdp-func.workspace = true
-wgrid = { workspace = true, features = ["subgrid-prototype"] }
+wgridrs = { workspace = true, features = ["subgrid-prototype"] }
 
 [[bench]]
 name = "gridder"

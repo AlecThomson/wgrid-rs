@@ -7,9 +7,9 @@ use std::error::Error;
 
 use num_complex::Complex64;
 use ska_sdp_func::WTowers;
-use wgrid::subgrid::{ATerms, RowATerms, SubgridPlan};
-use wgrid::{Baselines, ImageGeometry, Planner, WTerm};
-use wgrid_testkit::{Array, Jones, Observation, direct, random_phasors, relative_l2};
+use wgridrs::subgrid::{ATerms, RowATerms, SubgridPlan};
+use wgridrs::{Baselines, ImageGeometry, Planner, WTerm};
+use wgridrs_testkit::{Array, Jones, Observation, direct, random_phasors, relative_l2};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -38,7 +38,7 @@ fn observation(stations: usize, channels: u32) -> Observation {
 }
 
 /// Fields of view of about 17 degrees, centred and shifted.
-fn wide_fields(size: [usize; 2]) -> Result<[ImageGeometry; 2], wgrid::Error> {
+fn wide_fields(size: [usize; 2]) -> Result<[ImageGeometry; 2], wgridrs::Error> {
     let centred = ImageGeometry::new(size, size.map(|pixels| 0.3 / pixels as f64))?;
     Ok([centred, centred.with_centre([0.1, -0.15])?])
 }

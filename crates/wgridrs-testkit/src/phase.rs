@@ -1,7 +1,7 @@
 use std::f64::consts::TAU;
 
 use num_complex::Complex64;
-use wgrid::{Baselines, ImageGeometry, SPEED_OF_LIGHT, WTerm, n_minus_one};
+use wgridrs::{Baselines, ImageGeometry, SPEED_OF_LIGHT, WTerm, n_minus_one};
 
 /// One pixel, prepared for evaluating the measurement equation.
 #[derive(Debug, Clone, Copy)]

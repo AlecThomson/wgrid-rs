@@ -193,7 +193,7 @@ dependencies = [
  "cc",
  "num-complex",
  "thiserror",
- "wgrid",
+ "wgridrs",
 ]
 
 [[package]]
@@ -558,7 +558,7 @@ dependencies = [
  "cc",
  "num-complex",
  "thiserror",
- "wgrid",
+ "wgridrs",
 ]
 
 [[package]]
@@ -706,7 +706,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "wgrid"
+name = "wgridrs"
 version = "0.0.0"
 dependencies = [
  "fearless_simd",
@@ -717,7 +717,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "wgrid-testkit"
+name = "wgridrs-testkit"
 version = "0.0.0"
 dependencies = [
  "criterion",
@@ -726,7 +726,7 @@ dependencies = [
  "num-complex",
  "rayon",
  "ska-sdp-func",
- "wgrid",
+ "wgridrs",
 ]
 
 [[package]]

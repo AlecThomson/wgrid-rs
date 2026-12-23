@@ -42,7 +42,7 @@ ways to cover several vendors. Whatever is chosen has to provide:
 - an FFT for sizes with factors up to 11. A library limited to powers of two, like that of CubeCL
   when this was written, enlarges a 6160² grid to 8192².
 - double precision, or a way to do without it for the coordinates. Apple GPUs lack it.
-- loading at run time, so that building and installing `wgrid` needs no vendor's toolkit.
+- loading at run time, so that building and installing `wgridrs` needs no vendor's toolkit.
 
 The fallback is CUDA alone, through `cudarc` and with kernels in CUDA C.
 
@@ -65,7 +65,7 @@ the requested 10⁻⁵ without this limit.
 
 **Locks for parallel writes to scattered elements.** Tiles, grid columns and the visibilities of
 a block are not contiguous. Writing them without locks needs `unsafe`, and in tests with four
-threads this was only faster when degridding many visibilities per tile, by 6–10 %. `wgrid`
+threads this was only faster when degridding many visibilities per tile, by 6–10 %. `wgridrs`
 therefore forbids `unsafe`.
 
 **`rustfft` for the CPU.** On grids of 3080² and 6160² it was 3–44 % faster than ducc's FFT in
@@ -103,7 +103,7 @@ smaller.
 The prototype also showed what the public interface will need for A-terms:
 
 - the stations and time interval of each row
-- responses on a coarse raster that `wgrid` chooses. It extends beyond the image by the
+- responses on a coarse raster that `wgridrs` chooses. It extends beyond the image by the
   oversampling factor, possibly to directions below the horizon.
 - the extent of the responses on the uv-grid, either given or measured, because it sets the margin
   of the subgrids
@@ -120,12 +120,12 @@ reliable: for 128² cells and a field of view of 34°, it chose 32 planes, and e
 
 These times are for gridding one correlation to 1024² pixels with one thread, in single precision:
 
-| Field of view | Visibilities | `wgrid` | ska-sdp-func | Prototype |
+| Field of view | Visibilities | `wgridrs` | ska-sdp-func | Prototype |
 |---|---|---|---|---|
 | 3.5° | 2.6 × 10⁵ | 0.22 s | 1.0 s | 0.4 s |
 | 25° | 1.3 × 10⁵ | 0.41 s | 1.6 s | 0.5 s |
 
-The errors were 3–5 × 10⁻⁶ for `wgrid` and about 10⁻⁴ for the others. The time of ska-sdp-func is
+The errors were 3–5 × 10⁻⁶ for `wgridrs` and about 10⁻⁴ for the others. The time of ska-sdp-func is
 the best of three settings, and that of the prototype a quarter of its time for four correlations.
 Each case is small and fits the memory. w-towers should pay off for large images, where the
 transforms dominate, and this remains to be measured.

@@ -1,7 +1,7 @@
 use std::f64::consts::TAU;
 
 use num_complex::Complex64;
-use wgrid::{Error, ImageGeometry, SPEED_OF_LIGHT};
+use wgridrs::{Error, ImageGeometry, SPEED_OF_LIGHT};
 
 use crate::a_terms::RowStations;
 

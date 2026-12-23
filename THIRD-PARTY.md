@@ -8,15 +8,15 @@
 - Licence: GPL-2.0-or-later, see `crates/ducc/vendor/LICENSE`. The FFT and its dependencies may
   alternatively be used under BSD-3-Clause, whose text is in their file headers.
 
-Only the tests and benchmarks link to ducc0. `wgrid` follows its algorithm, and these files in
-`crates/wgrid/src` contain material from it, under the notices at their top:
+Only the tests and benchmarks link to ducc0. `wgridrs` follows its algorithm, and these files in
+`crates/wgridrs/src` contain material from it, under the notices at their top:
 
 - `kernel/table.rs`: the table of kernel parameters
 - `kernel/mod.rs`: the kernel, its polynomial approximation and its correction function
 - `layout.rs`: the tilt, shift and spacing of the w-planes
 - `cost.rs`: the way of choosing the kernel and grid size
 
-`wgrid` uses them under version 3 of the GPL, whose text is in `LICENSE`.
+`wgridrs` uses them under version 3 of the GPL, whose text is in `LICENSE`.
 
 ## ska-sdp-func
 
@@ -28,7 +28,7 @@ Only the tests and benchmarks link to ducc0. `wgrid` follows its algorithm, and 
   also under BSD-3-Clause, and code converted from SciPy's `specfun`. Their notices are in
   `pocketfft_hdronly.h` and `private_pswf.h`.
 
-Only the tests link to it. `wgrid` contains no code from it.
+Only the tests link to it. `wgridrs` contains no code from it.
 
 ## Rust dependencies
 

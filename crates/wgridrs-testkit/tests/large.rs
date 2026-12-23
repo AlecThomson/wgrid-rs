@@ -8,8 +8,8 @@ use std::error::Error;
 
 use ducc::Ducc;
 use num_complex::{Complex, Complex64};
-use wgrid::{Baselines, ImageGeometry, Planner, WTerm};
-use wgrid_testkit::{Array, Narrow, Observation, random_phasors, relative_l2};
+use wgridrs::{Baselines, ImageGeometry, Planner, WTerm};
+use wgridrs_testkit::{Array, Narrow, Observation, random_phasors, relative_l2};
 
 type TestResult = Result<(), Box<dyn Error>>;
 

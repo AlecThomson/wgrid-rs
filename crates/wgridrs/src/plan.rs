@@ -16,9 +16,9 @@ use crate::{Error, Real};
 ///
 /// ```
 /// use num_complex::Complex;
-/// use wgrid::{Baselines, ImageGeometry, Planner, WTerm};
+/// use wgridrs::{Baselines, ImageGeometry, Planner, WTerm};
 ///
-/// # fn main() -> Result<(), wgrid::Error> {
+/// # fn main() -> Result<(), wgridrs::Error> {
 /// let uvw = [[100.0, 20.0, 5.0], [-30.0, 80.0, 12.0]];
 /// let frequencies = [1.0e9, 1.1e9];
 /// let baselines = Baselines::uniform(&uvw, &frequencies)?;
