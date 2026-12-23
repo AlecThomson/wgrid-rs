@@ -53,6 +53,13 @@ any Rust scope. If a plan borrowed the description too, they would need self-ref
 its only structure. Making a plan is the only call that can fail, because the others have nothing
 left to check.
 
+**The Python package has a compiled part and a typed part.** The compiled part takes arrays of one type
+and layout. The classes around it convert the arguments, so type checkers and documentation tools
+see their source and not only a stub.
+
+**ducc's Python tests run unmodified.** `wgridrs.ducc` has the functions of `ducc0.wgridder`, and CI runs
+ducc's test file with it in place of ducc.
+
 **Callbacks are evaluated once per visibility.** ducc evaluates them once in its initial scan and
 again for each w-plane, eight times in all at an accuracy of 10⁻⁴.
 

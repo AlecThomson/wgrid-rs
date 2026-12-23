@@ -5,7 +5,7 @@ of the wgridder in [ducc](https://gitlab.mpcdf.mpg.de/mtr/ducc)
 ([Arras et al. 2021](https://arxiv.org/abs/2010.10122),
 [Ye et al. 2021](https://arxiv.org/abs/2101.11172)).
 
-The CPU gridder works, from Rust, C and C++. Python bindings and a GPU backend are still to come.
+The CPU gridder works, from Rust, C, C++ and Python. A GPU backend is still to come.
 The interface may change until the first release. See [docs/design.md](docs/design.md) for the
 plan.
 
@@ -47,12 +47,33 @@ add_subdirectory(wgrid-rs/crates/wgridrs-c)
 target_link_libraries(imager PRIVATE wgridrs::wgridrs)
 ```
 
+## Python
+
+```python
+import wgridrs
+
+baselines = wgridrs.Baselines(uvw, frequencies)
+image = wgridrs.Image((4096, 4096), (pixel_size, pixel_size))
+plan = wgridrs.Plan(baselines, image, epsilon=1e-4)
+dirty = plan.grid(visibilities)
+predicted = plan.degrid(model)
+```
+
+To install it from a clone of this repository, which needs Rust:
+
+```bash
+pip install ./crates/wgridrs-python
+```
+
+Code that uses ducc works after changing its import to `import wgridrs.ducc as wgridder`.
+
 ## Crates
 
 | Crate | Purpose |
 |---|---|
 | `wgridrs` | The library |
 | `wgridrs-c` | C and C++ interface |
+| `wgridrs-python` | Python package |
 | `wgridrs-testkit` | Direct sums, with and without A-terms, and simulated observations |
 | `ducc` | Bindings to ducc's wgridder, for tests and benchmarks only |
 | `ska-sdp-func` | Bindings to the w-towers gridder of ska-sdp-func, for tests only |
@@ -73,6 +94,12 @@ The tests of the C and C++ interface run separately:
 
 ```bash
 cmake -S crates/wgridrs-c -B target/cmake && cmake --build target/cmake && ctest --test-dir target/cmake
+```
+
+So do those of the Python package, in `crates/wgridrs-python`. This also builds it:
+
+```bash
+uv run pytest
 ```
 
 The benchmarks compare against ducc, which must be compiled for the host CPU to be fast:
