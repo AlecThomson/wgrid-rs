@@ -2,22 +2,30 @@
 #
 # Links statically unless BUILD_SHARED_LIBS is set.
 
-cmake_minimum_required(VERSION 3.20)
-project(wgridrs LANGUAGES C CXX)
+cmake_minimum_required(VERSION 3.21)
+file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/../../Cargo.toml version REGEX "^version = " LIMIT_COUNT 1)
+string(REGEX MATCH "[0-9.]+" version "${version}")
+project(wgridrs VERSION ${version} LANGUAGES C CXX)
+
+option(WGRIDRS_INSTALL "Install the library, its headers and a CMake package"
+       ${PROJECT_IS_TOP_LEVEL})
 
 find_program(CARGO cargo REQUIRED)
 find_package(Threads REQUIRED)
 
 if(BUILD_SHARED_LIBS)
   set(type SHARED)
+  set(dependencies "")
 else()
   set(type STATIC)
+  set(dependencies Threads::Threads ${CMAKE_DL_LIBS} m)
 endif()
 set(directory ${CMAKE_CURRENT_BINARY_DIR}/cargo)
-set(library ${directory}/release/${CMAKE_${type}_LIBRARY_PREFIX}wgridrs${CMAKE_${type}_LIBRARY_SUFFIX})
+set(filename ${CMAKE_${type}_LIBRARY_PREFIX}wgridrs${CMAKE_${type}_LIBRARY_SUFFIX})
+set(library ${directory}/release/${filename})
 
 add_custom_target(
-  wgridrs_cargo
+  wgridrs_cargo ALL
   COMMAND ${CARGO} build --release --locked --package wgridrs-c --target-dir ${directory}
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
   BYPRODUCTS ${library}
@@ -27,27 +35,43 @@ add_library(wgridrs::wgridrs ${type} IMPORTED GLOBAL)
 add_dependencies(wgridrs::wgridrs wgridrs_cargo)
 set_target_properties(wgridrs::wgridrs PROPERTIES IMPORTED_LOCATION ${library} IMPORTED_NO_SONAME TRUE)
 target_include_directories(wgridrs::wgridrs INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-if(NOT BUILD_SHARED_LIBS)
-  target_link_libraries(wgridrs::wgridrs INTERFACE Threads::Threads ${CMAKE_DL_LIBS} m)
+target_link_libraries(wgridrs::wgridrs INTERFACE ${dependencies})
+
+if(WGRIDRS_INSTALL)
+  include(CMakePackageConfigHelpers)
+  include(GNUInstallDirs)
+  set(package_directory ${CMAKE_INSTALL_LIBDIR}/cmake/wgridrs)
+  configure_package_config_file(
+    wgridrsConfig.cmake.in wgridrsConfig.cmake
+    INSTALL_DESTINATION ${package_directory}
+    PATH_VARS CMAKE_INSTALL_INCLUDEDIR CMAKE_INSTALL_LIBDIR)
+  # Versions before 1.0 may differ in every minor release.
+  write_basic_package_version_file(wgridrsConfigVersion.cmake COMPATIBILITY SameMinorVersion)
+  install(FILES ${library} DESTINATION ${CMAKE_INSTALL_LIBDIR})
+  install(FILES include/wgridrs.h include/wgridrs.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/wgridrsConfig.cmake
+                ${CMAKE_CURRENT_BINARY_DIR}/wgridrsConfigVersion.cmake
+          DESTINATION ${package_directory})
 endif()
 
 if(PROJECT_IS_TOP_LEVEL)
   enable_testing()
-  foreach(test c cpp)
-    add_executable(${test} tests/test.${test})
+  add_executable(c tests/test.c)
+  add_executable(cpp17 tests/test.cpp)
+  add_executable(cpp20 tests/test.cpp)
+  add_executable(example_c examples/image.c)
+  add_executable(example_cpp examples/image.cpp)
+  foreach(test c cpp17 cpp20 example_c example_cpp)
     target_link_libraries(${test} PRIVATE wgridrs::wgridrs m)
     target_compile_options(${test} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    # Also shows warnings about the headers of the library.
+    set_target_properties(${test} PROPERTIES NO_SYSTEM_FROM_IMPORTED TRUE)
     add_test(NAME ${test} COMMAND ${test})
   endforeach()
-  foreach(language c cpp)
-    add_executable(example_${language} examples/image.${language})
-    target_link_libraries(example_${language} PRIVATE wgridrs::wgridrs m)
-    target_compile_options(example_${language} PRIVATE -Wall -Wextra -Wpedantic -Werror)
-    add_test(NAME example_${language} COMMAND example_${language})
-    set_tests_properties(example_${language} PROPERTIES PASS_REGULAR_EXPRESSION "source: 2\\.000")
-  endforeach()
+  set_tests_properties(example_c example_cpp PROPERTIES PASS_REGULAR_EXPRESSION "source: 2\\.000")
   target_compile_features(c PRIVATE c_std_99)
-  target_compile_features(cpp PRIVATE cxx_std_17)
+  target_compile_features(cpp17 PRIVATE cxx_std_17)
+  target_compile_features(cpp20 PRIVATE cxx_std_20)
   target_compile_features(example_c PRIVATE c_std_99)
   target_compile_features(example_cpp PRIVATE cxx_std_17)
 endif()

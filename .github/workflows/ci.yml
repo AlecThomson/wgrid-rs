@@ -50,9 +50,13 @@ jobs:
         shared: ["OFF", "ON"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: cmake -S crates/wgridrs-c -B build -DBUILD_SHARED_LIBS=${{ matrix.shared }}
+      - run: cmake -S crates/wgridrs-c -B build -DBUILD_SHARED_LIBS=${{ matrix.shared }} -DCMAKE_INSTALL_PREFIX=installed
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
+      - run: cmake --install build
+      - run: cmake -S crates/wgridrs-c/tests/package -B package -DCMAKE_PREFIX_PATH=$PWD/installed
+      - run: cmake --build package
+      - run: ctest --test-dir package --output-on-failure
 
   python-bindings:
     runs-on: ubuntu-latest
