@@ -12,8 +12,8 @@ use std::hint::black_box;
 use criterion::{BenchmarkId, Criterion, SamplingMode, Throughput};
 use ducc::{Ducc, Precision};
 use num_complex::Complex;
-use wgrid::{Baselines, Planner, Real, WTerm};
-use wgrid_testkit::Array;
+use wgridrs::{Baselines, Planner, Real, WTerm};
+use wgridrs_testkit::Array;
 
 struct Workload {
     size: usize,
@@ -57,14 +57,14 @@ fn bench<T: Precision + Real>(
         let planner = Planner::new(&baselines, &geometry)
             .w_term(w_term)
             .epsilon(epsilon);
-        group.bench_function(BenchmarkId::new("wgrid/grid", size), |bencher| {
+        group.bench_function(BenchmarkId::new("wgridrs/grid", size), |bencher| {
             bencher.iter(|| {
                 planner
                     .plan()
                     .map(|plan| plan.grid(black_box(&visibilities)))
             });
         });
-        group.bench_function(BenchmarkId::new("wgrid/degrid", size), |bencher| {
+        group.bench_function(BenchmarkId::new("wgridrs/degrid", size), |bencher| {
             bencher.iter(|| planner.plan().map(|plan| plan.degrid(black_box(&image))));
         });
         group.bench_function(BenchmarkId::new("ducc/grid", size), |bencher| {

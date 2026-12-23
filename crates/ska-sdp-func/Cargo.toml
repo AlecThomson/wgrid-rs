@@ -11,7 +11,7 @@ links = "ska_sdp_func"
 [dependencies]
 num-complex.workspace = true
 thiserror.workspace = true
-wgrid.workspace = true
+wgridrs.workspace = true
 
 [build-dependencies]
 cc.workspace = true

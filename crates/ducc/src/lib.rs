@@ -8,7 +8,7 @@
 use std::ffi::{CStr, c_char};
 
 use num_complex::Complex;
-use wgrid::{Baselines, ImageGeometry, WTerm};
+use wgridrs::{Baselines, ImageGeometry, WTerm};
 
 /// An error reported by ducc.
 #[derive(Debug, Clone, thiserror::Error)]

@@ -3,9 +3,9 @@
 use std::error::Error;
 
 use num_complex::Complex64;
-use wgrid::{Baselines, ImageGeometry, WTerm};
-use wgrid_testkit::a_terms::{self, ATerms, RowStations};
-use wgrid_testkit::{Array, Jones, Observation, direct, random_phasors, relative_l2};
+use wgridrs::{Baselines, ImageGeometry, WTerm};
+use wgridrs_testkit::a_terms::{self, ATerms, RowStations};
+use wgridrs_testkit::{Array, Jones, Observation, direct, random_phasors, relative_l2};
 
 const W_TERM: WTerm = WTerm::Correct { divide_by_n: true };
 
@@ -19,7 +19,7 @@ fn observation() -> Observation {
     array.observe(0.6, 3, vec![1.4e8, 1.5e8, 1.6e8])
 }
 
-fn geometry() -> Result<ImageGeometry, wgrid::Error> {
+fn geometry() -> Result<ImageGeometry, wgridrs::Error> {
     ImageGeometry::new([24, 32], [1.5e-2, 1.0e-2])
 }
 

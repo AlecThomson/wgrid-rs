@@ -20,7 +20,7 @@ rayon = "1.12"
 rustfft = "6.4"
 ska-sdp-func = { path = "crates/ska-sdp-func" }
 thiserror = "2.0"
-wgrid = { path = "crates/wgrid" }
+wgridrs = { path = "crates/wgridrs" }
 
 [workspace.lints.rust]
 missing_docs = "deny"

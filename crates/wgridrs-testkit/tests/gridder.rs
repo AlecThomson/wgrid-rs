@@ -4,8 +4,8 @@ use std::error::Error;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use num_complex::{Complex, Complex64};
-use wgrid::{Baselines, ImageGeometry, Planner, WTerm};
-use wgrid_testkit::{Array, Narrow, Observation, direct, random_phasors, relative_l2};
+use wgridrs::{Baselines, ImageGeometry, Planner, WTerm};
+use wgridrs_testkit::{Array, Narrow, Observation, direct, random_phasors, relative_l2};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -28,7 +28,7 @@ fn observation() -> Observation {
 }
 
 /// A field of view of about 30 degrees, wide enough for the w-term to matter.
-fn wide_field() -> Result<ImageGeometry, wgrid::Error> {
+fn wide_field() -> Result<ImageGeometry, wgridrs::Error> {
     ImageGeometry::new([48, 64], [1.1e-2, 0.9e-2])
 }
 
@@ -362,22 +362,22 @@ fn rejects_impossible_requests() -> TestResult {
     let planner = Planner::new(&baselines, &geometry);
     assert!(matches!(
         planner.clone().epsilon(1e-9).plan::<f32>(),
-        Err(wgrid::Error::Accuracy { .. })
+        Err(wgridrs::Error::Accuracy { .. })
     ));
     assert!(matches!(
         planner.clone().mask(&[true]).plan::<f32>(),
-        Err(wgrid::Error::SelectionLength { actual: 1, .. })
+        Err(wgridrs::Error::SelectionLength { actual: 1, .. })
     ));
     assert!(matches!(
         planner.plan_weighted(&[1.0_f32]),
-        Err(wgrid::Error::SelectionLength { actual: 1, .. })
+        Err(wgridrs::Error::SelectionLength { actual: 1, .. })
     ));
     let coarse = ImageGeometry::new([48, 64], [1e6, 1e6])?;
     assert!(matches!(
         Planner::new(&baselines, &coarse)
             .w_term(WTerm::Neglect)
             .plan::<f32>(),
-        Err(wgrid::Error::Undersampled)
+        Err(wgridrs::Error::Undersampled)
     ));
     Ok(())
 }

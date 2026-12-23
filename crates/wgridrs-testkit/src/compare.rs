@@ -1,5 +1,5 @@
 use num_complex::{Complex, Complex64};
-use wgrid::Real;
+use wgridrs::Real;
 
 /// A real or complex number of either precision.
 pub trait Sample: Copy {

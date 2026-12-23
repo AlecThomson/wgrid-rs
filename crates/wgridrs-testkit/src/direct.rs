@@ -2,7 +2,7 @@
 
 use num_complex::Complex64;
 use rayon::prelude::*;
-use wgrid::{Baselines, ImageGeometry, WTerm};
+use wgridrs::{Baselines, ImageGeometry, WTerm};
 
 use crate::phase::{Pixel, channels};
 
