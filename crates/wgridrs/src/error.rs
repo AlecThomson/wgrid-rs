@@ -21,8 +21,8 @@ pub enum Error {
         row: usize,
     },
 
-    /// Channel frequencies must be positive, finite and ascending within a band.
-    #[error("frequencies of band {band} must be positive, finite and ascending")]
+    /// Channel frequencies must be positive, finite and sorted within a band.
+    #[error("frequencies of band {band} must be positive, finite and sorted")]
     Frequencies {
         /// The offending band.
         band: usize,

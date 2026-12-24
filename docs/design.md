@@ -46,6 +46,13 @@ ways to cover several vendors. Whatever is chosen has to provide:
 
 The fallback is CUDA alone, through `cudarc` and with kernels in CUDA C.
 
+**Plans own their description, which may borrow its arrays.** The bindings hold plans for longer than
+any Rust scope. If a plan borrowed the description too, they would need self-referential types.
+
+**The C interface is written by hand.** It is small, and the C++ tests set and check every member of
+its only structure. Making a plan is the only call that can fail, because the others have nothing
+left to check.
+
 **Callbacks are evaluated once per visibility.** ducc evaluates them once in its initial scan and
 again for each w-plane, eight times in all at an accuracy of 10⁻⁴.
 

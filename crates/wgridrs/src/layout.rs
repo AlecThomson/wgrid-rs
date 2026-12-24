@@ -345,11 +345,14 @@ impl Extent {
             return Self::EMPTY;
         };
         let (count, last) = channels.fold((1, first), |(count, _), channel| (count + 1, channel));
+        // Frequencies are sorted, but maybe in descending order.
+        let (first, last) = (frequencies[first], frequencies[last]);
+        let (lowest, highest) = (first.min(last), first.max(last));
         let [u, v, w] = baselines.uvw(row).map(|x| x.abs() / SPEED_OF_LIGHT);
         Self {
             visibilities: count,
-            uv: [u * frequencies[last], v * frequencies[last]],
-            w: [w * frequencies[first], w * frequencies[last]],
+            uv: [u * highest, v * highest],
+            w: [w * lowest, w * highest],
         }
     }
 }

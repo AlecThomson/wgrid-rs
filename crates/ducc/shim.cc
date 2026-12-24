@@ -65,9 +65,9 @@ bool grid(const Problem &p, const complex<T> *visibilities, T *image, char *mess
         cmav<uint64_t, 1>(p.band_sizes, {p.bands}),
         cmav<double, 1>(p.frequencies, {p.frequency_count}),
         cmav<complex<T>, 1>(visibilities, {p.visibilities}), cmav<T, 1>(nullptr, {0}),
-        cmav<uint8_t, 1>(nullptr, {0}), p.pixel_size[0], p.pixel_size[1], p.epsilon,
-        p.w_correction, p.threads, vmav<T, 2>(image, {p.size[0], p.size[1]}), 0, false, false,
-        false, p.divide_by_n, sigma_min, sigma_max, p.centre[0], p.centre[1], true);
+        cmav<uint8_t, 1>(nullptr, {0}), p.pixel_size[0], p.pixel_size[1], p.epsilon, p.w_correction,
+        p.threads, vmav<T, 2>(image, {p.size[0], p.size[1]}), 0, false, false, false, p.divide_by_n,
+        sigma_min, sigma_max, p.centre[0], p.centre[1], true);
   });
 }
 
@@ -80,9 +80,9 @@ bool degrid(const Problem &p, const T *image, complex<T> *visibilities, char *me
         cmav<uint64_t, 1>(p.band_sizes, {p.bands}),
         cmav<double, 1>(p.frequencies, {p.frequency_count}),
         cmav<T, 2>(image, {p.size[0], p.size[1]}), cmav<T, 1>(nullptr, {0}),
-        cmav<uint8_t, 1>(nullptr, {0}), p.pixel_size[0], p.pixel_size[1], p.epsilon,
-        p.w_correction, p.threads, vmav<complex<T>, 1>(visibilities, {p.visibilities}), 0, false,
-        false, false, p.divide_by_n, sigma_min, sigma_max, p.centre[0], p.centre[1], true);
+        cmav<uint8_t, 1>(nullptr, {0}), p.pixel_size[0], p.pixel_size[1], p.epsilon, p.w_correction,
+        p.threads, vmav<complex<T>, 1>(visibilities, {p.visibilities}), 0, false, false, false,
+        p.divide_by_n, sigma_min, sigma_max, p.centre[0], p.centre[1], true);
   });
 }
 

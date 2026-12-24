@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::{Range, RangeInclusive};
 
 use num_complex::Complex;
@@ -24,7 +25,7 @@ use crate::{Error, Real};
 /// let baselines = Baselines::uniform(&uvw, &frequencies)?;
 /// let geometry = ImageGeometry::new([64, 64], [1e-3, 1e-3])?;
 ///
-/// let plan = Planner::new(&baselines, &geometry)
+/// let plan = Planner::new(baselines, &geometry)
 ///     .w_term(WTerm::Correct { divide_by_n: false })
 ///     .epsilon(1e-5)
 ///     .plan::<f32>()?;
@@ -36,19 +37,19 @@ use crate::{Error, Real};
 /// ```
 #[derive(Debug, Clone)]
 pub struct Planner<'a> {
-    baselines: &'a Baselines<'a>,
+    baselines: Baselines<'a>,
     geometry: ImageGeometry,
     w_term: WTerm,
     epsilon: f64,
     oversampling: RangeInclusive<f64>,
-    mask: Option<&'a [bool]>,
+    mask: Option<Cow<'a, [bool]>>,
 }
 
 impl<'a> Planner<'a> {
     /// Starts from a relative accuracy of 10⁻⁴ and full treatment of the w-term, without
     /// dividing by `n`.
     #[must_use]
-    pub const fn new(baselines: &'a Baselines<'a>, geometry: &ImageGeometry) -> Self {
+    pub const fn new(baselines: Baselines<'a>, geometry: &ImageGeometry) -> Self {
         Self {
             baselines,
             geometry: *geometry,
@@ -82,9 +83,15 @@ impl<'a> Planner<'a> {
 
     /// Uses only the visibilities whose entry is true. Degridding sets the others to zero.
     #[must_use]
-    pub const fn mask(mut self, mask: &'a [bool]) -> Self {
-        self.mask = Some(mask);
+    pub fn mask(mut self, mask: impl Into<Cow<'a, [bool]>>) -> Self {
+        self.mask = Some(mask.into());
         self
+    }
+
+    /// Coordinates of the visibilities.
+    #[must_use]
+    pub const fn baselines(&self) -> &Baselines<'a> {
+        &self.baselines
     }
 
     /// Chooses the kernel and grid size, and sorts the visibilities, with unit weights.
@@ -93,7 +100,7 @@ impl<'a> Planner<'a> {
     ///
     /// Fails if the accuracy is out of reach, if the mask has the wrong length, or if the
     /// problem is too large to index.
-    pub fn plan<T: Real>(&self) -> Result<Plan<'a, T>, Error> {
+    pub fn plan<T: Real>(self) -> Result<Plan<'a, T>, Error> {
         self.build(None)
     }
 
@@ -104,22 +111,29 @@ impl<'a> Planner<'a> {
     ///
     /// Fails under the conditions of [`Planner::plan`], or if there is not one weight per
     /// visibility.
-    pub fn plan_weighted<T: Real>(&self, weights: &'a [T]) -> Result<Plan<'a, T>, Error> {
-        self.build(Some(weights))
+    pub fn plan_weighted<T: Real>(
+        self,
+        weights: impl Into<Cow<'a, [T]>>,
+    ) -> Result<Plan<'a, T>, Error> {
+        self.build(Some(weights.into()))
     }
 
-    fn build<T: Real>(&self, weights: Option<&'a [T]>) -> Result<Plan<'a, T>, Error> {
+    fn build<T: Real>(self, weights: Option<Cow<'a, [T]>>) -> Result<Plan<'a, T>, Error> {
         let Self {
             baselines,
             geometry,
             w_term,
+            epsilon,
+            oversampling,
             mask,
-            ..
         } = self;
         let expected = baselines.visibilities();
-        for actual in [mask.map(<[_]>::len), weights.map(<[_]>::len)]
-            .into_iter()
-            .flatten()
+        for actual in [
+            mask.as_deref().map(<[_]>::len),
+            weights.as_deref().map(<[_]>::len),
+        ]
+        .into_iter()
+        .flatten()
         {
             if actual != expected {
                 return Err(Error::SelectionLength { expected, actual });
@@ -130,32 +144,34 @@ impl<'a> Planner<'a> {
             return Err(Error::TooLarge("rows or channels"));
         }
         let selected = |index: usize| {
-            mask.is_none_or(|mask| mask[index])
-                && weights.is_none_or(|weights| weights[index] != T::ZERO)
+            mask.as_deref().is_none_or(|mask| mask[index])
+                && weights
+                    .as_deref()
+                    .is_none_or(|weights| weights[index] != T::ZERO)
         };
         let extent = (0..baselines.rows())
             .into_par_iter()
             .map(|row| {
                 let offset = baselines.visibility_range(row).start;
-                Extent::of_row(baselines, row, |channel| selected(offset + channel))
+                Extent::of_row(&baselines, row, |channel| selected(offset + channel))
             })
             .reduce(|| Extent::EMPTY, Extent::merge);
         let kernels = kernel::candidates::<T>(
             matches!(w_term, WTerm::Correct { .. }),
-            self.epsilon,
-            &self.oversampling,
+            epsilon,
+            &oversampling,
         )?;
         if extent.visibilities == 0 {
             return Ok(Plan {
                 baselines,
-                geometry: *geometry,
+                geometry,
                 weights,
                 work: None,
             });
         }
 
-        let curvature = Curvature::new(geometry);
-        let workload = Workload::new::<T>(geometry, *w_term, &curvature, &extent);
+        let curvature = Curvature::new(&geometry);
+        let workload = Workload::new::<T>(&geometry, w_term, &curvature, &extent);
         let choice = cost::cheapest(&workload, &kernels);
         // Coordinates are indexed by i32. The margin covers tiles and tilted w-planes.
         let limit = f64::from(i32::MAX / 4);
@@ -170,18 +186,18 @@ impl<'a> Planner<'a> {
             return Err(Error::Undersampled);
         }
         let layout = Layout::new(
-            geometry,
-            *w_term,
+            &geometry,
+            w_term,
             &curvature,
             extent.w,
             choice.cells,
             choice.kernel.support,
             workload.prefers_transposed(choice.cells),
         );
-        let index = Index::new(baselines, &layout, selected);
+        let index = Index::new(&baselines, &layout, selected);
         Ok(Plan {
             baselines,
-            geometry: *geometry,
+            geometry,
             weights,
             work: Some(Work {
                 kernel: choice.kernel,
@@ -194,12 +210,14 @@ impl<'a> Planner<'a> {
 
 /// Everything about a gridding problem that does not depend on the visibilities or the image.
 ///
+/// It borrows the arrays that describe the problem, unless they were given as owned.
+///
 /// A plan can be used any number of times, in both directions and from several threads.
 #[derive(Debug, Clone)]
-pub struct Plan<'a, T> {
-    baselines: &'a Baselines<'a>,
+pub struct Plan<'a, T: Real> {
+    baselines: Baselines<'a>,
     geometry: ImageGeometry,
-    weights: Option<&'a [T]>,
+    weights: Option<Cow<'a, [T]>>,
     /// Absent if no visibilities are selected.
     work: Option<Work>,
 }
@@ -211,7 +229,19 @@ struct Work {
     index: Index,
 }
 
-impl<T: Real> Plan<'_, T> {
+impl<'a, T: Real> Plan<'a, T> {
+    /// Coordinates of the visibilities.
+    #[must_use]
+    pub const fn baselines(&self) -> &Baselines<'a> {
+        &self.baselines
+    }
+
+    /// Position of the image pixels.
+    #[must_use]
+    pub const fn geometry(&self) -> &ImageGeometry {
+        &self.geometry
+    }
+
     /// Computes the dirty image, the sum over all visibilities of `Re(V exp(+i phase))`.
     ///
     /// # Panics
@@ -287,10 +317,10 @@ impl<T: Real> Plan<'_, T> {
     pub(crate) fn engine(&self) -> Option<Engine<'_, T>> {
         self.work.as_ref().map(|work| {
             Engine::new(
-                self.baselines,
+                &self.baselines,
                 &work.layout,
                 &work.index,
-                self.weights,
+                self.weights.as_deref(),
                 &work.kernel,
             )
         })

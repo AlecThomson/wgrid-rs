@@ -48,7 +48,7 @@ fn compare<T: Narrow + ducc::Precision>(
         epsilon,
         threads: 0,
     };
-    let plan = Planner::new(&baselines, geometry)
+    let plan = Planner::new(baselines.clone(), geometry)
         .w_term(w_term)
         .epsilon(epsilon)
         .plan::<T>()?;

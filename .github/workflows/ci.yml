@@ -27,6 +27,7 @@ jobs:
           submodules: true
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
+      - run: clang-format --dry-run --Werror $(git ls-files '*.h' '*.hpp' '*.c' '*.cc' '*.cpp')
       - run: cargo clippy --workspace --all-targets --locked
       - run: cargo doc --workspace --no-deps --locked
         env:
@@ -40,6 +41,17 @@ jobs:
           submodules: true
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --workspace --locked
+
+  c-bindings:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        shared: ["OFF", "ON"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cmake -S crates/wgridrs-c -B build -DBUILD_SHARED_LIBS=${{ matrix.shared }}
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
 
   dependencies:
     runs-on: ubuntu-latest

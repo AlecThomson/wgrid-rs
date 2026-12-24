@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::Error;
@@ -9,10 +10,12 @@ pub const SPEED_OF_LIGHT: f64 = 299_792_458.0;
 ///
 /// Each row is one baseline at one time and covers all channels of one frequency band.
 /// Visibilities are stored contiguously, row by row, with frequency varying fastest.
+///
+/// The arrays can be borrowed or owned.
 #[derive(Debug, Clone)]
 pub struct Baselines<'a> {
-    uvw: &'a [[f64; 3]],
-    frequencies: &'a [f64],
+    uvw: Cow<'a, [[f64; 3]]>,
+    frequencies: Cow<'a, [f64]>,
     signs: [f64; 3],
     layout: Layout<'a>,
 }
@@ -23,7 +26,7 @@ enum Layout<'a> {
     Uniform,
     /// Rows refer to bands of differing size.
     Ragged {
-        band_of_row: &'a [usize],
+        band_of_row: Cow<'a, [usize]>,
         /// Start of each band in `frequencies`, followed by the total.
         band_offsets: Vec<usize>,
         /// Start of each row in the visibilities, followed by the total.
@@ -39,10 +42,14 @@ impl<'a> Baselines<'a> {
     /// # Errors
     ///
     /// Fails if a coordinate is not finite, or if the frequencies are not positive, finite and
-    /// ascending.
-    pub fn uniform(uvw: &'a [[f64; 3]], frequencies: &'a [f64]) -> Result<Self, Error> {
-        check_uvw(uvw)?;
-        check_band(0, frequencies)?;
+    /// sorted in either direction.
+    pub fn uniform(
+        uvw: impl Into<Cow<'a, [[f64; 3]]>>,
+        frequencies: impl Into<Cow<'a, [f64]>>,
+    ) -> Result<Self, Error> {
+        let (uvw, frequencies) = (uvw.into(), frequencies.into());
+        check_uvw(&uvw)?;
+        check_band(0, &frequencies)?;
         Ok(Self {
             uvw,
             frequencies,
@@ -61,12 +68,13 @@ impl<'a> Baselines<'a> {
     /// Fails under the conditions of [`Baselines::uniform`], or if the array lengths or band
     /// indices are inconsistent.
     pub fn ragged(
-        uvw: &'a [[f64; 3]],
-        band_of_row: &'a [usize],
+        uvw: impl Into<Cow<'a, [[f64; 3]]>>,
+        band_of_row: impl Into<Cow<'a, [usize]>>,
         band_sizes: &[usize],
-        frequencies: &'a [f64],
+        frequencies: impl Into<Cow<'a, [f64]>>,
     ) -> Result<Self, Error> {
-        check_uvw(uvw)?;
+        let (uvw, band_of_row, frequencies) = (uvw.into(), band_of_row.into(), frequencies.into());
+        check_uvw(&uvw)?;
         if band_of_row.len() != uvw.len() {
             return Err(Error::BandIndexCount {
                 rows: uvw.len(),
@@ -125,7 +133,7 @@ impl<'a> Baselines<'a> {
 
     /// Number of rows.
     #[must_use]
-    pub const fn rows(&self) -> usize {
+    pub fn rows(&self) -> usize {
         self.uvw.len()
     }
 
@@ -153,11 +161,11 @@ impl<'a> Baselines<'a> {
     ///
     /// Panics if `band` is out of range.
     #[must_use]
-    pub fn band(&self, band: usize) -> &'a [f64] {
+    pub fn band(&self, band: usize) -> &[f64] {
         match &self.layout {
             Layout::Uniform => {
                 assert_eq!(band, 0, "uniform baselines have a single band");
-                self.frequencies
+                &self.frequencies
             }
             Layout::Ragged { band_offsets, .. } => {
                 &self.frequencies[band_offsets[band]..band_offsets[band + 1]]
@@ -204,7 +212,8 @@ fn check_uvw(uvw: &[[f64; 3]]) -> Result<(), Error> {
 }
 
 fn check_band(band: usize, frequencies: &[f64]) -> Result<(), Error> {
-    let valid = frequencies.iter().all(|f| f.is_finite() && *f > 0.0) && frequencies.is_sorted();
+    let sorted = frequencies.is_sorted() || frequencies.is_sorted_by(|a, b| a >= b);
+    let valid = sorted && frequencies.iter().all(|f| f.is_finite() && *f > 0.0);
     if valid {
         Ok(())
     } else {
@@ -267,7 +276,7 @@ mod tests {
             error(Baselines::uniform(&[[0.0; 3], [f64::NAN; 3]], &[1e9])),
             Error::Uvw { row: 1 }
         );
-        for frequencies in [&[2e9, 1e9][..], &[0.0], &[f64::NAN], &[-1e9, 1e9]] {
+        for frequencies in [&[1e9, 3e9, 2e9][..], &[0.0], &[f64::NAN], &[-1e9, 1e9]] {
             assert_eq!(
                 error(Baselines::uniform(&UVW, frequencies)),
                 Error::Frequencies { band: 0 }

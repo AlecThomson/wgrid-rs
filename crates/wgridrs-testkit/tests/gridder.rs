@@ -66,7 +66,7 @@ impl<'a> Reference<'a> {
     }
 
     fn check<T: Narrow>(&self, epsilon: f64) -> TestResult {
-        let plan = Planner::new(self.baselines, self.geometry)
+        let plan = Planner::new(self.baselines.clone(), self.geometry)
             .w_term(self.w_term)
             .epsilon(epsilon)
             .plan::<T>()?;
@@ -161,6 +161,14 @@ fn handles_ragged_channels() -> TestResult {
     check(&baselines, &wide_field()?, &[1e-10], &[])
 }
 
+#[test]
+fn handles_descending_channels() -> TestResult {
+    let mut observation = observation();
+    observation.frequencies.reverse();
+    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    check(&baselines, &wide_field()?, &[1e-10], &[1e-4])
+}
+
 /// Coverage that is narrow along u or v selects between the two storage orders.
 #[test]
 fn handles_elongated_coverage() -> TestResult {
@@ -209,7 +217,7 @@ fn keeps_single_precision_for_coherent_sums() -> TestResult {
     let ones = vec![Complex64::ONE; baselines.visibilities()];
     let expected = direct::grid(&baselines, &geometry, FULL, &ones);
     let mut image = vec![0.0_f32; geometry.pixels()];
-    Planner::new(&baselines, &geometry)
+    Planner::new(baselines.clone(), &geometry)
         .w_term(FULL)
         .epsilon(3e-6)
         .plan()?
@@ -241,7 +249,7 @@ fn applies_weights_and_masks() -> TestResult {
         .zip(&mask)
         .map(|(&weight, &keep)| if keep { weight } else { 0.0 })
         .collect();
-    let plan = Planner::new(&baselines, &geometry)
+    let plan = Planner::new(baselines.clone(), &geometry)
         .w_term(FULL)
         .epsilon(1e-10)
         .mask(&mask)
@@ -288,7 +296,7 @@ fn gridding_and_degridding_are_adjoint() -> TestResult {
     let image = random_image(&geometry);
     for w_term in W_TERMS {
         // The identity holds to machine precision, not just to the requested accuracy.
-        let plan = Planner::new(&baselines, &geometry)
+        let plan = Planner::new(baselines.clone(), &geometry)
             .w_term(w_term)
             .epsilon(1e-3)
             .plan()?;
@@ -319,7 +327,9 @@ fn calls_the_visibility_function_once() -> TestResult {
     let visibilities = random_phasors(baselines.visibilities(), 5);
     let mask: Vec<bool> = (0..visibilities.len()).map(|i| i % 3 != 0).collect();
     let geometry = wide_field()?;
-    let plan = Planner::new(&baselines, &geometry).mask(&mask).plan()?;
+    let plan = Planner::new(baselines.clone(), &geometry)
+        .mask(&mask)
+        .plan()?;
     let calls: Vec<AtomicU8> = visibilities.iter().map(|_| AtomicU8::new(0)).collect();
     // Previous contents must not matter.
     let mut image = vec![f64::NAN; geometry.pixels()];
@@ -339,14 +349,14 @@ fn calls_the_visibility_function_once() -> TestResult {
 fn accepts_empty_selections() -> TestResult {
     let geometry = wide_field()?;
     let baselines = Baselines::uniform(&[], &[1e9])?;
-    let plan = Planner::new(&baselines, &geometry).plan::<f32>()?;
+    let plan = Planner::new(baselines.clone(), &geometry).plan::<f32>()?;
     assert!(plan.grid(&[]).iter().all(|&x| x == 0.0));
     assert_eq!(plan.degrid(&vec![1.0; geometry.pixels()]), []);
 
     let observation = observation();
     let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
     let mask = vec![false; baselines.visibilities()];
-    let plan = Planner::new(&baselines, &geometry)
+    let plan = Planner::new(baselines.clone(), &geometry)
         .mask(&mask)
         .plan::<f64>()?;
     let visibilities = plan.degrid(&vec![1.0; geometry.pixels()]);
@@ -359,7 +369,7 @@ fn rejects_impossible_requests() -> TestResult {
     let observation = observation();
     let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
     let geometry = wide_field()?;
-    let planner = Planner::new(&baselines, &geometry);
+    let planner = Planner::new(baselines.clone(), &geometry);
     assert!(matches!(
         planner.clone().epsilon(1e-9).plan::<f32>(),
         Err(wgridrs::Error::Accuracy { .. })
@@ -374,7 +384,7 @@ fn rejects_impossible_requests() -> TestResult {
     ));
     let coarse = ImageGeometry::new([48, 64], [1e6, 1e6])?;
     assert!(matches!(
-        Planner::new(&baselines, &coarse)
+        Planner::new(baselines.clone(), &coarse)
             .w_term(WTerm::Neglect)
             .plan::<f32>(),
         Err(wgridrs::Error::Undersampled)
