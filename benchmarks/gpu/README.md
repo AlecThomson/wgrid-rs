@@ -27,6 +27,9 @@ On NVIDIA, with cuFFT from the CUDA toolkit:
 RUSTFLAGS="-C target-cpu=native" cargo run --release --locked --features cuda | tee cuda.md
 ```
 
+The LLVM that CubeCL downloads for NVIDIA and AMD needs glibc 2.34, which older clusters lack. See
+[below](#on-an-older-cluster) for those.
+
 On AMD, with ROCm and hipFFT:
 
 ```bash
@@ -44,6 +47,36 @@ RUSTFLAGS="-C target-cpu=native" cargo run --release --locked --features metal |
 quick trial. The libraries of the vendors are loaded at run time from `LD_LIBRARY_PATH` or the usual
 places. Without them, their column gives the reason. On a machine with several GPUs, choose one with
 `CUDA_VISIBLE_DEVICES` or `HIP_VISIBLE_DEVICES`.
+
+## On an older cluster
+
+If `ldd --version` reports a glibc before 2.34, run it in a container with
+[Apptainer](https://apptainer.org), here for NVIDIA. The image takes about 6 GB. This keeps it and
+its cache out of the home directory:
+
+```bash
+export APPTAINER_CACHEDIR=$PWD/target/apptainer APPTAINER_TMPDIR=$PWD/target/apptainer && mkdir -p $APPTAINER_CACHEDIR
+```
+
+```bash
+apptainer pull target/cuda.sif docker://nvidia/cuda:12.9.2-devel-ubuntu24.04
+```
+
+Rust comes from outside the container, so it has to be in the home directory, as with rustup. Build on
+a node with internet access:
+
+```bash
+apptainer exec --bind "$(git rev-parse --show-toplevel)" --env CARGO_TARGET_DIR=target/container,RUSTFLAGS="-C target-cpu=native" target/cuda.sif ~/.cargo/bin/cargo build --release --locked --features cuda
+```
+
+Then run it on a node with a GPU:
+
+```bash
+apptainer exec --nv --bind "$(git rev-parse --show-toplevel)" target/cuda.sif target/container/release/gpu-benchmark | tee cuda.md
+```
+
+`target-cpu=native` uses the CPU of the node that builds. If the GPU node has an older one, build
+there.
 
 ## Reading the results
 
