@@ -296,7 +296,7 @@ impl Problem {
         let fft = Fft::new::<f32>(client, self.size)?;
         let scratch = client.empty(cells * size_of::<Complex<f32>>());
         let transform = time(client, &[&grid], || fft.run::<f32>(client, &grid, &scratch))?;
-        let threads = std::thread::available_parallelism()?;
+        let threads = ducc::max_threads();
         println!(
             "\nEstimate for a {0} × {0} image with {planes} w-planes. It leaves out sorting, copies \
              and corrections:\n",

@@ -8,6 +8,7 @@
 #include <exception>
 
 #include "ducc0/infra/mav.h"
+#include "ducc0/infra/threading.h"
 #include "ducc0/wgridder/wgridder.h"
 
 namespace {
@@ -89,6 +90,8 @@ bool degrid(const Problem &p, const T *image, complex<T> *visibilities, char *me
 }  // namespace
 
 extern "C" {
+
+size_t ducc_threads() { return ducc0::adjust_nthreads(0); }
 
 bool ducc_grid_f32(const Problem *problem, const complex<float> *visibilities, float *image,
                    char *message, size_t capacity) {

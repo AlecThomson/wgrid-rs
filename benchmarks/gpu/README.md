@@ -80,6 +80,10 @@ there.
 
 ## Reading the results
 
+ducc obeys `OMP_NUM_THREADS`, which batch systems often set to 1. The table gives the number of threads
+that it used. Set `DUCC0_NUM_THREADS=0` for all of them, and reserve all cores of the node, as the aim
+is to beat ducc on a full node.
+
 The estimate is `planes × transform + 8 × gridding`, as every visibility falls on 8 planes. A backend
 also has to sort, copy and correct the image, but need not transform empty rows and columns.
 
