@@ -10,7 +10,8 @@ use crate::cpu::Engine;
 use crate::image::{Image, WTerm};
 use crate::index::Index;
 use crate::kernel::{self, Parameters};
-use crate::layout::{Curvature, Extent, Layout};
+use crate::layout::{Curvature, Extent, Layout, MAX_CELLS};
+use crate::real::convert;
 use crate::{Error, Real};
 
 /// Accuracy and data selection of a [`Plan`].
@@ -153,14 +154,12 @@ pub fn plan<'a, T: Real>(
     let curvature = Curvature::new(&geometry);
     let workload = Workload::new::<T>(&geometry, w_term, &curvature, &extent);
     let choice = cost::cheapest(&workload, &kernels);
-    // Coordinates are indexed by i32. The margin covers tiles and tilted w-planes.
-    let limit = f64::from(i32::MAX / 4);
-    if choice.planes > limit || choice.cells.iter().any(|&cells| cells as f64 > limit) {
+    if choice.planes > MAX_CELLS || choice.cells.iter().any(|&cells| cells as f64 > MAX_CELLS) {
         return Err(Error::TooLarge("grid cells or w-planes"));
     }
     let reach = (0..2).any(|i| {
         let coordinate = extent.uv[i] + extent.w[1] * curvature.tilt()[i].abs();
-        coordinate * geometry.pixel_size[i] * choice.cells[i] as f64 > limit
+        coordinate * geometry.pixel_size[i] * choice.cells[i] as f64 > MAX_CELLS
     });
     if reach {
         return Err(Error::Undersampled);
@@ -187,6 +186,18 @@ pub fn plan<'a, T: Real>(
     })
 }
 
+/// Consecutive channels of one row, for which [`grid_from`] asks at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Run {
+    /// Index of the row.
+    pub row: usize,
+    /// Channels within the band of the row.
+    pub channels: Range<usize>,
+    /// Indices of the same visibilities in an array of all visibilities.
+    pub indices: Range<usize>,
+}
+
 /// Computes the dirty image, the sum over all visibilities of `Re(V exp(+i phase))`.
 ///
 /// # Panics
@@ -194,39 +205,52 @@ pub fn plan<'a, T: Real>(
 /// Panics if the number of visibilities does not match the plan.
 #[must_use]
 pub fn grid<T: Real>(plan: &Plan<'_, T>, visibilities: &[Complex<T>]) -> Vec<T> {
+    let mut image = vec![T::ZERO; plan.geometry.pixels()];
+    grid_into(plan, visibilities, &mut image);
+    image
+}
+
+/// Like [`grid`], but overwrites an existing image, and accepts visibilities of either precision.
+///
+/// # Panics
+///
+/// Panics if the number of visibilities or pixels does not match the plan.
+pub fn grid_into<T: Real, V: Real>(
+    plan: &Plan<'_, T>,
+    visibilities: &[Complex<V>],
+    image: &mut [T],
+) {
     assert_eq!(
         visibilities.len(),
         plan.baselines.visibilities(),
         "number of visibilities"
     );
-    let mut image = vec![T::ZERO; plan.geometry.pixels()];
-    if let Some(engine) = plan.engine() {
-        let source = |range, values: &mut Vec<_>| values.extend_from_slice(&visibilities[range]);
-        engine.grid(&source, &mut image);
-    }
-    image
+    let read = |run: Run, values: &mut [Complex<T>]| {
+        for (value, &visibility) in values.iter_mut().zip(&visibilities[run.indices]) {
+            *value = convert(visibility);
+        }
+    };
+    grid_from(plan, read, image);
 }
 
-/// Overwrites `image` with the dirty image of visibilities given by a function.
+/// Like [`grid_into`], but gets the visibilities from a function.
 ///
-/// The function takes the index of a visibility. It is called once for each visibility
-/// that is used, in no particular order and from several threads.
+/// The function stores the visibilities of a [`Run`] in a slice, which is initially zero. The runs
+/// cover each visibility that is used once. They come in no particular order and from several
+/// threads.
 ///
 /// # Panics
 ///
 /// Panics if the number of pixels does not match the plan.
-pub fn grid_into<T: Real>(
+pub fn grid_from<T: Real>(
     plan: &Plan<'_, T>,
-    visibility: impl Fn(usize) -> Complex<T> + Sync,
+    read: impl Fn(Run, &mut [Complex<T>]) + Sync,
     image: &mut [T],
 ) {
     assert_eq!(image.len(), plan.geometry.pixels(), "number of pixels");
     image.fill(T::ZERO);
     if let Some(engine) = plan.engine() {
-        let source = |range: Range<usize>, values: &mut Vec<_>| {
-            values.extend(range.map(&visibility));
-        };
-        engine.grid(&source, image);
+        engine.grid(&read, image);
     }
 }
 
@@ -244,13 +268,17 @@ pub fn degrid<T: Real>(plan: &Plan<'_, T>, image: &[T]) -> Vec<Complex<T>> {
     visibilities
 }
 
-/// Like [`degrid`], but writes to an existing array and leaves visibilities that are not
-/// used unchanged.
+/// Like [`degrid`], but writes to an existing array of either precision, and leaves visibilities
+/// that are not used unchanged.
 ///
 /// # Panics
 ///
 /// Panics if the number of pixels or visibilities does not match the plan.
-pub fn degrid_into<T: Real>(plan: &Plan<'_, T>, image: &[T], visibilities: &mut [Complex<T>]) {
+pub fn degrid_into<T: Real, V: Real>(
+    plan: &Plan<'_, T>,
+    image: &[T],
+    visibilities: &mut [Complex<V>],
+) {
     assert_eq!(image.len(), plan.geometry.pixels(), "number of pixels");
     assert_eq!(
         visibilities.len(),

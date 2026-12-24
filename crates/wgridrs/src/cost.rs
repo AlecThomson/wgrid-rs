@@ -55,10 +55,7 @@ impl Workload {
     }
 
     fn choice(&self, kernel: &Parameters) -> Choice {
-        let cells = self.pixels.map(|pixels| {
-            let minimum = pixels as f64 * kernel.oversampling / 2.0;
-            2 * smooth_at_least(crate::layout::to_count(minimum) + 1).max(8)
-        });
+        let cells = grid_size(self.pixels, kernel);
         let oversampling = (0..2)
             .map(|i| cells[i] as f64 / self.pixels[i] as f64)
             .fold(f64::INFINITY, f64::min);
@@ -110,6 +107,14 @@ impl Workload {
             (self.transform_time(choice.cells, 0)).min(self.transform_time(choice.cells, 1));
         (gridding + choice.planes * transform) / self.threads as f64
     }
+}
+
+/// Number of cells along u and v that `kernel` needs for an image.
+pub(crate) fn grid_size(pixels: [usize; 2], kernel: &Parameters) -> [usize; 2] {
+    pixels.map(|pixels| {
+        let minimum = pixels as f64 * kernel.oversampling / 2.0;
+        2 * smooth_at_least(crate::layout::to_count(minimum) + 1).max(8)
+    })
 }
 
 /// The kernel with the lowest estimated run time.

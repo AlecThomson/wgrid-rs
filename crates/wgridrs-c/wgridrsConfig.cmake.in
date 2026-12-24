@@ -1,0 +1,14 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
+if(NOT TARGET wgridrs::wgridrs)
+  add_library(wgridrs::wgridrs @type@ IMPORTED)
+  set_target_properties(
+    wgridrs::wgridrs
+    PROPERTIES IMPORTED_LOCATION "@PACKAGE_CMAKE_INSTALL_LIBDIR@/@filename@"
+               IMPORTED_NO_SONAME TRUE
+               INTERFACE_INCLUDE_DIRECTORIES "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@"
+               INTERFACE_LINK_LIBRARIES "@dependencies@")
+endif()

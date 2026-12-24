@@ -34,6 +34,12 @@ Use double precision:
 plan = wgridrs.plan(baselines, geometry, epsilon=1e-10, dtype=np.float64)
 ```
 
+The visibilities can still be in single precision, also as the output of `degrid`:
+
+```python
+wgridrs.degrid(plan, image, out=np.empty(plan.visibility_shape, np.complex64))
+```
+
 Apply weights, and skip flagged visibilities. A mask is true for visibilities to use:
 
 ```python
@@ -52,6 +58,14 @@ Grid rows that differ in their channels:
 ```python
 bands = [frequencies, frequencies[:2]]
 baselines = wgridrs.Baselines(uvw, bands, band_of_row)
+```
+
+Decide how many visibilities to process at once, given the memory available. The estimate does not
+need their coordinates, and is an upper bound:
+
+```python
+memory = wgridrs.memory(geometry)
+count = (available - memory.fixed) // memory.per_visibility
 ```
 
 Limit the number of threads:
@@ -104,6 +118,11 @@ differ from those of ducc:
 .. autofunction:: wgridrs.grid
 
 .. autofunction:: wgridrs.degrid
+
+.. autofunction:: wgridrs.memory
+
+.. autoclass:: wgridrs.Memory()
+   :members:
 ```
 
 ### wgridrs.ducc

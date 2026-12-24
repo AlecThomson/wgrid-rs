@@ -1,8 +1,9 @@
+use num_complex::Complex;
 use rustfft::FftNum;
 
 /// Floating-point type of images and visibilities: `f32` or `f64`.
 ///
-/// The type also sets the precision of the calculation. Single precision reaches relative
+/// The type of the image is also that of the calculation. Single precision reaches relative
 /// accuracies of about 10⁻⁵, double precision of about 10⁻¹².
 pub trait Real: Internal {}
 
@@ -10,6 +11,15 @@ impl Real for f32 {}
 impl Real for f64 {}
 
 pub(crate) use internal::Internal;
+
+/// Converts between precisions.
+#[inline(always)]
+pub(crate) fn convert<A: Real, B: Real>(value: Complex<A>) -> Complex<B> {
+    Complex::new(
+        B::from_f64_lossy(value.re.to_f64_exact()),
+        B::from_f64_lossy(value.im.to_f64_exact()),
+    )
+}
 
 mod internal {
 
@@ -33,6 +43,9 @@ mod internal {
         /// Kernels for `(u, v, w)`.
         const WIDE_KERNELS: &'static [Parameters];
 
+        /// Converts without loss.
+        fn to_f64_exact(self) -> f64;
+
         /// Rounds to this precision.
         fn from_f64_lossy(value: f64) -> Self;
 
@@ -44,6 +57,11 @@ mod internal {
         type Vector<S: Simd> = S::f32s;
         const FLAT_KERNELS: &'static [Parameters] = table::FLAT_SINGLE;
         const WIDE_KERNELS: &'static [Parameters] = table::WIDE_SINGLE;
+
+        #[inline(always)]
+        fn to_f64_exact(self) -> f64 {
+            self.into()
+        }
 
         #[expect(clippy::cast_possible_truncation, reason = "rounding is intended")]
         #[inline(always)]
@@ -61,6 +79,11 @@ mod internal {
         type Vector<S: Simd> = S::f64s;
         const FLAT_KERNELS: &'static [Parameters] = table::FLAT_DOUBLE;
         const WIDE_KERNELS: &'static [Parameters] = table::WIDE_DOUBLE;
+
+        #[inline(always)]
+        fn to_f64_exact(self) -> f64 {
+            self
+        }
 
         #[inline(always)]
         fn from_f64_lossy(value: f64) -> Self {

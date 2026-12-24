@@ -1,7 +1,5 @@
 //! The gridder for CPUs.
 
-use std::ops::Range;
-
 use fearless_simd::prelude::*;
 use fearless_simd::{Level, dispatch};
 use num_complex::Complex;
@@ -14,6 +12,8 @@ use crate::image::n_minus_one;
 use crate::index::{Index, Span, TILE, split_cell};
 use crate::kernel::{Correction, Parameters, Polynomials};
 use crate::layout::{Axis, Layout, RowFrame};
+use crate::plan::Run;
+use crate::real::convert;
 use crate::shared::Chunks;
 
 mod kernels;
@@ -25,8 +25,8 @@ mod transform;
 use tile::{Column, Entries, Sample, Scratch};
 use transform::Transform;
 
-/// Appends the visibilities with the given indices.
-pub(crate) type Source<'s, T> = dyn Fn(Range<usize>, &mut Vec<Complex<T>>) + Sync + 's;
+/// Stores the visibilities of a run in a slice, whose elements are initially zero.
+pub(crate) type Source<'s, T> = dyn Fn(Run, &mut [Complex<T>]) + Sync + 's;
 
 /// Number of visibilities after which a block continues in another tile buffer.
 ///
@@ -98,7 +98,7 @@ impl<'p, T: Real> Engine<'p, T> {
     }
 
     /// Predicts the selected visibilities. Leaves the others unchanged.
-    pub(crate) fn degrid(&self, image: &[T], visibilities: &mut [Complex<T>]) {
+    pub(crate) fn degrid<V: Real>(&self, image: &[T], visibilities: &mut [Complex<V>]) {
         let Layout { rows, columns, .. } = self.layout;
         let transform = Transform::new(self.level, self.layout, FftDirection::Forward);
         let mut image = if self.layout.is_transposed() {
@@ -126,7 +126,7 @@ impl<'p, T: Real> Engine<'p, T> {
         if self.layout.is_transposed() {
             let mut internal = vec![T::ZERO; image.len()];
             f(&mut internal);
-            image.copy_from_slice(&transposed(&internal, self.layout.rows.pixels));
+            transpose(&internal, self.layout.rows.pixels, image);
         } else {
             f(image);
         }
@@ -181,7 +181,10 @@ impl<'p, T: Real> Engine<'p, T> {
         occupied
     }
 
-    /// Appends samples for the visibilities of `span`, which are zero without a source.
+    /// Appends samples for the visibilities of `span`.
+    ///
+    /// With a source, visibilities that are zero are left out, because they do not contribute to
+    /// the image. Without one, all samples are zero.
     ///
     /// All arithmetic in double precision that depends on the visibility happens here.
     fn prepare(
@@ -198,27 +201,41 @@ impl<'p, T: Real> Engine<'p, T> {
         let frequencies = &self.baselines.band(self.baselines.band_of_row(row))[channels];
         let frame = self.layout.frame(self.baselines.uvw(row));
         values.clear();
+        values.resize(frequencies.len(), Complex::ZERO);
+        let mut skip_zeros = false;
         if let Some(source) = source {
-            source(indices.clone(), values);
-            debug_assert_eq!(values.len(), frequencies.len());
+            let run = Run {
+                row,
+                channels: span.channels(),
+                indices: indices.clone(),
+            };
+            source(run, values);
+            if values.iter().all(|&value| value == Complex::ZERO) {
+                return;
+            }
+            skip_zeros = values.contains(&Complex::ZERO);
             self.shift_phases(&frame, frequencies, values);
             if let Some(weights) = self.weights {
                 for (value, &weight) in values.iter_mut().zip(&weights[indices]) {
                     *value *= weight;
                 }
             }
-        } else {
-            values.resize(frequencies.len(), Complex::ZERO);
         }
         dispatch!(self.level, _ => {
-            samples.extend(values.iter().zip(frequencies).map(|(&value, &frequency)| {
+            let sample = |(&value, &frequency): (&Complex<T>, &f64)| {
                 let placement = self.layout.place(&frame, frequency);
                 Sample {
                     value,
                     local: placement.local.map(T::from_f64_lossy),
                     cell: [split_cell(placement.first[0]).1, split_cell(placement.first[1]).1],
                 }
-            }));
+            };
+            let pairs = values.iter().zip(frequencies);
+            if skip_zeros {
+                samples.extend(pairs.filter(|(value, _)| **value != Complex::ZERO).map(sample));
+            } else {
+                samples.extend(pairs.map(sample));
+            }
         });
     }
 
@@ -235,7 +252,12 @@ impl<'p, T: Real> Engine<'p, T> {
     }
 
     /// Stores the visibilities of `entries`, whose samples have been interpolated.
-    fn finish(&self, entries: Entries<'_>, samples: &[Sample<T>], sink: &Chunks<'_, Complex<T>>) {
+    fn finish<V: Real>(
+        &self,
+        entries: Entries<'_>,
+        samples: &[Sample<T>],
+        sink: &Chunks<'_, Complex<V>>,
+    ) {
         let mut samples = samples.iter();
         for (_, span) in entries {
             let row = span.row as usize;
@@ -259,7 +281,7 @@ impl<'p, T: Real> Engine<'p, T> {
                     if let Some(weights) = self.weights {
                         value *= weights[offset + channel];
                     }
-                    *output = conjugate_if(value, frame.conjugate);
+                    *output = convert(conjugate_if(value, frame.conjugate));
                 }
                 drop(output);
                 channels.start = end;
@@ -308,6 +330,25 @@ impl<'p, T: Real> Engine<'p, T> {
     }
 }
 
+/// Upper bound to the memory needed for a grid, in bytes, apart from [`per_visibility`].
+pub(crate) fn fixed_memory<T: Real>(
+    pixels: [usize; 2],
+    cells: [usize; 2],
+    support: usize,
+    depth: usize,
+) -> usize {
+    let grid = cells[0] * cells[1] * size_of::<Complex<T>>();
+    let image = pixels[0] * pixels[1] * size_of::<T>();
+    let threads = rayon::current_num_threads()
+        * (transform::memory_per_thread::<T>(cells) + tile::memory_per_thread::<T>(support));
+    grid + image + threads + tile::memory_per_grid::<T>(cells, depth)
+}
+
+/// Upper bound to the memory needed for each visibility during the transforms, in bytes.
+pub(crate) const fn per_visibility<T: Real>(depth: usize) -> usize {
+    tile::memory_per_visibility::<T>(depth)
+}
+
 /// Number of values of type `T` that the CPU processes at once.
 pub(crate) fn lanes<T: Real>() -> usize {
     #[inline(always)]
@@ -324,8 +365,14 @@ fn conjugate_if<T: Real>(value: Complex<T>, conjugate: bool) -> Complex<T> {
 
 /// Transposes an image whose rows have `width` pixels.
 fn transposed<T: Real>(image: &[T], width: usize) -> Vec<T> {
-    let height = image.len() / width;
     let mut result = vec![T::ZERO; image.len()];
+    transpose(image, width, &mut result);
+    result
+}
+
+/// Like [`transposed`], but overwrites `result`.
+fn transpose<T: Real>(image: &[T], width: usize, result: &mut [T]) {
+    let height = image.len() / width;
     result
         .par_chunks_exact_mut(height)
         .enumerate()
@@ -334,5 +381,4 @@ fn transposed<T: Real>(image: &[T], width: usize) -> Vec<T> {
                 *value = row[column];
             }
         });
-    result
 }

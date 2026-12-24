@@ -16,6 +16,7 @@ wgridrs.workspace = true
 [dev-dependencies]
 criterion.workspace = true
 ducc.workspace = true
+peak_alloc.workspace = true
 ska-sdp-func.workspace = true
 wgridrs = { workspace = true, features = ["subgrid-prototype"] }
 

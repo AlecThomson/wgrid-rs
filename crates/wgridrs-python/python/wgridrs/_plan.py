@@ -84,6 +84,52 @@ class Plan[R: np.floating, C: np.complexfloating]:
     _compiled: _core.Plan = field(repr=False)
 
 
+@dataclass(frozen=True)
+class Memory:
+    """Upper bounds to the memory needed for a problem, in bytes.
+
+    They cover a plan and one transform at a time, but not the visibilities and the image.
+    """
+
+    fixed: int
+    """Memory that does not depend on the number of visibilities."""
+
+    per_visibility: int
+    """Memory for each visibility that is used."""
+
+
+def memory(
+    image: Image,
+    *,
+    correct_w: bool = True,
+    epsilon: float = 1e-4,
+    oversampling: tuple[float, float] = (1.1, 2.6),
+    dtype: type[np.float32 | np.float64] = np.float32,
+    threads: int = 0,
+) -> Memory:
+    """Estimate memory, for example to decide how many visibilities to process at once.
+
+    The estimate assumes the least favourable coordinates. Most problems need less, especially if
+    they have many channels. The parameters are those of `plan`. A lower limit to the oversampling
+    gives a lower estimate.
+
+    Raises
+    ------
+    ValueError
+        If the accuracy is out of reach.
+
+    """
+    fixed, per_visibility = _core.memory(
+        double=_precision_of(dtype) is _DOUBLE,
+        size=image.size,
+        correct_w=correct_w,
+        epsilon=epsilon,
+        oversampling=oversampling,
+        threads=threads,
+    )
+    return Memory(fixed, per_visibility)
+
+
 # The overloads would only overlap for a type that is both float32 and float64.
 @overload
 def plan(  # type: ignore[overload-overlap]
@@ -165,10 +211,7 @@ def plan(
         If the problem is inconsistent or the accuracy is out of reach.
 
     """
-    precision = _PRECISIONS.get(np.dtype(dtype))
-    if precision is None:
-        message = f"dtype must be float32 or float64, not {np.dtype(dtype)}"
-        raise TypeError(message)
+    precision = _precision_of(dtype)
     uvw = _convert("uvw", baselines.uvw, np.float64, (None, 3))
     shape: tuple[int, ...]
     if baselines.band_of_row is None:
@@ -219,22 +262,36 @@ def grid[R: np.floating, C: np.complexfloating](
     plan
         Result of `plan`.
     visibilities
-        Array with the shape `Plan.visibility_shape`.
+        Array with the shape `Plan.visibility_shape` and either precision. Takes less time if some
+        are zero, for example because they are flagged.
     out
         Array to overwrite with the image and return, instead of a new one.
 
     """
     precision = plan._precision
-    visibilities = _convert("visibilities", visibilities, precision.complex, plan.visibility_shape)
+    visibilities = np.asarray(visibilities)
+    # The compiled part converts between precisions without a copy.
+    dtype = np.complex64 if visibilities.dtype == np.complex64 else np.complex128
+    visibilities = _convert("visibilities", visibilities, dtype, plan.visibility_shape)
     out = _output(out, precision.real, plan.image_shape)
     with _contiguous(out) as image:
         _core.grid(plan._compiled, visibilities, image)
     return out
 
 
+@overload
 def degrid[R: np.floating, C: np.complexfloating](
-    plan: Plan[R, C], image: ArrayLike, out: NDArray[C] | None = None
-) -> NDArray[C]:
+    plan: Plan[R, C], image: ArrayLike, out: None = None
+) -> NDArray[C]: ...
+
+
+@overload
+def degrid[R: np.floating, C: np.complexfloating, V: (np.complex64, np.complex128)](
+    plan: Plan[R, C], image: ArrayLike, out: NDArray[V]
+) -> NDArray[V]: ...
+
+
+def degrid(plan: Plan[Any, Any], image: ArrayLike, out: NDArray[Any] | None = None) -> NDArray[Any]:
     """Predict visibilities, the sum over all pixels I of ``I exp(−i phase)``.
 
     Visibilities that are not used are zero.
@@ -246,12 +303,16 @@ def degrid[R: np.floating, C: np.complexfloating](
     image
         Array with the shape `Plan.image_shape`.
     out
-        Array to overwrite with the visibilities and return, instead of a new one.
+        Array to overwrite with the visibilities and return, instead of a new one. It can have
+        either precision.
 
     """
     precision = plan._precision
     image = _convert("image", image, precision.real, plan.image_shape)
-    out = _output(out, precision.complex, plan.visibility_shape)
+    dtype = precision.complex
+    if out is not None:
+        dtype = np.complex64 if out.dtype == np.complex64 else np.complex128
+    out = _output(out, dtype, plan.visibility_shape)
     with _contiguous(out) as visibilities:
         _core.degrid(plan._compiled, image, visibilities)
     return out
@@ -270,6 +331,14 @@ _PRECISIONS: dict[np.dtype, _Precision[Any, Any]] = {
     np.dtype(np.float32): _SINGLE,
     np.dtype(np.float64): _DOUBLE,
 }
+
+
+def _precision_of(dtype: type[np.float32 | np.float64]) -> _Precision[Any, Any]:
+    precision = _PRECISIONS.get(np.dtype(dtype))
+    if precision is None:
+        message = f"dtype must be float32 or float64, not {np.dtype(dtype)}"
+        raise TypeError(message)
+    return precision
 
 
 def _convert[T: np.generic](

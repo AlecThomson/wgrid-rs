@@ -32,6 +32,9 @@ pub(super) const fn edge(support: usize) -> usize {
 /// Samples are processed in batches that fit into the L1 cache.
 const BATCH: usize = 512;
 
+/// Largest ratio of the memory of a ring to that of the samples in the block that needs it.
+const RING_LIMIT: usize = 4;
+
 /// A visibility in the form used by the inner loops.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Sample<T> {
@@ -67,6 +70,25 @@ pub(super) struct Column<'p, T> {
     sparse: Vec<Sparse<'p, T>>,
     /// The planes from the current one onwards, each in the slot of its index modulo the depth.
     ring: Vec<T>,
+}
+
+/// Upper bound to the memory that columns need for each visibility.
+pub(super) const fn memory_per_visibility<T: Real>(depth: usize) -> usize {
+    let factor = if depth > 1 { RING_LIMIT } else { 1 };
+    factor * size_of::<Sample<T>>()
+}
+
+/// Upper bound to the memory of the columns themselves.
+pub(super) const fn memory_per_grid<T: Real>(cells: [usize; 2], depth: usize) -> usize {
+    let tiles = (cells[0] / TILE + 2) * (cells[1] / TILE + 2);
+    // Vectors may have as much spare capacity as they have elements.
+    tiles * 2 * (size_of::<Column<'_, T>>() + depth * size_of::<Sparse<'_, T>>())
+}
+
+/// Upper bound to the memory of [`Scratch`], apart from runs of many channels.
+pub(super) const fn memory_per_thread<T: Real>(support: usize) -> usize {
+    slot_len(support) * size_of::<T>()
+        + 4 * BATCH * (size_of::<Sample<T>>() + size_of::<Complex<T>>())
 }
 
 /// Buffers that are reused between columns.
@@ -120,11 +142,10 @@ impl<'p, T: Real> Column<'p, T> {
 
     /// Whether a block is large enough to justify a ring, given its number of visibilities.
     ///
-    /// A ring may take up to four times the memory of the samples. Other factors were slower or
-    /// used more memory.
+    /// Other values of [`RING_LIMIT`] were slower or used more memory.
     const fn is_dense(engine: &Engine<'p, T>, visibilities: usize) -> bool {
         let ring = engine.depth * slot_len(engine.layout.support) * size_of::<T>();
-        engine.depth > 1 && 4 * visibilities * size_of::<Sample<T>>() >= ring
+        engine.depth > 1 && RING_LIMIT * visibilities * size_of::<Sample<T>>() >= ring
     }
 
     /// Files the new block with the dense or the sparse ones.
@@ -214,10 +235,10 @@ impl<'p, T: Real> Column<'p, T> {
     }
 
     /// Reads `plane` from the grid and completes the visibilities for which it is the last one.
-    pub(super) fn degrid(
+    pub(super) fn degrid<V: Real>(
         &mut self,
         engine: &Engine<'p, T>,
-        sink: &Chunks<'_, Complex<T>>,
+        sink: &Chunks<'_, Complex<V>>,
         plane: usize,
         scratch: &mut Scratch<T>,
         grid: &[Complex<T>],

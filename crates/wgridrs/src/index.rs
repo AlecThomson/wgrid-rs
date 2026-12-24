@@ -65,20 +65,31 @@ pub(crate) struct Index {
 }
 
 impl Index {
+    /// Upper bound to the memory needed per visibility while an index is made.
+    ///
+    /// The entries exist twice, and one of the copies may have spare capacity.
+    pub(crate) const PEAK_PER_VISIBILITY: usize = 3 * Self::PER_VISIBILITY;
+
+    /// Upper bound to the size of an index per visibility.
+    pub(crate) const PER_VISIBILITY: usize = size_of::<(Key, Span)>();
+
     /// Groups the visibilities for which `selected`, given their index, is true.
     pub(crate) fn new(
         baselines: &Coordinates<'_>,
         layout: &Layout,
         selected: impl Fn(usize) -> bool + Sync,
     ) -> Self {
-        let mut entries: Vec<_> = (0..baselines.rows())
+        let parts: Vec<Vec<_>> = (0..baselines.rows())
             .into_par_iter()
             .fold(Vec::new, |mut entries, row| {
                 split_row(baselines, layout, row, &selected, &mut entries);
                 entries
             })
-            .flatten()
             .collect();
+        let mut entries = Vec::with_capacity(parts.iter().map(Vec::len).sum());
+        for part in parts {
+            entries.extend(part);
+        }
         entries.par_sort_unstable();
         let planes = (0..=layout.plane_count())
             .map(|plane| entries.partition_point(|(key, _)| (key.plane as usize) < plane))

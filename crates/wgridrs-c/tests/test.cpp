@@ -1,5 +1,6 @@
 // Checks the C++ interface against the measurement equation.
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -9,7 +10,12 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
+
+#if __cplusplus >= 202002L
+#include <span>
+#endif
 
 #include "wgridrs.hpp"
 
@@ -52,14 +58,7 @@ struct Observation {
 
   // Here and in options(), every member differs from its default.
   wgridrs::Baselines baselines() const {
-    wgridrs::Baselines baselines;
-    baselines.uvw = uvw.data();
-    baselines.rows = band_of_row.size();
-    baselines.frequencies = frequencies.data();
-    baselines.channels = frequencies.size();
-    baselines.band_of_row = band_of_row.data();
-    baselines.band_sizes = band_sizes.data();
-    baselines.bands = band_sizes.size();
+    wgridrs::Baselines baselines(uvw, frequencies, band_of_row, band_sizes);
     baselines.flip[1] = true;
     return baselines;
   }
@@ -113,10 +112,11 @@ void test_results(const Observation &observation, double epsilon, bool divide_by
                   const std::string &name) {
   std::mt19937 random(2);
   std::uniform_real_distribution<T> value(-1, 1);
+  const wgridrs::Baselines baselines = observation.baselines();
+  const wgridrs::Image &geometry = observation.geometry;
   wgridrs::Options options = observation.options();
   options.epsilon = epsilon;
   options.divide_by_n = divide_by_n;
-  const wgridrs::Image &geometry = observation.geometry;
   const std::size_t pixels = geometry.size[0] * geometry.size[1];
   const std::size_t count = observation.visibilities.size();
 
@@ -143,24 +143,31 @@ void test_results(const Observation &observation, double epsilon, bool divide_by
                                                         : untouched);
   }
 
-  const auto plan = wgridrs::plan<T>(observation.baselines(), geometry, options, weights.data());
+  const auto plan = wgridrs::plan<T>(baselines, geometry, options, weights.data());
   std::vector<T> gridded(pixels, T(5));
   wgridrs::grid(plan, visibilities.data(), gridded.data());
   check(error(gridded, expected_image) < epsilon, name + " gridding");
 
-  std::atomic<std::size_t> calls{0};
+  // Each call only writes to its own elements.
+  std::vector<int> reads(count);
+  std::atomic<bool> consistent{true};
   std::vector<T> gridded_from(pixels, T(5));
-  wgridrs::grid_from(
-      plan,
-      [&](std::size_t i) {
-        ++calls;
-        return visibilities[i];
-      },
-      gridded_from.data());
+  const auto read = [&](const wgridrs::Run &run, std::complex<T> *output) {
+    for (std::size_t i = 0; i < run.count; ++i) {
+      const auto [frequency, row] = observation.visibilities[run.index + i];
+      const std::size_t first = observation.band_of_row[row] == 0 ? 0 : observation.band_sizes[0];
+      if (row != run.row || frequency != observation.frequencies[first + run.channel + i] ||
+          output[i] != std::complex<T>()) {
+        consistent = false;
+      }
+      ++reads[run.index + i];
+      output[i] = visibilities[run.index + i];
+    }
+  };
+  wgridrs::grid_from(plan, read, gridded_from.data());
   check(error(gridded_from, expected_image) < epsilon, name + " gridding from a function");
-  std::size_t used = 0;
-  for (std::size_t i = 0; i < count; ++i) used += observation.mask[i];
-  check(calls == used, name + " number of calls");
+  check(consistent, name + " rows and channels of runs");
+  check(std::equal(reads.begin(), reads.end(), observation.mask.get()), name + " number of reads");
 
   std::vector<std::complex<T>> degridded(count, untouched);
   wgridrs::degrid(plan, image.data(), degridded.data());
@@ -170,25 +177,136 @@ void test_results(const Observation &observation, double epsilon, bool divide_by
     unchanged &= observation.mask[i] || degridded[i] == untouched;
   }
   check(unchanged, name + " unused visibilities");
+
+  // Containers give the same results as pointers.
+  const auto same_plan = wgridrs::plan<T>(baselines, geometry, options, weights);
+  std::vector<T> image_copy(pixels);
+  wgridrs::grid(same_plan, visibilities, image_copy);
+  check(error(image_copy, gridded) < 1e-6, name + " gridding containers");
+  wgridrs::grid_from(same_plan, read, image_copy);
+  check(error(image_copy, gridded) < 1e-6, name + " gridding from a function to a container");
+  std::vector<std::complex<T>> visibilities_copy(count, untouched);
+  wgridrs::degrid(same_plan, image, visibilities_copy);
+  check(error(visibilities_copy, degridded) < 1e-6, name + " degridding containers");
+#if __cplusplus >= 202002L
+  wgridrs::grid(plan, std::span(std::as_const(visibilities)), std::span(image_copy));
+  check(error(image_copy, gridded) < 1e-6, name + " gridding spans");
+  wgridrs::degrid(plan, std::span(std::as_const(image)), std::span(visibilities_copy));
+  check(error(visibilities_copy, degridded) < 1e-6, name + " degridding spans");
+#endif
+}
+
+// Calculates in double precision with visibilities in single precision.
+void test_mixed_precision(const Observation &observation) {
+  wgridrs::Options options = observation.options();
+  options.epsilon = 1e-10;
+  const auto plan = wgridrs::plan<double>(observation.baselines(), observation.geometry, options);
+  std::vector<double> image(plan.pixels);
+  for (std::size_t i = 0; i < plan.pixels; ++i) image[i] = std::cos(double(i * i));
+
+  std::vector<std::complex<double>> exact(plan.visibilities);
+  wgridrs::degrid(plan, image, exact);
+  const std::vector<std::complex<float>> rounded(exact.begin(), exact.end());
+  std::vector<std::complex<float>> visibilities(plan.visibilities);
+  wgridrs::degrid(plan, image, visibilities);
+  check(error(visibilities, rounded) < 1e-12, "mixed degridding");
+  std::vector<std::complex<float>> from_pointers(plan.visibilities);
+  wgridrs::degrid(plan, image.data(), from_pointers.data());
+  check(error(from_pointers, rounded) < 1e-12, "mixed degridding with pointers");
+
+  const std::vector<std::complex<double>> widened(rounded.begin(), rounded.end());
+  std::vector<double> expected(plan.pixels);
+  wgridrs::grid(plan, widened, expected);
+  wgridrs::grid(plan, rounded, image);
+  check(error(image, expected) < 1e-12, "mixed gridding");
+  wgridrs::grid(plan, rounded.data(), image.data());
+  check(error(image, expected) < 1e-12, "mixed gridding with pointers");
+}
+
+void test_memory(const Observation &observation) {
+  const wgridrs::Image &geometry = observation.geometry;
+  wgridrs::Options options = observation.options();
+  const wgridrs::Memory single = wgridrs::memory<float>(geometry, options);
+  const wgridrs::Memory twice = wgridrs::memory<double>(geometry, options);
+  const std::size_t pixels = geometry.size[0] * geometry.size[1];
+  check(single.fixed > pixels * sizeof(std::complex<float>), "fixed memory");
+  check(twice.fixed > single.fixed, "fixed memory in double precision");
+  check(twice.per_visibility > single.per_visibility, "memory per visibility");
+  options.threads = 4;
+  check(wgridrs::memory<float>(geometry, options).fixed > single.fixed, "memory of threads");
+}
+
+template <typename F>
+std::string message_of(F f) {
+  try {
+    f();
+  } catch (const std::invalid_argument &error) {
+    return error.what();
+  }
+  return "";
+}
+
+void test_sizes(const Observation &observation) {
+  const std::vector<double> short_uvw(4);
+  check(message_of([&] { wgridrs::Baselines(short_uvw, observation.frequencies); }) ==
+            "uvw has 4 elements instead of 3",
+        "size of uvw");
+  const std::vector<std::size_t> short_bands(39);
+  check(message_of([&] {
+          wgridrs::Baselines(observation.uvw, observation.frequencies, short_bands,
+                             observation.band_sizes);
+        }) == "band_of_row has 39 elements instead of 40",
+        "size of band_of_row");
+
+  const wgridrs::Baselines baselines = observation.baselines();
+  const wgridrs::Image &geometry = observation.geometry;
+  std::vector<float> image(geometry.size[0] * geometry.size[1]);
+  std::vector<std::complex<float>> visibilities(observation.visibilities.size());
+  const auto plan = wgridrs::plan<float>(baselines, geometry);
+  check(plan.visibilities == visibilities.size(), "number of visibilities");
+  check(plan.pixels == image.size(), "number of pixels");
+  std::vector<float> short_image(3);
+  std::vector<std::complex<float>> short_visibilities(3);
+  const std::string wrong = " has 3 elements instead of ";
+  const auto rejects = [&](const std::string &name, auto f) {
+    check(message_of(f).find(name + wrong) == 0, "size of " + name);
+  };
+  rejects("weights",
+          [&] { wgridrs::plan<float>(baselines, geometry, wgridrs::Options(), short_image); });
+  rejects("visibilities", [&] { wgridrs::grid(plan, short_visibilities, image); });
+  rejects("image", [&] { wgridrs::grid(plan, visibilities, short_image); });
+  rejects("image", [&] {
+    wgridrs::grid_from(plan, [](const wgridrs::Run &, std::complex<float> *) {}, short_image);
+  });
+  rejects("image", [&] { wgridrs::degrid(plan, short_image, visibilities); });
+  rejects("visibilities", [&] { wgridrs::degrid(plan, image, short_visibilities); });
 }
 
 void test_errors(const Observation &observation) {
   const wgridrs::Baselines baselines = observation.baselines();
-  std::string message;
-  try {
-    wgridrs::plan<float>(baselines, wgridrs::Image({23, 36}, {0.02, 0.01}));
-  } catch (const std::invalid_argument &error) {
-    message = error.what();
-  }
+  const wgridrs::Image odd({23, 36}, {0.02, 0.01});
+  std::string message = message_of([&] { wgridrs::plan<float>(baselines, odd); });
   check(message.find("23") != std::string::npos, "message for an odd image size");
+  message = message_of([&] { wgridrs::memory<float>(odd); });
+  check(message.find("23") != std::string::npos, "message of a failed estimate");
+
+  const std::vector<std::size_t> unknown_bands(40, 2);
+  message = message_of([&] {
+    wgridrs::plan<float>(wgridrs::Baselines(observation.uvw, observation.frequencies, unknown_bands,
+                                            observation.band_sizes),
+                         observation.geometry);
+  });
+  check(message.find("band 2") != std::string::npos, "message for an unknown band");
 
   const auto plan = wgridrs::plan<float>(baselines, observation.geometry);
-  std::vector<float> image(24 * 36);
+  std::vector<float> image(plan.pixels);
   message.clear();
   try {
     wgridrs::grid_from(
         plan,
-        [](std::size_t) -> std::complex<float> { throw std::runtime_error("from the callback"); },
+        [](const wgridrs::Run &, std::complex<float> *) {
+          throw std::runtime_error("from the callback");
+        },
         image.data());
   } catch (const std::runtime_error &error) {
     message = error.what();
@@ -202,6 +320,9 @@ int main() {
   const Observation observation;
   test_results<float>(observation, 1e-4, true, "single");
   test_results<double>(observation, 1e-9, false, "double");
+  test_mixed_precision(observation);
+  test_memory(observation);
+  test_sizes(observation);
   test_errors(observation);
   return failures == 0 ? 0 : 1;
 }

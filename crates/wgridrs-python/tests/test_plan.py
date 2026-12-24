@@ -96,6 +96,38 @@ def test_weights_and_mask() -> None:
         assert np.all(out[~used] == 0)
 
 
+def test_mixed_precision() -> None:
+    plan = wgridrs.plan(Baselines(UVW, FREQUENCIES), IMAGE, epsilon=1e-10, dtype=np.float64)
+    single = VISIBILITIES.astype(np.complex64)
+    image = grid(plan, single)
+    assert_type(image, NDArray[np.float64])
+    assert error(image, grid(plan, single.astype(np.complex128))) < 1e-14
+    out = np.empty((40, 3), np.complex64)
+    visibilities = degrid(plan, MODEL, out)
+    assert_type(visibilities, NDArray[np.complex64])
+    assert visibilities is out
+    assert error(out, EXACT_VISIBILITIES.astype(np.complex64)) < 1e-7
+
+
+def test_flagged_visibilities_can_be_zero() -> None:
+    used = RNG.uniform(size=(40, 3)) > 0.3
+    plan = wgridrs.plan(Baselines(UVW, FREQUENCIES), IMAGE, epsilon=1e-10, dtype=np.float64)
+    expected = (PHASORS @ (used * VISIBILITIES).ravel()).real
+    assert error(grid(plan, np.where(used, VISIBILITIES, 0)), expected) < 1e-10
+
+
+def test_memory() -> None:
+    single = wgridrs.memory(IMAGE, threads=1)
+    double = wgridrs.memory(IMAGE, dtype=np.float64, threads=1)
+    assert single.fixed > 24 * 36 * 8
+    assert double.fixed > single.fixed
+    assert double.per_visibility > single.per_visibility
+    assert wgridrs.memory(IMAGE, threads=4).fixed > single.fixed
+    assert wgridrs.memory(IMAGE, oversampling=(1.1, 1.5), threads=1).fixed <= single.fixed
+    with pytest.raises(ValueError, match="out of reach"):
+        wgridrs.memory(IMAGE, epsilon=1e-9)
+
+
 def test_memory_layouts() -> None:
     baselines = Baselines(np.asfortranarray(UVW), FREQUENCIES)
     plan = wgridrs.plan(baselines, IMAGE, epsilon=1e-10, dtype=np.float64)
@@ -149,5 +181,7 @@ def test_errors() -> None:
         wgridrs.plan(baselines, IMAGE, weights=np.ones(3))
     with pytest.raises(ValueError, match="out must have the shape"):
         grid(plan, VISIBILITIES, np.empty((2, 2), np.float32))
+    with pytest.raises(ValueError, match="out must have the shape"):
+        degrid(plan, MODEL, np.empty((3, 40), np.complex64))
     with pytest.raises(TypeError, match="Cannot cast"):
         degrid(plan, MODEL * 1j)
