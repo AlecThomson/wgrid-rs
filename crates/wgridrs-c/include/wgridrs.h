@@ -27,10 +27,10 @@ typedef struct {
   double re, im;
 } wgridrs_complex_f64;
 
-/* Coordinates of the visibilities, position of the pixels, and accuracy.
+/* Coordinates of the visibilities.
  *
- * Start from wgridrs_problem_default(), because later versions may add members.
- */
+ * Initialise it with {0}, because later versions may add members. The same goes for
+ * wgridrs_image. */
 typedef struct {
   /* Baseline coordinates in metres, three for each row. */
   const double *uvw;
@@ -47,12 +47,12 @@ typedef struct {
   const size_t *band_sizes;
   size_t bands;
 
-  /* If not null, only visibilities whose entry is true are used. */
-  const bool *mask;
-
   /* Negates u, v or w, for data with other sign conventions. */
   bool flip[3];
+} wgridrs_baselines;
 
+/* Position of the image pixels on the sky. */
+typedef struct {
   /* Number of pixels along l and m. Must be even. */
   size_t size[2];
 
@@ -61,7 +61,12 @@ typedef struct {
 
   /* Direction cosines of the pixel at size / 2. */
   double centre[2];
+} wgridrs_image;
 
+/* Accuracy and selection of the visibilities.
+ *
+ * Start from wgridrs_options_default(). */
+typedef struct {
   /* Accounts for the curvature of the sky. Otherwise assumes n = 1. Default: true. */
   bool correct_w;
 
@@ -75,11 +80,14 @@ typedef struct {
   /* Limits to the ratio of grid to image size. Lower values save memory. Default: 1.1 and 2.6. */
   double oversampling[2];
 
+  /* If not null, only visibilities whose entry is true are used. */
+  const bool *mask;
+
   /* Number of threads, or zero for one per processor. Default: zero. */
   size_t threads;
-} wgridrs_problem;
+} wgridrs_options;
 
-wgridrs_problem wgridrs_problem_default(void);
+wgridrs_options wgridrs_options_default(void);
 
 /* Everything that does not depend on the visibilities or the image.
  *
@@ -92,10 +100,14 @@ typedef struct wgridrs_plan_f64 wgridrs_plan_f64;
  * If weights is not null, it has one entry per visibility. Visibilities are multiplied by their
  * weight before gridding and after degridding. Those with zero weight are not used.
  *
- * The arrays in problem and the weights must stay valid and unchanged until the plan is freed.
- * Returns null on failure. */
-wgridrs_plan_f32 *wgridrs_plan_new_f32(const wgridrs_problem *problem, const float *weights);
-wgridrs_plan_f64 *wgridrs_plan_new_f64(const wgridrs_problem *problem, const double *weights);
+ * The arrays in baselines and options, and the weights, must stay valid and unchanged until the
+ * plan is freed. Returns null on failure. */
+wgridrs_plan_f32 *wgridrs_plan_new_f32(const wgridrs_baselines *baselines,
+                                       const wgridrs_image *image, const wgridrs_options *options,
+                                       const float *weights);
+wgridrs_plan_f64 *wgridrs_plan_new_f64(const wgridrs_baselines *baselines,
+                                       const wgridrs_image *image, const wgridrs_options *options,
+                                       const double *weights);
 
 /* Describes why the last plan could not be made on this thread. Valid until the next failure. */
 const char *wgridrs_last_error(void);

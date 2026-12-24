@@ -1,7 +1,7 @@
 use std::f64::consts::TAU;
 
 use num_complex::Complex64;
-use wgridrs::{Error, ImageGeometry, SPEED_OF_LIGHT};
+use wgridrs::{Baselines, Image, SPEED_OF_LIGHT};
 
 use crate::a_terms::RowStations;
 
@@ -82,12 +82,19 @@ impl Array {
 }
 
 impl Observation {
+    /// Coordinates of the visibilities.
+    #[must_use]
+    pub fn baselines(&self) -> Baselines<'_> {
+        Baselines {
+            uvw: (&self.uvw).into(),
+            frequencies: (&self.frequencies).into(),
+            ..Baselines::default()
+        }
+    }
+
     /// Chooses square pixels that sample the longest baseline 2.5 times per fringe.
-    ///
-    /// # Errors
-    ///
-    /// Fails if `size` is not a valid image size.
-    pub fn geometry(&self, size: usize) -> Result<ImageGeometry, Error> {
+    #[must_use]
+    pub fn geometry(&self, size: usize) -> Image {
         let longest = self
             .uvw
             .iter()
@@ -95,7 +102,11 @@ impl Observation {
             .fold(0.0, f64::max);
         let highest = self.frequencies.iter().copied().fold(0.0, f64::max);
         let pixel_size = SPEED_OF_LIGHT / (2.5 * longest * highest);
-        ImageGeometry::new([size; 2], [pixel_size; 2])
+        Image {
+            size: [size; 2],
+            pixel_size: [pixel_size; 2],
+            ..Image::default()
+        }
     }
 }
 

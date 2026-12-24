@@ -1,7 +1,33 @@
 //! Gridding and degridding of radio interferometric visibilities.
 //!
-//! A [`Planner`] combines the coordinates of the visibilities ([`Baselines`]) with the pixels to
-//! image ([`ImageGeometry`]) and makes a [`Plan`], which grids and degrids.
+//! [`plan`] prepares the transforms between visibilities at given coordinates ([`Baselines`]) and
+//! an image ([`Image`]). [`grid`] and [`degrid`] then apply them.
+//!
+//! ```
+//! use num_complex::Complex;
+//! use wgridrs::{Baselines, Image, Options, degrid, grid, plan};
+//!
+//! # fn main() -> Result<(), wgridrs::Error> {
+//! let uvw = [[100.0, 20.0, 5.0], [-30.0, 80.0, 12.0]];
+//! let frequencies = [1.0e9, 1.1e9];
+//! let baselines = Baselines {
+//!     uvw: (&uvw).into(),
+//!     frequencies: (&frequencies).into(),
+//!     ..Baselines::default()
+//! };
+//! let image = Image {
+//!     size: [64, 64],
+//!     pixel_size: [1e-3, 1e-3],
+//!     ..Image::default()
+//! };
+//!
+//! let plan = plan(baselines, &image, Options::default())?;
+//! let dirty = grid(&plan, &[Complex::<f32>::ONE; 4]);
+//! let visibilities = degrid(&plan, &dirty);
+//! # assert_eq!(visibilities.len(), 4);
+//! # Ok(())
+//! # }
+//! ```
 //!
 //! The work runs on the current [`rayon`] thread pool. To limit the number of threads, call the
 //! library from within [`rayon::ThreadPool::install`].
@@ -28,11 +54,11 @@ mod plan;
 mod real;
 mod shared;
 
-pub use baselines::{Baselines, SPEED_OF_LIGHT};
+pub use baselines::{Bands, Baselines, SPEED_OF_LIGHT};
 #[cfg(feature = "subgrid-prototype")]
 #[doc(hidden)]
 pub use cpu::subgrid;
 pub use error::Error;
-pub use image::{ImageGeometry, WTerm, n_minus_one};
-pub use plan::{Plan, Planner};
+pub use image::{Image, WTerm, n_minus_one};
+pub use plan::{Options, Plan, degrid, degrid_into, grid, grid_into, plan};
 pub use real::Real;

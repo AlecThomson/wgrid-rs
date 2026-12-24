@@ -9,7 +9,7 @@
 use std::ffi::c_int;
 
 use num_complex::Complex;
-use wgridrs::{Baselines, ImageGeometry};
+use wgridrs::{Baselines, Image};
 
 /// A reason why the gridder failed. It logs the details to the standard error stream.
 #[derive(Debug, Clone, thiserror::Error)]
@@ -50,7 +50,7 @@ impl WTowers {
     pub fn grid<T: Precision>(
         &self,
         baselines: &Baselines<'_>,
-        geometry: &ImageGeometry,
+        geometry: &Image,
         visibilities: &[Complex<T>],
     ) -> Result<Vec<T>, Error> {
         assert_eq!(visibilities.len(), baselines.visibilities());
@@ -74,7 +74,7 @@ impl WTowers {
     pub fn degrid<T: Precision>(
         &self,
         baselines: &Baselines<'_>,
-        geometry: &ImageGeometry,
+        geometry: &Image,
         image: &[T],
     ) -> Result<Vec<Complex<T>>, Error> {
         assert_eq!(image.len(), geometry.pixels());
@@ -89,24 +89,21 @@ impl WTowers {
     fn call(
         &self,
         baselines: &Baselines<'_>,
-        geometry: &ImageGeometry,
+        geometry: &Image,
         run: impl FnOnce(&Problem) -> c_int,
     ) -> Result<(), Error> {
         let (first_frequency, frequency_step) = regular_channels(baselines)?;
         // Their phase has the opposite sign of w.
-        let uvw: Vec<[f64; 3]> = (0..baselines.rows())
-            .map(|row| baselines.uvw(row))
-            .map(|[u, v, w]| [u, v, -w])
-            .collect();
+        let uvw: Vec<[f64; 3]> = baselines.uvw.iter().map(|&[u, v, w]| [u, v, -w]).collect();
         let status = run(&Problem {
             uvw: uvw.as_ptr(),
             rows: uvw.len(),
-            channels: baselines.band(0).len(),
+            channels: baselines.frequencies.len(),
             first_frequency,
             frequency_step,
-            size: geometry.size(),
-            pixel_size: geometry.pixel_size(),
-            centre: geometry.centre(),
+            size: geometry.size,
+            pixel_size: geometry.pixel_size,
+            centre: geometry.centre,
             subgrid_size: self.subgrid_size,
             support: self.support,
             tower_height: self.tower_height,
@@ -122,7 +119,8 @@ impl WTowers {
 
 /// The first frequency and the channel separation, if they describe all rows.
 fn regular_channels(baselines: &Baselines<'_>) -> Result<(f64, f64), Error> {
-    let (1, [first, rest @ ..]) = (baselines.bands(), baselines.band(0)) else {
+    assert_eq!(baselines.flip, [false; 3], "flips are not supported");
+    let (None, [first, rest @ ..]) = (&baselines.bands, &*baselines.frequencies) else {
         return Err(Error::Channels);
     };
     let step = rest.first().map_or(0.0, |second| second - first);

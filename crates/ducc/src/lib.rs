@@ -8,7 +8,7 @@
 use std::ffi::{CStr, c_char};
 
 use num_complex::Complex;
-use wgridrs::{Baselines, ImageGeometry, WTerm};
+use wgridrs::{Baselines, Image, WTerm};
 
 /// An error reported by ducc.
 #[derive(Debug, Clone, thiserror::Error)]
@@ -37,7 +37,7 @@ impl Ducc {
     pub fn grid<T: Precision>(
         &self,
         baselines: &Baselines<'_>,
-        geometry: &ImageGeometry,
+        geometry: &Image,
         w_term: WTerm,
         visibilities: &[Complex<T>],
     ) -> Result<Vec<T>, Error> {
@@ -70,7 +70,7 @@ impl Ducc {
     pub fn degrid<T: Precision>(
         &self,
         baselines: &Baselines<'_>,
-        geometry: &ImageGeometry,
+        geometry: &Image,
         w_term: WTerm,
         image: &[T],
     ) -> Result<Vec<Complex<T>>, Error> {
@@ -94,31 +94,38 @@ impl Ducc {
     fn call(
         &self,
         baselines: &Baselines<'_>,
-        geometry: &ImageGeometry,
+        geometry: &Image,
         w_term: WTerm,
         run: impl FnOnce(&Problem, *mut c_char, usize) -> bool,
     ) -> Result<(), Error> {
-        let bands = || (0..baselines.bands()).map(|band| baselines.band(band));
-        let band_of_row: Vec<u64> = (0..baselines.rows())
-            .map(|row| baselines.band_of_row(row) as u64)
-            .collect();
-        let band_sizes: Vec<u64> = bands().map(|band| band.len() as u64).collect();
-        let frequencies: Vec<f64> = bands().flatten().copied().collect();
-        let uvw: Vec<[f64; 3]> = (0..baselines.rows())
-            .map(|row| baselines.uvw(row))
-            .collect();
+        let Baselines {
+            uvw,
+            frequencies,
+            bands,
+            flip,
+        } = baselines;
+        assert_eq!(*flip, [false; 3], "flips are not supported");
+        let wide = |values: &[usize]| values.iter().map(|&x| x as u64).collect::<Vec<_>>();
+        let (band_of_row, band_sizes) = bands.as_ref().map_or_else(
+            || (vec![0; uvw.len()], vec![frequencies.len() as u64]),
+            |bands| (wide(&bands.of_row), wide(&bands.sizes)),
+        );
+        let bands = band_sizes.len() as u64;
+        assert_eq!(band_of_row.len(), uvw.len(), "one band for each row");
+        assert!(band_of_row.iter().all(|&band| band < bands), "known bands");
+        assert_eq!(band_sizes.iter().sum::<u64>(), frequencies.len() as u64);
         let problem = Problem {
             uvw: uvw.as_ptr(),
             band_of_row: band_of_row.as_ptr(),
-            rows: baselines.rows(),
+            rows: uvw.len(),
             band_sizes: band_sizes.as_ptr(),
             bands: band_sizes.len(),
             frequencies: frequencies.as_ptr(),
             frequency_count: frequencies.len(),
             visibilities: baselines.visibilities(),
-            size: geometry.size(),
-            pixel_size: geometry.pixel_size(),
-            centre: geometry.centre(),
+            size: geometry.size,
+            pixel_size: geometry.pixel_size,
+            centre: geometry.centre,
             epsilon: self.epsilon,
             threads: self.threads,
             w_correction: matches!(w_term, WTerm::Correct { .. }),

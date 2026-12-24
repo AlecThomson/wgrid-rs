@@ -1,7 +1,7 @@
 use std::f64::consts::TAU;
 
 use num_complex::Complex64;
-use wgridrs::{Baselines, ImageGeometry, SPEED_OF_LIGHT, WTerm, n_minus_one};
+use wgridrs::{Baselines, Image, SPEED_OF_LIGHT, WTerm, n_minus_one};
 
 /// One pixel, prepared for evaluating the measurement equation.
 #[derive(Debug, Clone, Copy)]
@@ -13,9 +13,13 @@ pub(crate) struct Pixel {
 }
 
 impl Pixel {
-    pub(crate) fn new(geometry: &ImageGeometry, w_term: WTerm, index: usize) -> Self {
-        let columns = geometry.size()[1];
-        let direction = geometry.direction([index / columns, index % columns]);
+    pub(crate) fn new(geometry: &Image, w_term: WTerm, index: usize) -> Self {
+        let columns = geometry.size[1];
+        let position = [index / columns, index % columns];
+        let direction = std::array::from_fn(|axis| {
+            let offset = position[axis] as f64 - (geometry.size[axis] / 2) as f64;
+            geometry.centre[axis] + offset * geometry.pixel_size[axis]
+        });
         let (n_minus_one, weight) = match w_term {
             WTerm::Neglect => (0.0, 1.0),
             WTerm::Correct { divide_by_n } => {
@@ -44,15 +48,47 @@ impl Pixel {
     }
 }
 
-/// Indices and coordinates, in wavelengths, of the visibilities in `row`.
-pub(crate) fn channels(
-    baselines: &Baselines<'_>,
-    row: usize,
-) -> impl Iterator<Item = (usize, [f64; 3])> {
-    let uvw = baselines.uvw(row);
-    let frequencies = baselines.band(baselines.band_of_row(row));
-    baselines
-        .visibility_range(row)
-        .zip(frequencies)
-        .map(move |(index, frequency)| (index, uvw.map(|x| x * (frequency / SPEED_OF_LIGHT))))
+/// The visibilities of one row.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Row<'a> {
+    uvw: [f64; 3],
+    frequencies: &'a [f64],
+    /// Index of the first visibility.
+    start: usize,
+}
+
+impl Row<'_> {
+    pub(crate) const fn len(&self) -> usize {
+        self.frequencies.len()
+    }
+
+    /// Indices and coordinates, in wavelengths, of the visibilities.
+    pub(crate) fn channels(&self) -> impl Iterator<Item = (usize, [f64; 3])> {
+        (self.start..)
+            .zip(self.frequencies)
+            .map(|(index, frequency)| (index, self.uvw.map(|x| x * (frequency / SPEED_OF_LIGHT))))
+    }
+}
+
+pub(crate) fn rows<'a>(baselines: &'a Baselines<'_>) -> Vec<Row<'a>> {
+    let mut start = 0;
+    (baselines.uvw.iter().enumerate())
+        .map(|(row, uvw)| {
+            let frequencies = baselines
+                .bands
+                .as_ref()
+                .map_or(&*baselines.frequencies, |bands| {
+                    let (before, sizes) = bands.sizes.split_at(bands.of_row[row]);
+                    &baselines.frequencies[before.iter().sum()..][..sizes[0]]
+                });
+            let uvw = std::array::from_fn(|i| if baselines.flip[i] { -uvw[i] } else { uvw[i] });
+            let row = Row {
+                uvw,
+                frequencies,
+                start,
+            };
+            start += row.len();
+            row
+        })
+        .collect()
 }

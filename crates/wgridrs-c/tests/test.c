@@ -22,23 +22,20 @@ int main(void) {
   double unit_image[8 * 6];
   size_t i;
 
-  wgridrs_problem problem = wgridrs_problem_default();
-  problem.uvw = uvw;
-  problem.rows = 2;
-  problem.frequencies = frequencies;
-  problem.channels = 2;
-  problem.size[0] = 8;
-  problem.size[1] = 6;
+  const wgridrs_baselines baselines = {
+      .uvw = uvw, .rows = 2, .frequencies = frequencies, .channels = 2};
+  const wgridrs_options options = wgridrs_options_default();
+  wgridrs_image geometry = {.size = {8, 6}};
 
-  if (wgridrs_plan_new_f32(&problem, NULL) != NULL ||
+  if (wgridrs_plan_new_f32(&baselines, &geometry, &options, NULL) != NULL ||
       strstr(wgridrs_last_error(), "pixel") == NULL) {
     fprintf(stderr, "accepts pixels without a size\n");
     return 1;
   }
-  problem.pixel_size[0] = problem.pixel_size[1] = 1e-3;
+  geometry.pixel_size[0] = geometry.pixel_size[1] = 1e-3;
 
   /* A source at the phase centre gives the same visibility everywhere. */
-  wgridrs_plan_f32 *single = wgridrs_plan_new_f32(&problem, NULL);
+  wgridrs_plan_f32 *single = wgridrs_plan_new_f32(&baselines, &geometry, &options, NULL);
   if (single == NULL) {
     fprintf(stderr, "%s\n", wgridrs_last_error());
     return 1;
@@ -54,7 +51,7 @@ int main(void) {
     }
   }
 
-  wgridrs_plan_f64 *twice = wgridrs_plan_new_f64(&problem, NULL);
+  wgridrs_plan_f64 *twice = wgridrs_plan_new_f64(&baselines, &geometry, &options, NULL);
   if (twice == NULL) {
     fprintf(stderr, "%s\n", wgridrs_last_error());
     return 1;

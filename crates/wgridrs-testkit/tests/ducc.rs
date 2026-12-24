@@ -4,7 +4,7 @@ use std::error::Error;
 
 use ducc::{Ducc, Precision};
 use num_complex::{Complex, Complex32, Complex64};
-use wgridrs::{Baselines, ImageGeometry, WTerm};
+use wgridrs::{Bands, Baselines, Image, WTerm};
 use wgridrs_testkit::{Array, Observation, Sample, direct, random_phasors, relative_l2};
 
 const W_TERMS: [WTerm; 3] = [
@@ -24,15 +24,17 @@ fn observation() -> Observation {
 }
 
 /// A field of view of about 30 degrees, wide enough for the w-term to matter.
-fn wide_field() -> Result<ImageGeometry, wgridrs::Error> {
-    ImageGeometry::new([48, 64], [1.1e-2, 0.9e-2])
-}
+const WIDE_FIELD: Image = Image {
+    size: [48, 64],
+    pixel_size: [1.1e-2, 0.9e-2],
+    centre: [0.0; 2],
+};
 
 /// Grids and degrids with ducc and returns the larger error with respect to the direct sums.
 fn worst_error<T>(
     epsilon: f64,
     baselines: &Baselines<'_>,
-    geometry: &ImageGeometry,
+    geometry: &Image,
     w_term: WTerm,
     narrow: impl Fn(f64) -> T,
 ) -> Result<f64, ducc::Error>
@@ -70,8 +72,8 @@ where
 #[test]
 fn agrees_with_ducc_in_double_precision() -> Result<(), Box<dyn Error>> {
     let observation = observation();
-    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
-    let geometry = wide_field()?;
+    let baselines = observation.baselines();
+    let geometry = WIDE_FIELD;
     for w_term in W_TERMS {
         for epsilon in [1e-4, 1e-8, 1e-12] {
             let error = worst_error::<f64>(epsilon, &baselines, &geometry, w_term, |x| x)?;
@@ -89,8 +91,8 @@ fn agrees_with_ducc_in_single_precision() -> Result<(), Box<dyn Error>> {
     )]
     let narrow = |x| x as f32;
     let observation = observation();
-    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
-    let geometry = wide_field()?;
+    let baselines = observation.baselines();
+    let geometry = WIDE_FIELD;
     for w_term in W_TERMS {
         for epsilon in [1e-2, 1e-4] {
             let error = worst_error::<f32>(epsilon, &baselines, &geometry, w_term, narrow)?;
@@ -103,8 +105,11 @@ fn agrees_with_ducc_in_single_precision() -> Result<(), Box<dyn Error>> {
 #[test]
 fn agrees_with_ducc_for_shifted_images() -> Result<(), Box<dyn Error>> {
     let observation = observation();
-    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
-    let geometry = wide_field()?.with_centre([0.1, -0.25])?;
+    let baselines = observation.baselines();
+    let geometry = Image {
+        centre: [0.1, -0.25],
+        ..WIDE_FIELD
+    };
     for w_term in W_TERMS {
         let error = worst_error::<f64>(1e-10, &baselines, &geometry, w_term, |x| x)?;
         assert!(error < 1e-10, "{w_term:?}: {error:e}");
@@ -116,8 +121,12 @@ fn agrees_with_ducc_for_shifted_images() -> Result<(), Box<dyn Error>> {
 #[test]
 fn agrees_with_ducc_beyond_the_horizon() -> Result<(), Box<dyn Error>> {
     let observation = observation();
-    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
-    let geometry = ImageGeometry::new([48, 64], [0.051, 0.043])?;
+    let baselines = observation.baselines();
+    let geometry = Image {
+        size: [48, 64],
+        pixel_size: [0.051, 0.043],
+        ..Image::default()
+    };
     let w_term = WTerm::Correct { divide_by_n: true };
     let error = worst_error::<f64>(1e-10, &baselines, &geometry, w_term, |x| x)?;
     assert!(error < 1e-10, "{error:e}");
@@ -129,8 +138,15 @@ fn agrees_with_ducc_for_ragged_channels() -> Result<(), Box<dyn Error>> {
     let observation = observation();
     let band_of_row: Vec<usize> = (0..observation.uvw.len()).map(|row| row % 3).collect();
     let frequencies = [1.2e9, 1.0e9, 1.1e9, 1.3e9, 1.05e9, 1.25e9];
-    let baselines = Baselines::ragged(&observation.uvw, &band_of_row, &[1, 3, 2], &frequencies)?;
-    let geometry = wide_field()?;
+    let baselines = Baselines {
+        frequencies: (&frequencies).into(),
+        bands: Some(Bands {
+            of_row: band_of_row.into(),
+            sizes: vec![1, 3, 2].into(),
+        }),
+        ..observation.baselines()
+    };
+    let geometry = WIDE_FIELD;
     let w_term = WTerm::Correct { divide_by_n: true };
     let error = worst_error::<f64>(1e-10, &baselines, &geometry, w_term, |x| x)?;
     assert!(error < 1e-10, "{error:e}");
@@ -138,26 +154,25 @@ fn agrees_with_ducc_for_ragged_channels() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn ducc_reports_unreachable_accuracy() -> Result<(), Box<dyn Error>> {
+fn ducc_reports_unreachable_accuracy() {
     let observation = observation();
-    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    let baselines = observation.baselines();
     let visibilities: Vec<Complex32> = vec![Complex32::ONE; baselines.visibilities()];
     let ducc = Ducc {
         epsilon: 1e-12,
         threads: 1,
     };
     assert!(
-        ducc.grid(&baselines, &wide_field()?, WTerm::Neglect, &visibilities)
+        ducc.grid(&baselines, &WIDE_FIELD, WTerm::Neglect, &visibilities)
             .is_err()
     );
-    Ok(())
 }
 
 #[test]
-fn direct_sums_are_adjoint() -> Result<(), Box<dyn Error>> {
+fn direct_sums_are_adjoint() {
     let observation = observation();
-    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
-    let geometry = wide_field()?;
+    let baselines = observation.baselines();
+    let geometry = WIDE_FIELD;
     let visibilities = random_phasors(baselines.visibilities(), 4);
     let image: Vec<f64> = random_phasors(geometry.pixels(), 5)
         .iter()
@@ -176,5 +191,4 @@ fn direct_sums_are_adjoint() -> Result<(), Box<dyn Error>> {
             .sum();
         assert!((in_image / in_visibilities - 1.0).abs() < 1e-11);
     }
-    Ok(())
 }

@@ -9,7 +9,7 @@ use rayon::prelude::*;
 use rustfft::FftDirection;
 
 use crate::Real;
-use crate::baselines::Baselines;
+use crate::baselines::Coordinates;
 use crate::image::n_minus_one;
 use crate::index::{Index, Span, TILE, split_cell};
 use crate::kernel::{Correction, Parameters, Polynomials};
@@ -40,7 +40,7 @@ const OUTPUT_CHUNK: usize = 1024;
 /// Grids and degrids on the CPU, using the current `rayon` thread pool.
 #[derive(Debug)]
 pub(crate) struct Engine<'p, T> {
-    baselines: &'p Baselines<'p>,
+    baselines: &'p Coordinates<'p>,
     layout: &'p Layout,
     index: &'p Index,
     weights: Option<&'p [T]>,
@@ -53,7 +53,7 @@ pub(crate) struct Engine<'p, T> {
 
 impl<'p, T: Real> Engine<'p, T> {
     pub(crate) fn new(
-        baselines: &'p Baselines<'p>,
+        baselines: &'p Coordinates<'p>,
         layout: &'p Layout,
         index: &'p Index,
         weights: Option<&'p [T]>,
