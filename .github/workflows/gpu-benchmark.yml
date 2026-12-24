@@ -15,7 +15,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test:
+  vulkan:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -33,3 +33,22 @@ jobs:
       - run: cargo clippy --all-targets --locked --features vulkan
       - run: cargo test --locked --features vulkan
       - run: cargo run --locked --features vulkan -- small
+
+  metal:
+    runs-on: macos-15
+    # Minutes on Macs are expensive.
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: benchmarks/gpu
+    env:
+      RUSTFLAGS: -C target-cpu=native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: benchmarks/gpu
+      - run: cargo test --locked --features metal
+      - run: cargo run --locked --features metal -- small

@@ -316,6 +316,9 @@ mod tests {
 
     fn check_transform<F: Real>(size: usize, tolerance: f64) {
         let client = device();
+        if !client.properties().supports_type(F::elem_type_native()) {
+            return;
+        }
         let input = random::<F>(size * size);
         let fft = Fft::new::<F>(&client, size).unwrap();
         let grid = upload(&client, &input);
