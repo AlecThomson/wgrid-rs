@@ -2,9 +2,9 @@
 
 use num_complex::Complex64;
 use rayon::prelude::*;
-use wgridrs::{Baselines, ImageGeometry, WTerm};
+use wgridrs::{Baselines, Image, WTerm};
 
-use crate::phase::{Pixel, channels};
+use crate::phase::{Pixel, Row, rows};
 
 /// Computes the dirty image of `visibilities`.
 ///
@@ -14,17 +14,19 @@ use crate::phase::{Pixel, channels};
 #[must_use]
 pub fn grid(
     baselines: &Baselines<'_>,
-    geometry: &ImageGeometry,
+    geometry: &Image,
     w_term: WTerm,
     visibilities: &[Complex64],
 ) -> Vec<f64> {
     assert_eq!(visibilities.len(), baselines.visibilities());
+    let rows = rows(baselines);
     (0..geometry.pixels())
         .into_par_iter()
         .map(|index| {
             let pixel = Pixel::new(geometry, w_term, index);
-            let sum: f64 = (0..baselines.rows())
-                .flat_map(|row| channels(baselines, row))
+            let sum: f64 = rows
+                .iter()
+                .flat_map(Row::channels)
                 .map(|(k, uvw)| (visibilities[k] * pixel.phasor(uvw)).re)
                 .sum();
             sum * pixel.weight
@@ -40,7 +42,7 @@ pub fn grid(
 #[must_use]
 pub fn degrid(
     baselines: &Baselines<'_>,
-    geometry: &ImageGeometry,
+    geometry: &Image,
     w_term: WTerm,
     image: &[f64],
 ) -> Vec<Complex64> {
@@ -53,9 +55,9 @@ pub fn degrid(
             (pixel, value * pixel.weight)
         })
         .collect();
-    (0..baselines.rows())
-        .into_par_iter()
-        .flat_map_iter(|row| channels(baselines, row))
+    rows(baselines)
+        .par_iter()
+        .flat_map_iter(Row::channels)
         .map(|(_, uvw)| {
             pixels
                 .iter()

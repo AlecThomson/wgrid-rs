@@ -1,8 +1,9 @@
-// C++17 interface to wgridrs. See wgridrs.h for the conventions and the members of a problem.
+// C++17 interface to wgridrs. See wgridrs.h for the conventions and the members of the records.
 
 #ifndef WGRIDRS_HPP
 #define WGRIDRS_HPP
 
+#include <array>
 #include <atomic>
 #include <complex>
 #include <cstddef>
@@ -15,8 +16,21 @@
 
 namespace wgridrs {
 
-struct Problem : wgridrs_problem {
-  Problem() : wgridrs_problem(wgridrs_problem_default()) {}
+// Coordinates of the visibilities.
+struct Baselines : wgridrs_baselines {
+  Baselines() : wgridrs_baselines{} {}
+};
+
+// Position of the image pixels on the sky.
+struct Image : wgridrs_image {
+  Image(std::array<std::size_t, 2> size, std::array<double, 2> pixel_size,
+        std::array<double, 2> centre = {})
+      : wgridrs_image{{size[0], size[1]}, {pixel_size[0], pixel_size[1]}, {centre[0], centre[1]}} {}
+};
+
+// Accuracy and selection of the visibilities.
+struct Options : wgridrs_options {
+  Options() : wgridrs_options(wgridrs_options_default()) {}
 };
 
 namespace internal {
@@ -46,68 +60,75 @@ struct Interface<double> {
   static constexpr auto degrid = wgridrs_degrid_f64;
 };
 
+template <typename T>
+struct Deleter {
+  void operator()(typename Interface<T>::Plan *plan) const { Interface<T>::destroy(plan); }
+};
+
 }  // namespace internal
 
 // Everything that does not depend on the visibilities or the image. T is float or double.
 //
 // A plan can be used any number of times, in both directions, and from several threads at once.
 template <typename T>
-class Plan {
- public:
-  // The arrays in problem and the weights must outlive the plan and stay unchanged. Throws
-  // std::invalid_argument if the plan cannot be made.
-  explicit Plan(const wgridrs_problem &problem, const T *weights = nullptr)
-      : plan_(Interface::create(&problem, weights)) {
-    if (!plan_) throw std::invalid_argument(wgridrs_last_error());
-  }
-
-  // Overwrites image with the dirty image, the sum over all visibilities V of Re(V exp(+i phase)).
-  void grid(const std::complex<T> *visibilities, T *image) const {
-    Interface::grid(plan_.get(), reinterpret_cast<const Complex *>(visibilities), image);
-  }
-
-  // Like grid(), but gets the visibilities from a function std::complex<T>(size_t index).
-  //
-  // It is called once for each visibility that is used, in no particular order and from several
-  // threads at once. If it throws, the first exception is passed on and the image is not usable.
-  template <typename Visibility>
-  void grid_from(Visibility &&visibility, T *image) const {
-    struct Context {
-      std::remove_reference_t<Visibility> &visibility;
-      std::atomic<bool> failed{false};
-      std::exception_ptr exception;
-    } context{visibility};
-    const auto call = [](void *argument, std::size_t index) -> Complex {
-      Context &context = *static_cast<Context *>(argument);
-      if (context.failed.load(std::memory_order_relaxed)) return {};
-      try {
-        const std::complex<T> value = context.visibility(index);
-        return {value.real(), value.imag()};
-      } catch (...) {
-        if (!context.failed.exchange(true)) context.exception = std::current_exception();
-        return {};
-      }
-    };
-    Interface::grid_from(plan_.get(), call, &context, image);
-    if (context.exception) std::rethrow_exception(context.exception);
-  }
-
-  // Predicts visibilities, the sum over all pixels I of I exp(−i phase). Leaves visibilities that
-  // are not used unchanged.
-  void degrid(const T *image, std::complex<T> *visibilities) const {
-    Interface::degrid(plan_.get(), image, reinterpret_cast<Complex *>(visibilities));
-  }
-
- private:
-  using Interface = internal::Interface<T>;
-  using Complex = typename Interface::Complex;
-
-  struct Deleter {
-    void operator()(typename Interface::Plan *plan) const { Interface::destroy(plan); }
-  };
-
-  std::unique_ptr<typename Interface::Plan, Deleter> plan_;
+struct Plan {
+  std::unique_ptr<typename internal::Interface<T>::Plan, internal::Deleter<T>> handle;
 };
+
+// Makes a plan. The arrays in baselines and options, and the weights, must outlive it and stay
+// unchanged. Throws std::invalid_argument if the plan cannot be made.
+template <typename T>
+Plan<T> plan(const wgridrs_baselines &baselines, const wgridrs_image &image,
+             const wgridrs_options &options = Options(), const T *weights = nullptr) {
+  Plan<T> result{decltype(Plan<T>::handle)(
+      internal::Interface<T>::create(&baselines, &image, &options, weights))};
+  if (!result.handle) throw std::invalid_argument(wgridrs_last_error());
+  return result;
+}
+
+// Overwrites image with the dirty image, the sum over all visibilities V of Re(V exp(+i phase)).
+template <typename T>
+void grid(const Plan<T> &plan, const std::complex<T> *visibilities, T *image) {
+  using Interface = internal::Interface<T>;
+  Interface::grid(plan.handle.get(),
+                  reinterpret_cast<const typename Interface::Complex *>(visibilities), image);
+}
+
+// Like grid(), but gets the visibilities from a function std::complex<T>(size_t index).
+//
+// It is called once for each visibility that is used, in no particular order and from several
+// threads at once. If it throws, the first exception is passed on and the image is not usable.
+template <typename T, typename Visibility>
+void grid_from(const Plan<T> &plan, Visibility &&visibility, T *image) {
+  using Complex = typename internal::Interface<T>::Complex;
+  struct Context {
+    std::remove_reference_t<Visibility> &visibility;
+    std::atomic<bool> failed{false};
+    std::exception_ptr exception;
+  } context{visibility};
+  const auto call = [](void *argument, std::size_t index) -> Complex {
+    Context &context = *static_cast<Context *>(argument);
+    if (context.failed.load(std::memory_order_relaxed)) return {};
+    try {
+      const std::complex<T> value = context.visibility(index);
+      return {value.real(), value.imag()};
+    } catch (...) {
+      if (!context.failed.exchange(true)) context.exception = std::current_exception();
+      return {};
+    }
+  };
+  internal::Interface<T>::grid_from(plan.handle.get(), call, &context, image);
+  if (context.exception) std::rethrow_exception(context.exception);
+}
+
+// Predicts visibilities, the sum over all pixels I of I exp(−i phase). Leaves visibilities that are
+// not used unchanged.
+template <typename T>
+void degrid(const Plan<T> &plan, const T *image, std::complex<T> *visibilities) {
+  using Interface = internal::Interface<T>;
+  Interface::degrid(plan.handle.get(), image,
+                    reinterpret_cast<typename Interface::Complex *>(visibilities));
+}
 
 }  // namespace wgridrs
 

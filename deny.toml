@@ -1,6 +1,13 @@
 [licenses]
 # Every licence here is compatible with GPL-3.0-or-later.
-allow = ["Apache-2.0", "GPL-3.0-or-later", "MIT", "Unicode-3.0"]
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "GPL-3.0-or-later",
+    "MIT",
+    "Unicode-3.0",
+]
 
 [bans]
 multiple-versions = "warn"

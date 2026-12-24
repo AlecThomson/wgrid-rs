@@ -1,9 +1,7 @@
 //! Checks the A-term reference against the scalar one and against its symmetries.
 
-use std::error::Error;
-
 use num_complex::Complex64;
-use wgridrs::{Baselines, ImageGeometry, WTerm};
+use wgridrs::{Baselines, Image, WTerm};
 use wgridrs_testkit::a_terms::{self, ATerms, RowStations};
 use wgridrs_testkit::{Array, Jones, Observation, direct, random_phasors, relative_l2};
 
@@ -19,9 +17,11 @@ fn observation() -> Observation {
     array.observe(0.6, 3, vec![1.4e8, 1.5e8, 1.6e8])
 }
 
-fn geometry() -> Result<ImageGeometry, wgridrs::Error> {
-    ImageGeometry::new([24, 32], [1.5e-2, 1.0e-2])
-}
+const GEOMETRY: Image = Image {
+    size: [24, 32],
+    pixel_size: [1.5e-2, 1.0e-2],
+    centre: [0.0; 2],
+};
 
 /// A smooth response without any symmetry between stations, slots or polarisations.
 fn smooth_response(slot: usize, station: usize, [l, m]: [f64; 2]) -> Jones {
@@ -60,10 +60,10 @@ fn inner_product(a: &[Jones], b: &[Jones]) -> f64 {
 }
 
 #[test]
-fn identity_response_reduces_to_the_scalar_transform() -> Result<(), Box<dyn Error>> {
+fn identity_response_reduces_to_the_scalar_transform() {
     let observation = observation();
-    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
-    let geometry = geometry()?;
+    let baselines = observation.baselines();
+    let geometry = GEOMETRY;
     let identity = ATerms {
         rows: &observation.stations,
         response: |_, _, _| Jones::IDENTITY,
@@ -88,14 +88,13 @@ fn identity_response_reduces_to_the_scalar_transform() -> Result<(), Box<dyn Err
         let expected = direct::degrid(&baselines, &geometry, W_TERM, &scalar);
         assert!(relative_l2(&actual, &expected) < 1e-13);
     }
-    Ok(())
 }
 
 #[test]
-fn transforms_are_adjoint() -> Result<(), Box<dyn Error>> {
+fn transforms_are_adjoint() {
     let observation = observation();
-    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
-    let geometry = geometry()?;
+    let baselines = observation.baselines();
+    let geometry = GEOMETRY;
     let a_terms = ATerms {
         rows: &observation.stations,
         response: smooth_response,
@@ -110,14 +109,13 @@ fn transforms_are_adjoint() -> Result<(), Box<dyn Error>> {
     let degridded = a_terms::degrid(&baselines, &geometry, W_TERM, &a_terms, &image);
     let ratio = inner_product(&gridded, &image) / inner_product(&visibilities, &degridded);
     assert!((ratio - 1.0).abs() < 1e-11);
-    Ok(())
 }
 
 /// Gridders move visibilities to `w ≥ 0`. With A-terms that takes more than a conjugation.
 #[test]
-fn reversing_a_baseline_swaps_stations_and_transposes() -> Result<(), Box<dyn Error>> {
+fn reversing_a_baseline_swaps_stations_and_transposes() {
     let observation = observation();
-    let geometry = geometry()?;
+    let geometry = GEOMETRY;
     let reversed_uvw: Vec<[f64; 3]> = observation.uvw.iter().map(|uvw| uvw.map(|x| -x)).collect();
     let reversed_stations: Vec<RowStations> = observation
         .stations
@@ -133,7 +131,7 @@ fn reversing_a_baseline_swaps_stations_and_transposes() -> Result<(), Box<dyn Er
         )
         .collect();
 
-    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    let baselines = observation.baselines();
     let visibilities = random_jones(baselines.visibilities(), 11);
     let a_terms = ATerms {
         rows: &observation.stations,
@@ -141,7 +139,10 @@ fn reversing_a_baseline_swaps_stations_and_transposes() -> Result<(), Box<dyn Er
     };
     let expected = a_terms::grid(&baselines, &geometry, W_TERM, &a_terms, &visibilities);
 
-    let baselines = Baselines::uniform(&reversed_uvw, &observation.frequencies)?;
+    let baselines = Baselines {
+        uvw: (&reversed_uvw).into(),
+        ..observation.baselines()
+    };
     let transposed: Vec<Jones> = visibilities.iter().map(|v| v.adjoint()).collect();
     let a_terms = ATerms {
         rows: &reversed_stations,
@@ -149,5 +150,4 @@ fn reversing_a_baseline_swaps_stations_and_transposes() -> Result<(), Box<dyn Er
     };
     let actual = a_terms::grid(&baselines, &geometry, W_TERM, &a_terms, &transposed);
     assert!(relative_l2(&elements(&actual), &elements(&expected)) < 1e-13);
-    Ok(())
 }

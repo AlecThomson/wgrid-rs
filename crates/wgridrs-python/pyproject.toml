@@ -1,0 +1,55 @@
+[build-system]
+requires = ["maturin>=1.17,<2"]
+build-backend = "maturin"
+
+[project]
+name = "wgridrs"
+description = "Gridding and degridding of radio interferometric visibilities"
+requires-python = ">=3.12"
+license = "GPL-3.0-or-later"
+dynamic = ["version"]
+dependencies = ["numpy>=2"]
+
+[dependency-groups]
+dev = ["mypy>=2.5", "pytest>=9.1", "pytest-xdist>=3.9", "ruff>=0.17", "ty>=1.5"]
+
+[tool.uv]
+# Rebuild after changes to the Rust sources.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "src/**/*.rs" },
+    { file = "../wgridrs/Cargo.toml" },
+    { file = "../wgridrs/src/**/*.rs" },
+]
+
+[tool.maturin]
+module-name = "wgridrs._core"
+python-source = "python"
+
+[tool.mypy]
+strict = true
+files = ["python", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+allowed-confusables = ["−"]
+select = ["ALL"]
+ignore = [
+    "COM812",  # Conflicts with the formatter.
+    "CPY001",  # LICENSE covers all files.
+    "D203",    # Conflicts with D211.
+    "D213",    # Conflicts with D212.
+    "SLF001",  # Functions access the private fields of plans.
+    "PLR0913", # Gridding has many options.
+    "PLR0917", # So does ducc.
+]
+
+[tool.ruff.lint.per-file-ignores]
+"*.pyi" = ["PYI021"]
+"tests/*" = ["D103", "INP001", "PLR2004", "S101"]

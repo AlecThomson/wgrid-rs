@@ -8,8 +8,8 @@
 
 //! Mapping from visibilities and pixels to the uv-grid and the w-planes.
 
-use crate::baselines::{Baselines, SPEED_OF_LIGHT};
-use crate::image::{ImageGeometry, WTerm, n_minus_one};
+use crate::baselines::{Coordinates, SPEED_OF_LIGHT};
+use crate::image::{Image, WTerm, n_minus_one};
 
 /// One axis of the uv-grid together with the image axis it transforms to.
 #[derive(Debug, Clone, Copy)]
@@ -80,10 +80,10 @@ pub(crate) struct Curvature {
 }
 
 impl Curvature {
-    pub(crate) fn new(geometry: &ImageGeometry) -> Self {
-        let centre = geometry.centre();
+    pub(crate) fn new(geometry: &Image) -> Self {
+        let centre = geometry.centre;
         let half: [f64; 2] =
-            std::array::from_fn(|i| 0.5 * geometry.size()[i] as f64 * geometry.pixel_size()[i]);
+            std::array::from_fn(|i| 0.5 * geometry.size[i] as f64 * geometry.pixel_size[i]);
         let extreme: [f64; 2] = std::array::from_fn(|i| centre[i].abs() + half[i]);
         let above_horizon = extreme[0].hypot(extreme[1]) < 1.0;
         let tilt = if above_horizon {
@@ -169,7 +169,7 @@ pub(crate) struct Placement {
 
 impl Layout {
     pub(crate) fn new(
-        geometry: &ImageGeometry,
+        geometry: &Image,
         w_term: WTerm,
         curvature: &Curvature,
         w_extent: [f64; 2],
@@ -180,9 +180,9 @@ impl Layout {
         let axis = |i: usize, cells| Axis {
             coordinate: i,
             cells,
-            pixels: geometry.size()[i],
-            pixel_size: geometry.pixel_size()[i],
-            centre: geometry.centre()[i],
+            pixels: geometry.size[i],
+            pixel_size: geometry.pixel_size[i],
+            centre: geometry.centre[i],
             tilt: match w_term {
                 WTerm::Neglect => 0.0,
                 WTerm::Correct { .. } => curvature.tilt[i],
@@ -335,7 +335,7 @@ impl Extent {
 
     /// Extent of the visibilities of `row` whose channels satisfy `selected`.
     pub(crate) fn of_row(
-        baselines: &Baselines<'_>,
+        baselines: &Coordinates<'_>,
         row: usize,
         selected: impl Fn(usize) -> bool,
     ) -> Self {

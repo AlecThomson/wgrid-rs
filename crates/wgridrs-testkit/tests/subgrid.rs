@@ -4,7 +4,7 @@ use std::error::Error;
 
 use num_complex::{Complex, Complex64};
 use wgridrs::subgrid::{ATerms, RowATerms, SubgridPlan};
-use wgridrs::{Baselines, ImageGeometry, Plan, Planner, Real, WTerm};
+use wgridrs::{Image, Options, Plan, Real, WTerm};
 use wgridrs_testkit::{Array, Jones, Narrow, Observation, a_terms, random_phasors, relative_l2};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -22,9 +22,11 @@ fn observation() -> Observation {
     array.observe(0.6, 3, vec![1.4e8, 1.5e8, 1.6e8])
 }
 
-fn wide_field() -> Result<ImageGeometry, wgridrs::Error> {
-    ImageGeometry::new([48, 64], [7.5e-3, 5.0e-3])
-}
+const WIDE_FIELD: Image = Image {
+    size: [48, 64],
+    pixel_size: [7.5e-3, 5.0e-3],
+    centre: [0.0; 2],
+};
 
 const fn identity(_: usize, _: usize, _: [f64; 2]) -> Jones {
     Jones::IDENTITY
@@ -80,7 +82,7 @@ struct Transformed<T> {
 /// Inputs and exact results of both transforms.
 struct Reference<'a, F> {
     observation: &'a Observation,
-    geometry: &'a ImageGeometry,
+    geometry: &'a Image,
     w_term: WTerm,
     response: F,
     visibilities: [Vec<Complex64>; 4],
@@ -93,13 +95,8 @@ impl<'a, F> Reference<'a, F>
 where
     F: Fn(usize, usize, [f64; 2]) -> Jones + Sync + Copy,
 {
-    fn new(
-        observation: &'a Observation,
-        geometry: &'a ImageGeometry,
-        w_term: WTerm,
-        response: F,
-    ) -> Result<Self, wgridrs::Error> {
-        let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    fn new(observation: &'a Observation, geometry: &'a Image, w_term: WTerm, response: F) -> Self {
+        let baselines = observation.baselines();
         let a_terms = a_terms::ATerms {
             rows: &observation.stations,
             response,
@@ -111,7 +108,7 @@ where
             .collect();
         let gridded = a_terms::grid(&baselines, geometry, w_term, &a_terms, &visibilities);
         let degridded = a_terms::degrid(&baselines, geometry, w_term, &a_terms, &image);
-        Ok(Self {
+        Self {
             observation,
             geometry,
             w_term,
@@ -120,23 +117,20 @@ where
             image: components(&image),
             gridded: components(&gridded),
             degridded: elements(&degridded),
-        })
+        }
     }
 
-    fn baselines(&self) -> Result<Baselines<'a>, wgridrs::Error> {
-        Baselines::uniform(&self.observation.uvw, &self.observation.frequencies)
-    }
-
-    fn plan<'b, T: Real>(
-        &self,
-        baselines: &'b Baselines<'b>,
-        epsilon: f64,
-    ) -> Result<Plan<'b, T>, wgridrs::Error> {
-        Planner::new(baselines.clone(), self.geometry)
-            .w_term(self.w_term)
-            .epsilon(epsilon)
-            .oversampling(1.5..=2.6)
-            .plan()
+    fn plan<T: Real>(&self, epsilon: f64) -> Result<Plan<'a, T>, wgridrs::Error> {
+        wgridrs::plan(
+            self.observation.baselines(),
+            self.geometry,
+            Options {
+                w_term: self.w_term,
+                epsilon,
+                oversampling: 1.5..=2.6,
+                ..Options::default()
+            },
+        )
     }
 
     /// Grids and degrids through subgrids.
@@ -179,8 +173,7 @@ where
         height: usize,
         support: usize,
     ) -> Result<[f64; 2], Box<dyn Error>> {
-        let baselines = self.baselines()?;
-        let plan = self.plan::<T>(&baselines, epsilon)?;
+        let plan = self.plan::<T>(epsilon)?;
         let actual = self.apply(&plan, epsilon, height, support)?;
         Ok([
             relative_l2(&actual.gridded.concat(), &self.gridded.concat()),
@@ -200,9 +193,9 @@ where
 
 #[test]
 fn w_towers_match_the_direct_sums() -> TestResult {
-    let (observation, geometry) = (observation(), wide_field()?);
+    let (observation, geometry) = (observation(), WIDE_FIELD);
     let w_term = WTerm::Correct { divide_by_n: true };
-    let reference = Reference::new(&observation, &geometry, w_term, identity)?;
+    let reference = Reference::new(&observation, &geometry, w_term, identity);
     for height in HEIGHTS {
         reference.check::<f32>(1e-4, height, 0)?;
         reference.check::<f64>(1e-8, height, 0)?;
@@ -212,9 +205,9 @@ fn w_towers_match_the_direct_sums() -> TestResult {
 
 #[test]
 fn smooth_a_terms_match_the_direct_sums() -> TestResult {
-    let (observation, geometry) = (observation(), wide_field()?);
+    let (observation, geometry) = (observation(), WIDE_FIELD);
     let w_term = WTerm::Correct { divide_by_n: true };
-    let reference = Reference::new(&observation, &geometry, w_term, smooth)?;
+    let reference = Reference::new(&observation, &geometry, w_term, smooth);
     for height in HEIGHTS {
         reference.check::<f32>(1e-4, height, 12)?;
         reference.check::<f64>(1e-8, height, 16)?;
@@ -231,8 +224,12 @@ fn shifted_and_elongated_images_match_the_direct_sums() -> TestResult {
         ([64, 40], [5.0e-5, 6.0e-3], [0.1, -0.2]),
         ([40, 64], [6.0e-3, 5.0e-5], [-0.2, 0.1]),
     ] {
-        let geometry = ImageGeometry::new(size, pixel_size)?.with_centre(centre)?;
-        let reference = Reference::new(&observation, &geometry, w_term, smooth)?;
+        let geometry = Image {
+            size,
+            pixel_size,
+            centre,
+        };
+        let reference = Reference::new(&observation, &geometry, w_term, smooth);
         reference.check::<f64>(1e-6, 4, 12)?;
     }
     Ok(())
@@ -241,8 +238,8 @@ fn shifted_and_elongated_images_match_the_direct_sums() -> TestResult {
 /// Without the w-term, only the A-terms need a margin beyond that of the taper.
 #[test]
 fn a_terms_need_a_margin() -> TestResult {
-    let (observation, geometry) = (observation(), wide_field()?);
-    let reference = Reference::new(&observation, &geometry, WTerm::Neglect, smooth)?;
+    let (observation, geometry) = (observation(), WIDE_FIELD);
+    let reference = Reference::new(&observation, &geometry, WTerm::Neglect, smooth);
     reference.check::<f64>(1e-6, 1, 12)?;
     let errors = reference.errors::<f64>(1e-6, 1, 0)?;
     assert!(errors.iter().all(|&error| error > 1e-5), "{errors:?}");
@@ -252,16 +249,15 @@ fn a_terms_need_a_margin() -> TestResult {
 #[test]
 fn identity_a_terms_reproduce_the_scalar_gridder() -> TestResult {
     const EPSILON: f64 = 1e-8;
-    let (observation, geometry) = (observation(), wide_field()?);
+    let (observation, geometry) = (observation(), WIDE_FIELD);
     let w_term = WTerm::Correct { divide_by_n: false };
-    let reference = Reference::new(&observation, &geometry, w_term, identity)?;
-    let baselines = reference.baselines()?;
-    let plan = reference.plan::<f64>(&baselines, EPSILON)?;
+    let reference = Reference::new(&observation, &geometry, w_term, identity);
+    let plan = reference.plan::<f64>(EPSILON)?;
     let actual = reference.apply(&plan, EPSILON, 4, 0)?;
     for diagonal in [0, 3] {
-        let gridded = plan.grid(&reference.visibilities[diagonal]);
+        let gridded = wgridrs::grid(&plan, &reference.visibilities[diagonal]);
         assert!(relative_l2(&actual.gridded[diagonal], &gridded) < EPSILON);
-        let degridded = plan.degrid(&reference.image[diagonal]);
+        let degridded = wgridrs::degrid(&plan, &reference.image[diagonal]);
         assert!(relative_l2(&actual.degridded[diagonal], &degridded) < EPSILON);
     }
     Ok(())

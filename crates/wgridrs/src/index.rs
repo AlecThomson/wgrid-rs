@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rayon::prelude::*;
 
-use crate::baselines::Baselines;
+use crate::baselines::Coordinates;
 use crate::layout::Layout;
 
 /// Edge length, in cells, of the tiles that the grid is divided into.
@@ -67,7 +67,7 @@ pub(crate) struct Index {
 impl Index {
     /// Groups the visibilities for which `selected`, given their index, is true.
     pub(crate) fn new(
-        baselines: &Baselines<'_>,
+        baselines: &Coordinates<'_>,
         layout: &Layout,
         selected: impl Fn(usize) -> bool + Sync,
     ) -> Self {
@@ -94,7 +94,7 @@ impl Index {
 
 /// Appends the spans of one row.
 fn split_row(
-    baselines: &Baselines<'_>,
+    baselines: &Coordinates<'_>,
     layout: &Layout,
     row: usize,
     selected: impl Fn(usize) -> bool,

@@ -8,7 +8,7 @@
 
 //! Choice of the kernel and grid size by estimated run time.
 
-use crate::image::{ImageGeometry, WTerm};
+use crate::image::{Image, WTerm};
 use crate::kernel::Parameters;
 use crate::layout::{Curvature, Extent};
 use crate::{Real, cpu};
@@ -38,14 +38,14 @@ pub(crate) struct Choice {
 
 impl Workload {
     pub(crate) fn new<T: Real>(
-        geometry: &ImageGeometry,
+        geometry: &Image,
         w_term: WTerm,
         curvature: &Curvature,
         extent: &Extent,
     ) -> Self {
         Self {
-            pixels: geometry.size(),
-            reach: std::array::from_fn(|i| extent.uv[i] * geometry.pixel_size()[i]),
+            pixels: geometry.size,
+            reach: std::array::from_fn(|i| extent.uv[i] * geometry.pixel_size[i]),
             extent: *extent,
             curvature: matches!(w_term, WTerm::Correct { .. }).then_some(*curvature),
             lanes: cpu::lanes::<T>(),

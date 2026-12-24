@@ -8,7 +8,7 @@ use std::error::Error;
 use num_complex::Complex64;
 use ska_sdp_func::WTowers;
 use wgridrs::subgrid::{ATerms, RowATerms, SubgridPlan};
-use wgridrs::{Baselines, ImageGeometry, Planner, WTerm};
+use wgridrs::{Image, Options, WTerm};
 use wgridrs_testkit::{Array, Jones, Observation, direct, random_phasors, relative_l2};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -38,12 +38,15 @@ fn observation(stations: usize, channels: u32) -> Observation {
 }
 
 /// Fields of view of about 17 degrees, centred and shifted.
-fn wide_fields(size: [usize; 2]) -> Result<[ImageGeometry; 2], wgridrs::Error> {
-    let centred = ImageGeometry::new(size, size.map(|pixels| 0.3 / pixels as f64))?;
-    Ok([centred, centred.with_centre([0.1, -0.15])?])
+fn wide_fields(size: [usize; 2]) -> [Image; 2] {
+    [[0.0, 0.0], [0.1, -0.15]].map(|centre| Image {
+        size,
+        pixel_size: size.map(|pixels| 0.3 / pixels as f64),
+        centre,
+    })
 }
 
-fn random_image(geometry: &ImageGeometry) -> Vec<f64> {
+fn random_image(geometry: &Image) -> Vec<f64> {
     let phasors = random_phasors(geometry.pixels(), 2);
     phasors.iter().map(|v| v.re).collect()
 }
@@ -51,9 +54,9 @@ fn random_image(geometry: &ImageGeometry) -> Vec<f64> {
 #[test]
 fn reference_agrees_with_the_direct_sums() -> TestResult {
     let observation = observation(8, 3);
-    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    let baselines = observation.baselines();
     let visibilities = random_phasors(baselines.visibilities(), 1);
-    for geometry in wide_fields([192, 256])? {
+    for geometry in wide_fields([192, 256]) {
         let image = random_image(&geometry);
         let gridded = REFERENCE.grid(&baselines, &geometry, &visibilities)?;
         let expected = direct::grid(&baselines, &geometry, W_TERM, &visibilities);
@@ -73,20 +76,19 @@ fn reference_agrees_with_the_direct_sums() -> TestResult {
 fn gridders_agree_with_the_reference() -> TestResult {
     const EPSILON: f64 = 1e-6;
     let observation = observation(24, 16);
-    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    let baselines = observation.baselines();
     let visibilities = random_phasors(baselines.visibilities(), 1);
-    let rows: Vec<RowATerms> = (0..baselines.rows())
-        .map(|_| RowATerms {
-            slot: 0,
-            stations: [0; 2],
-        })
-        .collect();
+    let row = RowATerms {
+        slot: 0,
+        stations: [0; 2],
+    };
+    let rows = vec![row; observation.uvw.len()];
     let identity = ATerms {
         rows: &rows,
         response: |_, _, _| Jones::IDENTITY.0,
         support: 0,
     };
-    for geometry in wide_fields([480, 400])? {
+    for geometry in wide_fields([480, 400]) {
         let image = random_image(&geometry);
         let gridded = REFERENCE.grid(&baselines, &geometry, &visibilities)?;
         let degridded = REFERENCE.degrid(&baselines, &geometry, &image)?;
@@ -99,12 +101,21 @@ fn gridders_agree_with_the_reference() -> TestResult {
             );
         };
 
-        let plan = Planner::new(baselines.clone(), &geometry)
-            .w_term(W_TERM)
-            .epsilon(EPSILON)
-            .oversampling(1.5..=2.6)
-            .plan()?;
-        check("gridder", &plan.grid(&visibilities), &plan.degrid(&image));
+        let plan = wgridrs::plan(
+            baselines.clone(),
+            &geometry,
+            Options {
+                w_term: W_TERM,
+                epsilon: EPSILON,
+                oversampling: 1.5..=2.6,
+                ..Options::default()
+            },
+        )?;
+        check(
+            "gridder",
+            &wgridrs::grid(&plan, &visibilities),
+            &wgridrs::degrid(&plan, &image),
+        );
 
         // This height results in several towers.
         let towers = SubgridPlan::new(&plan, &identity, 3, EPSILON)?.ok_or("no visibilities")?;

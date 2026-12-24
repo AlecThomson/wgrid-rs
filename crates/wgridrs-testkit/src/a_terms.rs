@@ -7,10 +7,10 @@
 
 use num_complex::Complex64;
 use rayon::prelude::*;
-use wgridrs::{Baselines, ImageGeometry, WTerm};
+use wgridrs::{Baselines, Image, WTerm};
 
 use crate::Jones;
-use crate::phase::{Pixel, channels};
+use crate::phase::{Pixel, rows};
 
 /// The A-terms that apply to one row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +48,7 @@ where
 #[must_use]
 pub fn grid<F>(
     baselines: &Baselines<'_>,
-    geometry: &ImageGeometry,
+    geometry: &Image,
     w_term: WTerm,
     a_terms: &ATerms<'_, F>,
     visibilities: &[Jones],
@@ -57,18 +57,19 @@ where
     F: Fn(usize, usize, [f64; 2]) -> Jones + Sync,
 {
     assert_eq!(visibilities.len(), baselines.visibilities());
-    assert_eq!(a_terms.rows.len(), baselines.rows());
+    let rows = rows(baselines);
+    assert_eq!(a_terms.rows.len(), rows.len());
     (0..geometry.pixels())
         .into_par_iter()
         .map(|index| {
             let pixel = Pixel::new(geometry, w_term, index);
             let mut sum = Jones::default();
-            for row in 0..baselines.rows() {
+            for (index, row) in rows.iter().enumerate() {
                 let mut row_sum = Jones::default();
-                for (k, uvw) in channels(baselines, row) {
+                for (k, uvw) in row.channels() {
                     row_sum += visibilities[k] * pixel.phasor(uvw);
                 }
-                let [p, q] = a_terms.pair(row, pixel.direction);
+                let [p, q] = a_terms.pair(index, pixel.direction);
                 sum += p.adjoint() * row_sum * q;
             }
             sum.hermitian_part() * Complex64::from(pixel.weight)
@@ -88,7 +89,7 @@ where
 #[must_use]
 pub fn degrid<F>(
     baselines: &Baselines<'_>,
-    geometry: &ImageGeometry,
+    geometry: &Image,
     w_term: WTerm,
     a_terms: &ATerms<'_, F>,
     image: &[Jones],
@@ -97,16 +98,17 @@ where
     F: Fn(usize, usize, [f64; 2]) -> Jones + Sync,
 {
     assert_eq!(image.len(), geometry.pixels());
-    assert_eq!(a_terms.rows.len(), baselines.rows());
-    (0..baselines.rows())
-        .into_par_iter()
-        .flat_map_iter(|row| {
-            let mut predicted = vec![Jones::default(); baselines.visibility_range(row).len()];
+    let rows = rows(baselines);
+    assert_eq!(a_terms.rows.len(), rows.len());
+    rows.par_iter()
+        .enumerate()
+        .flat_map_iter(|(row_index, row)| {
+            let mut predicted = vec![Jones::default(); row.len()];
             for (index, &coherency) in image.iter().enumerate() {
                 let pixel = Pixel::new(geometry, w_term, index);
-                let [p, q] = a_terms.pair(row, pixel.direction);
+                let [p, q] = a_terms.pair(row_index, pixel.direction);
                 let apparent = p * coherency * q.adjoint() * Complex64::from(pixel.weight);
-                for (visibility, (_, uvw)) in predicted.iter_mut().zip(channels(baselines, row)) {
+                for (visibility, (_, uvw)) in predicted.iter_mut().zip(row.channels()) {
                     *visibility += apparent * pixel.phasor(uvw).conj();
                 }
             }

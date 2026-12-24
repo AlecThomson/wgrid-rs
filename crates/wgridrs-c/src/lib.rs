@@ -10,7 +10,7 @@ use std::ffi::{CString, c_char, c_void};
 
 use num_complex::Complex;
 use rayon::{ThreadPool, ThreadPoolBuildError, ThreadPoolBuilder};
-use wgridrs::{Baselines, ImageGeometry, Plan, Planner, Real, WTerm};
+use wgridrs::{Bands, Plan, Real, WTerm};
 
 thread_local! {
     static LAST_ERROR: RefCell<CString> = RefCell::default();
@@ -24,10 +24,10 @@ enum Error {
     Threads(#[from] ThreadPoolBuildError),
 }
 
-/// Mirrors `wgridrs_problem`.
+/// Mirrors `wgridrs_baselines`.
 #[repr(C)]
 #[derive(Debug)]
-pub struct Problem {
+pub struct Baselines {
     uvw: *const [f64; 3],
     rows: usize,
     frequencies: *const f64,
@@ -35,122 +35,145 @@ pub struct Problem {
     band_of_row: *const usize,
     band_sizes: *const usize,
     bands: usize,
-    mask: *const bool,
     flip: [bool; 3],
+}
+
+/// Mirrors `wgridrs_image`.
+#[repr(C)]
+#[derive(Debug)]
+pub struct Image {
     size: [usize; 2],
     pixel_size: [f64; 2],
     centre: [f64; 2],
+}
+
+/// Mirrors `wgridrs_options`.
+#[repr(C)]
+#[derive(Debug)]
+pub struct Options {
     correct_w: bool,
     divide_by_n: bool,
     epsilon: f64,
     oversampling: [f64; 2],
+    mask: *const bool,
     threads: usize,
-}
-
-impl Problem {
-    /// # Safety
-    ///
-    /// The arrays must have the documented lengths, and stay unchanged while the result exists.
-    unsafe fn planner(&self) -> Result<Planner<'static>, wgridrs::Error> {
-        // SAFETY: guaranteed by the caller.
-        let (uvw, frequencies) = unsafe {
-            (
-                slice(self.uvw, self.rows),
-                slice(self.frequencies, self.channels),
-            )
-        };
-        let baselines = if self.band_of_row.is_null() {
-            Baselines::uniform(uvw, frequencies)?
-        } else {
-            // SAFETY: guaranteed by the caller.
-            let (band_of_row, band_sizes) = unsafe {
-                (
-                    slice(self.band_of_row, self.rows),
-                    slice(self.band_sizes, self.bands),
-                )
-            };
-            Baselines::ragged(uvw, band_of_row, band_sizes, frequencies)?
-        };
-        let geometry = ImageGeometry::new(self.size, self.pixel_size)?.with_centre(self.centre)?;
-        let w_term = if self.correct_w {
-            WTerm::Correct {
-                divide_by_n: self.divide_by_n,
-            }
-        } else {
-            WTerm::Neglect
-        };
-        let visibilities = baselines.visibilities();
-        let planner = Planner::new(baselines.with_flips(self.flip), &geometry)
-            .w_term(w_term)
-            .epsilon(self.epsilon)
-            .oversampling(self.oversampling[0]..=self.oversampling[1]);
-        Ok(if self.mask.is_null() {
-            planner
-        } else {
-            // SAFETY: guaranteed by the caller.
-            planner.mask(unsafe { slice(self.mask, visibilities) })
-        })
-    }
 }
 
 /// A plan with the threads that run it. Known to C as `wgridrs_plan_f32` or `wgridrs_plan_f64`.
 #[derive(Debug)]
 pub struct Handle<T: Real> {
     plan: Plan<'static, T>,
+    visibilities: usize,
+    pixels: usize,
     /// Absent if the plan uses the threads that all plans share.
     pool: Option<ThreadPool>,
 }
 
-impl<T: Real> Handle<T> {
-    /// # Safety
-    ///
-    /// The arrays must have the documented lengths, and stay unchanged while the result exists.
-    unsafe fn new(problem: &Problem, weights: *const T) -> Result<Self, Error> {
-        // SAFETY: guaranteed by the caller.
-        let planner = unsafe { problem.planner() }?;
-        // SAFETY: guaranteed by the caller.
-        let weights = (!weights.is_null())
-            .then(|| unsafe { slice(weights, planner.baselines().visibilities()) });
-        let pool = (problem.threads > 0)
-            .then(|| {
-                ThreadPoolBuilder::new()
-                    .num_threads(problem.threads)
-                    .build()
-            })
-            .transpose()?;
-        let plan = install(pool.as_ref(), || match weights {
-            Some(weights) => planner.plan_weighted(weights),
-            None => planner.plan(),
-        })?;
-        Ok(Self { plan, pool })
+/// # Safety
+///
+/// The arrays must have the documented lengths, and stay unchanged while the result exists.
+unsafe fn read_baselines(baselines: &Baselines) -> wgridrs::Baselines<'static> {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        wgridrs::Baselines {
+            uvw: slice(baselines.uvw, baselines.rows).into(),
+            frequencies: slice(baselines.frequencies, baselines.channels).into(),
+            bands: (!baselines.band_of_row.is_null()).then(|| Bands {
+                of_row: slice(baselines.band_of_row, baselines.rows).into(),
+                sizes: slice(baselines.band_sizes, baselines.bands).into(),
+            }),
+            flip: baselines.flip,
+        }
     }
+}
 
-    /// # Safety
-    ///
-    /// `image` must have the number of pixels of the plan.
-    unsafe fn grid(&self, visibility: impl Fn(usize) -> Complex<T> + Sync, image: *mut T) {
-        // SAFETY: guaranteed by the caller.
-        let image = unsafe { slice_mut(image, self.plan.geometry().pixels()) };
-        install(self.pool.as_ref(), || {
-            self.plan.grid_into(&visibility, image);
-        });
-    }
+/// # Safety
+///
+/// The arrays must have the documented lengths, and stay unchanged while the result exists.
+unsafe fn make_plan<T: Real>(
+    baselines: &Baselines,
+    image: &Image,
+    options: &Options,
+    weights: *const T,
+) -> Result<Handle<T>, Error> {
+    // SAFETY: guaranteed by the caller.
+    let baselines = unsafe { read_baselines(baselines) };
+    let &Image {
+        size,
+        pixel_size,
+        centre,
+    } = image;
+    let image = wgridrs::Image {
+        size,
+        pixel_size,
+        centre,
+    };
+    let visibilities = baselines.visibilities();
+    // SAFETY: guaranteed by the caller.
+    let (weights, mask) = unsafe {
+        (
+            (!weights.is_null()).then(|| slice(weights, visibilities).into()),
+            (!options.mask.is_null()).then(|| slice(options.mask, visibilities).into()),
+        )
+    };
+    let pool = (options.threads > 0)
+        .then(|| {
+            ThreadPoolBuilder::new()
+                .num_threads(options.threads)
+                .build()
+        })
+        .transpose()?;
+    let options = wgridrs::Options {
+        w_term: if options.correct_w {
+            WTerm::Correct {
+                divide_by_n: options.divide_by_n,
+            }
+        } else {
+            WTerm::Neglect
+        },
+        epsilon: options.epsilon,
+        oversampling: options.oversampling[0]..=options.oversampling[1],
+        weights,
+        mask,
+    };
+    let plan = install(pool.as_ref(), || wgridrs::plan(baselines, &image, options))?;
+    Ok(Handle {
+        plan,
+        visibilities,
+        pixels: image.pixels(),
+        pool,
+    })
+}
 
-    /// # Safety
-    ///
-    /// The arrays must have the numbers of pixels and visibilities of the plan.
-    unsafe fn degrid(&self, image: *const T, visibilities: *mut Complex<T>) {
-        let (pixels, count) = (
-            self.plan.geometry().pixels(),
-            self.plan.baselines().visibilities(),
-        );
-        // SAFETY: guaranteed by the caller.
-        let (image, visibilities) =
-            unsafe { (slice(image, pixels), slice_mut(visibilities, count)) };
-        install(self.pool.as_ref(), || {
-            self.plan.degrid_into(image, visibilities);
-        });
-    }
+/// # Safety
+///
+/// `image` must have the number of pixels of the plan.
+unsafe fn grid<T: Real>(
+    handle: &Handle<T>,
+    visibility: impl Fn(usize) -> Complex<T> + Sync,
+    image: *mut T,
+) {
+    // SAFETY: guaranteed by the caller.
+    let image = unsafe { slice_mut(image, handle.pixels) };
+    install(handle.pool.as_ref(), || {
+        wgridrs::grid_into(&handle.plan, &visibility, image);
+    });
+}
+
+/// # Safety
+///
+/// The arrays must have the numbers of pixels and visibilities of the plan.
+unsafe fn degrid<T: Real>(handle: &Handle<T>, image: *const T, visibilities: *mut Complex<T>) {
+    // SAFETY: guaranteed by the caller.
+    let (image, visibilities) = unsafe {
+        (
+            slice(image, handle.pixels),
+            slice_mut(visibilities, handle.visibilities),
+        )
+    };
+    install(handle.pool.as_ref(), || {
+        wgridrs::degrid_into(&handle.plan, image, visibilities);
+    });
 }
 
 /// Runs `f` on `pool`, or else on the threads that all plans share.
@@ -202,26 +225,15 @@ impl Context {
     }
 }
 
-/// Describes no visibilities and no image, with the default accuracy.
+/// The default accuracy, without a mask.
 #[unsafe(no_mangle)]
-pub const extern "C" fn wgridrs_problem_default() -> Problem {
-    Problem {
-        uvw: std::ptr::null(),
-        rows: 0,
-        frequencies: std::ptr::null(),
-        channels: 0,
-        band_of_row: std::ptr::null(),
-        band_sizes: std::ptr::null(),
-        bands: 0,
-        mask: std::ptr::null(),
-        flip: [false; 3],
-        size: [0; 2],
-        pixel_size: [0.0; 2],
-        centre: [0.0; 2],
+pub const extern "C" fn wgridrs_options_default() -> Options {
+    Options {
         correct_w: true,
         divide_by_n: false,
         epsilon: 1e-4,
         oversampling: [1.1, 2.6],
+        mask: std::ptr::null(),
         threads: 0,
     }
 }
@@ -241,11 +253,13 @@ macro_rules! define {
         /// The arrays must have the documented lengths, and stay unchanged while the plan exists.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $new(
-            problem: &Problem,
+            baselines: &Baselines,
+            image: &Image,
+            options: &Options,
             weights: *const $type,
         ) -> Option<Box<Handle<$type>>> {
             // SAFETY: guaranteed by the caller.
-            match unsafe { Handle::new(problem, weights) } {
+            match unsafe { make_plan(baselines, image, options, weights) } {
                 Ok(handle) => Some(Box::new(handle)),
                 Err(error) => {
                     LAST_ERROR.set(CString::new(error.to_string()).unwrap_or_default());
@@ -271,11 +285,10 @@ macro_rules! define {
             visibilities: *const Complex<$type>,
             image: *mut $type,
         ) {
-            let count = plan.plan.baselines().visibilities();
             // SAFETY: guaranteed by the caller.
             unsafe {
-                let visibilities = slice(visibilities, count);
-                plan.grid(|index| visibilities[index], image);
+                let visibilities = slice(visibilities, plan.visibilities);
+                grid(plan, |index| visibilities[index], image);
             }
         }
 
@@ -294,7 +307,7 @@ macro_rules! define {
         ) {
             let context = Context(context);
             // SAFETY: guaranteed by the caller.
-            unsafe { plan.grid(|index| visibility(context.get(), index), image) };
+            unsafe { grid(plan, |index| visibility(context.get(), index), image) };
         }
 
         /// Predicts visibilities from `image`.
@@ -309,7 +322,7 @@ macro_rules! define {
             visibilities: *mut Complex<$type>,
         ) {
             // SAFETY: guaranteed by the caller.
-            unsafe { plan.degrid(image, visibilities) };
+            unsafe { degrid(plan, image, visibilities) };
         }
     };
 }

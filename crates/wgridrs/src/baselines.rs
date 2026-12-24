@@ -12,8 +12,56 @@ pub const SPEED_OF_LIGHT: f64 = 299_792_458.0;
 /// Visibilities are stored contiguously, row by row, with frequency varying fastest.
 ///
 /// The arrays can be borrowed or owned.
-#[derive(Debug, Clone)]
+///
+/// ```
+/// use wgridrs::Baselines;
+///
+/// let uvw = [[100.0, 20.0, 5.0], [-30.0, 80.0, 12.0]];
+/// let baselines = Baselines {
+///     uvw: (&uvw).into(),
+///     frequencies: vec![1.0e9, 1.1e9].into(),
+///     ..Baselines::default()
+/// };
+/// ```
+#[derive(Debug, Clone, Default)]
 pub struct Baselines<'a> {
+    /// Baseline coordinates in metres.
+    pub uvw: Cow<'a, [[f64; 3]]>,
+    /// Channel frequencies in Hz, sorted in either direction. If there are several bands, they
+    /// follow one another, and each is sorted.
+    pub frequencies: Cow<'a, [f64]>,
+    /// For rows that differ in their channels, as after baseline-dependent averaging. By default,
+    /// every row covers all frequencies.
+    pub bands: Option<Bands<'a>>,
+    /// Negates u, v or w, for data with other sign conventions.
+    pub flip: [bool; 3],
+}
+
+/// Division of the frequencies into bands.
+#[derive(Debug, Clone, Default)]
+pub struct Bands<'a> {
+    /// Index of the band that each row covers.
+    pub of_row: Cow<'a, [usize]>,
+    /// Number of channels in each band.
+    pub sizes: Cow<'a, [usize]>,
+}
+
+impl Baselines<'_> {
+    /// Total number of visibilities.
+    ///
+    /// Ignores rows that refer to an unknown band, which [`plan`](crate::plan()) reports.
+    #[must_use]
+    pub fn visibilities(&self) -> usize {
+        self.bands.as_ref().map_or_else(
+            || self.uvw.len() * self.frequencies.len(),
+            |Bands { of_row, sizes }| of_row.iter().filter_map(|&band| sizes.get(band)).sum(),
+        )
+    }
+}
+
+/// [`Baselines`] that have been checked, with the position of each row.
+#[derive(Debug, Clone)]
+pub(crate) struct Coordinates<'a> {
     uvw: Cow<'a, [[f64; 3]]>,
     frequencies: Cow<'a, [f64]>,
     signs: [f64; 3],
@@ -34,55 +82,22 @@ enum Layout<'a> {
     },
 }
 
-impl<'a> Baselines<'a> {
-    /// Describes rows that all cover the same `frequencies`, given in Hz.
-    ///
-    /// `uvw` is in metres.
-    ///
-    /// # Errors
-    ///
-    /// Fails if a coordinate is not finite, or if the frequencies are not positive, finite and
-    /// sorted in either direction.
-    pub fn uniform(
-        uvw: impl Into<Cow<'a, [[f64; 3]]>>,
-        frequencies: impl Into<Cow<'a, [f64]>>,
-    ) -> Result<Self, Error> {
-        let (uvw, frequencies) = (uvw.into(), frequencies.into());
-        check_uvw(&uvw)?;
-        check_band(0, &frequencies)?;
-        Ok(Self {
-            uvw,
-            frequencies,
-            signs: [1.0; 3],
-            layout: Layout::Uniform,
-        })
+impl<'a> Layout<'a> {
+    fn uniform(frequencies: &[f64]) -> Result<Self, Error> {
+        check_band(0, frequencies)?;
+        Ok(Self::Uniform)
     }
 
-    /// Describes rows that each cover one of several bands, as produced by baseline-dependent
-    /// averaging.
-    ///
-    /// `frequencies` concatenates the bands, whose lengths are `band_sizes`.
-    ///
-    /// # Errors
-    ///
-    /// Fails under the conditions of [`Baselines::uniform`], or if the array lengths or band
-    /// indices are inconsistent.
-    pub fn ragged(
-        uvw: impl Into<Cow<'a, [[f64; 3]]>>,
-        band_of_row: impl Into<Cow<'a, [usize]>>,
-        band_sizes: &[usize],
-        frequencies: impl Into<Cow<'a, [f64]>>,
-    ) -> Result<Self, Error> {
-        let (uvw, band_of_row, frequencies) = (uvw.into(), band_of_row.into(), frequencies.into());
-        check_uvw(&uvw)?;
-        if band_of_row.len() != uvw.len() {
+    fn ragged(bands: Bands<'a>, rows: usize, frequencies: &[f64]) -> Result<Self, Error> {
+        let Bands { of_row, sizes } = bands;
+        if of_row.len() != rows {
             return Err(Error::BandIndexCount {
-                rows: uvw.len(),
-                bands: band_of_row.len(),
+                rows,
+                bands: of_row.len(),
             });
         }
-        let band_offsets = offsets(band_sizes.iter().copied());
-        let expected = band_offsets[band_sizes.len()];
+        let band_offsets = offsets(sizes.iter().copied());
+        let expected = band_offsets[sizes.len()];
         if expected != frequencies.len() {
             return Err(Error::FrequencyCount {
                 expected,
@@ -92,54 +107,56 @@ impl<'a> Baselines<'a> {
         for (band, range) in band_offsets.windows(2).enumerate() {
             check_band(band, &frequencies[range[0]..range[1]])?;
         }
-        if let Some((row, &band)) = band_of_row
-            .iter()
-            .enumerate()
-            .find(|&(_, &band)| band >= band_sizes.len())
-        {
+        let unknown = (of_row.iter().enumerate()).find(|&(_, &band)| band >= sizes.len());
+        if let Some((row, &band)) = unknown {
             return Err(Error::UnknownBand { row, band });
         }
-        let row_offsets = offsets(band_of_row.iter().map(|&band| band_sizes[band]));
+        let row_offsets = offsets(of_row.iter().map(|&band| sizes[band]));
+        Ok(Self::Ragged {
+            band_of_row: of_row,
+            band_offsets,
+            row_offsets,
+        })
+    }
+}
+
+impl<'a> Coordinates<'a> {
+    /// Fails if a coordinate is not finite, if the frequencies of a band are not positive, finite
+    /// and sorted, or if the array lengths or band indices are inconsistent.
+    pub(crate) fn new(baselines: Baselines<'a>) -> Result<Self, Error> {
+        let Baselines {
+            uvw,
+            frequencies,
+            bands,
+            flip,
+        } = baselines;
+        check_uvw(&uvw)?;
+        let layout = bands.map_or_else(
+            || Layout::uniform(&frequencies),
+            |bands| Layout::ragged(bands, uvw.len(), &frequencies),
+        )?;
         Ok(Self {
             uvw,
             frequencies,
-            signs: [1.0; 3],
-            layout: Layout::Ragged {
-                band_of_row,
-                band_offsets,
-                row_offsets,
-            },
+            signs: flip.map(|flip| if flip { -1.0 } else { 1.0 }),
+            layout,
         })
     }
 
-    /// Negates u, v or w wherever `flips` is true, for data with other sign conventions.
-    #[must_use]
-    pub fn with_flips(self, flips: [bool; 3]) -> Self {
-        let signs = flips.map(|flip| if flip { -1.0 } else { 1.0 });
-        Self { signs, ..self }
-    }
-
     /// Baseline coordinates of `row` in metres, after any flips.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `row` is out of range.
-    #[must_use]
     #[inline]
-    pub fn uvw(&self, row: usize) -> [f64; 3] {
+    pub(crate) fn uvw(&self, row: usize) -> [f64; 3] {
         let uvw = &self.uvw[row];
         std::array::from_fn(|axis| self.signs[axis] * uvw[axis])
     }
 
     /// Number of rows.
-    #[must_use]
-    pub fn rows(&self) -> usize {
+    pub(crate) fn rows(&self) -> usize {
         self.uvw.len()
     }
 
     /// Total number of visibilities.
-    #[must_use]
-    pub fn visibilities(&self) -> usize {
+    pub(crate) fn visibilities(&self) -> usize {
         match &self.layout {
             Layout::Uniform => self.uvw.len() * self.frequencies.len(),
             Layout::Ragged { row_offsets, .. } => row_offsets[self.uvw.len()],
@@ -147,8 +164,7 @@ impl<'a> Baselines<'a> {
     }
 
     /// Number of frequency bands.
-    #[must_use]
-    pub const fn bands(&self) -> usize {
+    pub(crate) const fn bands(&self) -> usize {
         match &self.layout {
             Layout::Uniform => 1,
             Layout::Ragged { band_offsets, .. } => band_offsets.len() - 1,
@@ -156,12 +172,7 @@ impl<'a> Baselines<'a> {
     }
 
     /// Channel frequencies of `band`, in Hz.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `band` is out of range.
-    #[must_use]
-    pub fn band(&self, band: usize) -> &[f64] {
+    pub(crate) fn band(&self, band: usize) -> &[f64] {
         match &self.layout {
             Layout::Uniform => {
                 assert_eq!(band, 0, "uniform baselines have a single band");
@@ -174,12 +185,7 @@ impl<'a> Baselines<'a> {
     }
 
     /// Index of the band covered by `row`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `row` is out of range.
-    #[must_use]
-    pub fn band_of_row(&self, row: usize) -> usize {
+    pub(crate) fn band_of_row(&self, row: usize) -> usize {
         assert!(row < self.uvw.len(), "row {row} out of range");
         match &self.layout {
             Layout::Uniform => 0,
@@ -188,12 +194,7 @@ impl<'a> Baselines<'a> {
     }
 
     /// Indices of the visibilities that belong to `row`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `row` is out of range.
-    #[must_use]
-    pub fn visibility_range(&self, row: usize) -> Range<usize> {
+    pub(crate) fn visibility_range(&self, row: usize) -> Range<usize> {
         assert!(row < self.uvw.len(), "row {row} out of range");
         match &self.layout {
             Layout::Uniform => {
@@ -237,32 +238,57 @@ mod tests {
 
     const UVW: [[f64; 3]; 3] = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]];
 
+    fn uniform<'a>(uvw: &'a [[f64; 3]], frequencies: &'a [f64]) -> Baselines<'a> {
+        Baselines {
+            uvw: uvw.into(),
+            frequencies: frequencies.into(),
+            ..Baselines::default()
+        }
+    }
+
+    fn ragged<'a>(
+        of_row: &'a [usize],
+        sizes: &'a [usize],
+        frequencies: &'a [f64],
+    ) -> Baselines<'a> {
+        Baselines {
+            bands: Some(Bands {
+                of_row: of_row.into(),
+                sizes: sizes.into(),
+            }),
+            ..uniform(&UVW, frequencies)
+        }
+    }
+
     #[test]
     fn uniform_rows_share_one_band() {
-        let baselines = Baselines::uniform(&UVW, &[1e9, 2e9]).expect("valid baselines");
-        assert_eq!(baselines.visibilities(), 6);
-        assert_eq!(baselines.bands(), 1);
-        assert_eq!(baselines.band_of_row(2), 0);
-        assert_eq!(baselines.visibility_range(1), 2..4);
+        let coordinates = Coordinates::new(uniform(&UVW, &[1e9, 2e9])).expect("valid baselines");
+        assert_eq!(coordinates.visibilities(), 6);
+        assert_eq!(coordinates.bands(), 1);
+        assert_eq!(coordinates.band_of_row(2), 0);
+        assert_eq!(coordinates.visibility_range(1), 2..4);
     }
 
     #[test]
     fn ragged_rows_follow_their_band() {
-        let baselines = Baselines::ragged(&UVW, &[1, 0, 1], &[1, 3], &[1e9, 2e9, 3e9, 4e9])
-            .expect("valid baselines");
+        let baselines = ragged(&[1, 0, 1], &[1, 3], &[1e9, 2e9, 3e9, 4e9]);
         assert_eq!(baselines.visibilities(), 7);
-        assert_eq!(baselines.band(1), [2e9, 3e9, 4e9]);
-        assert_eq!(baselines.visibility_range(0), 0..3);
-        assert_eq!(baselines.visibility_range(1), 3..4);
-        assert_eq!(baselines.visibility_range(2), 4..7);
+        let coordinates = Coordinates::new(baselines).expect("valid baselines");
+        assert_eq!(coordinates.visibilities(), 7);
+        assert_eq!(coordinates.band(1), [2e9, 3e9, 4e9]);
+        assert_eq!(coordinates.visibility_range(0), 0..3);
+        assert_eq!(coordinates.visibility_range(1), 3..4);
+        assert_eq!(coordinates.visibility_range(2), 4..7);
     }
 
     #[test]
     fn flips_negate_coordinates() {
-        let baselines = Baselines::uniform(&UVW, &[1e9])
-            .expect("valid baselines")
-            .with_flips([false, true, true]);
-        let difference: f64 = (baselines.uvw(1).iter())
+        let baselines = Baselines {
+            flip: [false, true, true],
+            ..uniform(&UVW, &[1e9])
+        };
+        let coordinates = Coordinates::new(baselines).expect("valid baselines");
+        let difference: f64 = (coordinates.uvw(1).iter())
             .zip([4.0, -5.0, -6.0])
             .map(|(actual, expected)| (actual - expected).abs())
             .sum();
@@ -271,30 +297,30 @@ mod tests {
 
     #[test]
     fn rejects_inconsistent_input() {
-        let error = |result: Result<Baselines<'_>, Error>| result.expect_err("invalid baselines");
+        let error = |baselines| Coordinates::new(baselines).expect_err("invalid baselines");
         assert_eq!(
-            error(Baselines::uniform(&[[0.0; 3], [f64::NAN; 3]], &[1e9])),
+            error(uniform(&[[0.0; 3], [f64::NAN; 3]], &[1e9])),
             Error::Uvw { row: 1 }
         );
         for frequencies in [&[1e9, 3e9, 2e9][..], &[0.0], &[f64::NAN], &[-1e9, 1e9]] {
             assert_eq!(
-                error(Baselines::uniform(&UVW, frequencies)),
+                error(uniform(&UVW, frequencies)),
                 Error::Frequencies { band: 0 }
             );
         }
         assert_eq!(
-            error(Baselines::ragged(&UVW, &[0, 0], &[1], &[1e9])),
+            error(ragged(&[0, 0], &[1], &[1e9])),
             Error::BandIndexCount { rows: 3, bands: 2 }
         );
         assert_eq!(
-            error(Baselines::ragged(&UVW, &[0; 3], &[2], &[1e9])),
+            error(ragged(&[0; 3], &[2], &[1e9])),
             Error::FrequencyCount {
                 expected: 2,
                 actual: 1
             }
         );
         assert_eq!(
-            error(Baselines::ragged(&UVW, &[0, 1, 0], &[1], &[1e9])),
+            error(ragged(&[0, 1, 0], &[1], &[1e9])),
             Error::UnknownBand { row: 1, band: 1 }
         );
     }

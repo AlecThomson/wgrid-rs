@@ -8,7 +8,7 @@ use std::error::Error;
 
 use ducc::Ducc;
 use num_complex::{Complex, Complex64};
-use wgridrs::{Baselines, ImageGeometry, Planner, WTerm};
+use wgridrs::{Image, Options, WTerm};
 use wgridrs_testkit::{Array, Narrow, Observation, random_phasors, relative_l2};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -30,11 +30,11 @@ fn observation(radius: f64) -> Observation {
 /// Compares both transforms.
 fn compare<T: Narrow + ducc::Precision>(
     observation: &Observation,
-    geometry: &ImageGeometry,
+    geometry: &Image,
     w_term: WTerm,
     epsilon: f64,
 ) -> TestResult {
-    let baselines = Baselines::uniform(&observation.uvw, &observation.frequencies)?;
+    let baselines = observation.baselines();
     let narrow = |v: &Complex64| Complex::new(T::narrow(v.re), T::narrow(v.im));
     let visibilities: Vec<Complex<T>> = random_phasors(baselines.visibilities(), 2)
         .iter()
@@ -48,17 +48,22 @@ fn compare<T: Narrow + ducc::Precision>(
         epsilon,
         threads: 0,
     };
-    let plan = Planner::new(baselines.clone(), geometry)
-        .w_term(w_term)
-        .epsilon(epsilon)
-        .plan::<T>()?;
+    let plan = wgridrs::plan(
+        baselines.clone(),
+        geometry,
+        Options {
+            w_term,
+            epsilon,
+            ..Options::default()
+        },
+    )?;
     let differences: [f64; 2] = [
         relative_l2(
-            &plan.grid(&visibilities),
+            &wgridrs::grid(&plan, &visibilities),
             &ducc.grid(&baselines, geometry, w_term, &visibilities)?,
         ),
         relative_l2(
-            &plan.degrid(&image),
+            &wgridrs::degrid(&plan, &image),
             &ducc.degrid(&baselines, geometry, w_term, &image)?,
         ),
     ];
@@ -72,7 +77,7 @@ fn compare<T: Narrow + ducc::Precision>(
 #[test]
 fn agrees_on_many_w_planes() -> TestResult {
     let observation = observation(150.0);
-    let geometry = observation.geometry(1024)?;
+    let geometry = observation.geometry(1024);
     compare::<f32>(&observation, &geometry, FULL, 1e-4)?;
     compare::<f64>(&observation, &geometry, FULL, 1e-9)
 }
@@ -81,7 +86,7 @@ fn agrees_on_many_w_planes() -> TestResult {
 #[test]
 fn agrees_on_crowded_tiles() -> TestResult {
     let observation = observation(1.0e3);
-    let geometry = observation.geometry(128)?;
+    let geometry = observation.geometry(128);
     compare::<f32>(&observation, &geometry, FULL, 1e-4)?;
     compare::<f64>(&observation, &geometry, FULL, 1e-9)
 }
@@ -89,7 +94,7 @@ fn agrees_on_crowded_tiles() -> TestResult {
 #[test]
 fn agrees_without_the_w_term() -> TestResult {
     let observation = observation(1.0e3);
-    let geometry = observation.geometry(1024)?;
+    let geometry = observation.geometry(1024);
     compare::<f32>(&observation, &geometry, WTerm::Neglect, 1e-4)?;
     compare::<f64>(&observation, &geometry, WTerm::Neglect, 1e-9)
 }
@@ -97,8 +102,11 @@ fn agrees_without_the_w_term() -> TestResult {
 #[test]
 fn agrees_on_shifted_elongated_images() -> TestResult {
     let observation = observation(150.0);
-    let pixel_size = observation.geometry(1024)?.pixel_size();
-    let geometry = ImageGeometry::new([1200, 512], pixel_size)?.with_centre([-0.1, 0.2])?;
+    let geometry = Image {
+        size: [1200, 512],
+        centre: [-0.1, 0.2],
+        ..observation.geometry(1024)
+    };
     compare::<f32>(&observation, &geometry, FULL, 1e-4)?;
     compare::<f64>(&observation, &geometry, FULL, 1e-9)
 }
