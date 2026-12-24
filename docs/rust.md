@@ -26,81 +26,77 @@ These continue the example.
 
 Apply weights, and skip flagged visibilities. A mask is true for visibilities to use:
 
-```rust
-let options = Options {
-    weights: Some((&weights).into()),
-    mask: Some((&used).into()),
-    ..Options::default()
-};
+```{literalinclude} ../crates/wgridrs/tests/guide.rs
+:language: rust
+:start-after: Begin weights
+:end-before: End weights
+:dedent:
 ```
 
 Use double precision, by gridding visibilities of the type `Complex<f64>` or by naming the type:
 
-```rust
-let options = Options::<f64> {
-    epsilon: 1e-10,
-    ..Options::default()
-};
+```{literalinclude} ../crates/wgridrs/tests/guide.rs
+:language: rust
+:start-after: Begin double precision
+:end-before: End double precision
+:dedent:
 ```
 
 The type of the visibilities can differ from that of the image, if both are given:
 
-```rust
-grid_into(&plan, &visibilities, &mut image);
+```{literalinclude} ../crates/wgridrs/tests/guide.rs
+:language: rust
+:start-after: Begin mixed precision
+:end-before: End mixed precision
+:dedent:
 ```
 
 Compute visibilities while gridding instead of storing them, for example to apply gains. The function
 gets consecutive channels of one row at a time, from several threads:
 
-```rust
-let read = |run: Run, output: &mut [Complex<f32>]| {
-    let gain = gains[run.row];
-    for (output, visibility) in output.iter_mut().zip(&visibilities[run.indices]) {
-        *output = gain * visibility;
-    }
-};
-grid_from(&plan, read, &mut image);
+```{literalinclude} ../crates/wgridrs/tests/guide.rs
+:language: rust
+:start-after: Begin function
+:end-before: End function
+:dedent:
 ```
 
 Grid rows that differ in their channels:
 
-```rust
-let baselines = Baselines {
-    uvw: (&uvw).into(),
-    // Of all bands, one after another.
-    frequencies: (&frequencies).into(),
-    bands: Some(Bands {
-        of_row: (&band_of_row).into(),
-        sizes: (&band_sizes).into(),
-    }),
-    ..Baselines::default()
-};
+```{literalinclude} ../crates/wgridrs/tests/guide.rs
+:language: rust
+:start-after: Begin bands
+:end-before: End bands
+:dedent:
 ```
 
 Decide how many visibilities to process at once, given the memory available. The estimate does not
 need their coordinates, and is an upper bound:
 
-```rust
-let memory = memory(&geometry, &Options::<f32>::default())?;
-let count = (available - memory.fixed) / memory.per_visibility;
+```{literalinclude} ../crates/wgridrs/tests/guide.rs
+:language: rust
+:start-after: Begin memory
+:end-before: End memory
+:dedent:
 ```
 
 Limit the number of threads. The library runs on the current `rayon` pool:
 
-```rust
-let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build()?;
-let image = pool.install(|| grid(&plan, &visibilities));
+```{literalinclude} ../crates/wgridrs/tests/guide.rs
+:language: rust
+:start-after: Begin threads
+:end-before: End threads
+:dedent:
 ```
 
 Keep a plan in a struct. Plans borrow the arrays that describe them. If you pass owned arrays instead,
 the plan is a `Plan<'static, f32>`:
 
-```rust
-let baselines = Baselines {
-    uvw: uvw.into(),
-    frequencies: frequencies.into(),
-    ..Baselines::default()
-};
+```{literalinclude} ../crates/wgridrs/tests/guide.rs
+:language: rust
+:start-after: Begin owned arrays
+:end-before: End owned arrays
+:dedent:
 ```
 
 ## Reference

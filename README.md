@@ -66,6 +66,8 @@ This builds the documentation, in `docs`:
 uv run sphinx-build . ../target/docs
 ```
 
+Its code comes from the examples and from tests called `guide`, so that it is known to work.
+
 The benchmarks compare against ducc, which must be compiled for the host CPU to be fast:
 
 ```bash
