@@ -50,7 +50,7 @@ pub(crate) fn download<T: bytemuck::Pod>(
     Ok(bytemuck::pod_collect_to_vec(&client.read_one(buffer)?))
 }
 
-/// Seconds that `work` takes on the device, as the best of several runs.
+/// Seconds that `work` takes on the device, as the average over at least a second.
 ///
 /// The first run compiles the kernels and is not counted.
 pub(crate) fn time(
@@ -61,18 +61,14 @@ pub(crate) fn time(
     let wait = || cubecl::future::block_on(client.sync_buffers(results.iter().copied()));
     work();
     wait()?;
-    let mut best = f64::INFINITY;
     let begin = Instant::now();
-    for run in 0.. {
-        let start = Instant::now();
+    let mut runs = 0;
+    while runs < 3 || begin.elapsed().as_secs_f64() < 1.0 {
         work();
         wait()?;
-        best = best.min(start.elapsed().as_secs_f64());
-        if run >= 2 && begin.elapsed().as_secs_f64() > 1.0 {
-            break;
-        }
+        runs += 1;
     }
-    Ok(best)
+    Ok(begin.elapsed().as_secs_f64() / f64::from(runs))
 }
 
 /// At least `count` workgroups, within the limit of 65535 along each axis.

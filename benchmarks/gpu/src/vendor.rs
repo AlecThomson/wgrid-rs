@@ -90,7 +90,7 @@ fn run<F: Real, Plan: Copy>(
         check(malloc(&raw mut buffer, bytes), "allocation")?;
         let mut plan = std::mem::MaybeUninit::<Plan>::zeroed();
         let length = c_int::try_from(size)?;
-        let mut seconds = f64::INFINITY;
+        let mut seconds = 0.0;
         let result = (|| -> Check {
             check(create(plan.as_mut_ptr(), length, length, kind), "plan")?;
             let plan = plan.assume_init();
@@ -105,15 +105,13 @@ fn run<F: Real, Plan: Copy>(
                 "copy",
             )?;
             let begin = Instant::now();
-            for run in 0.. {
-                let start = Instant::now();
+            let mut runs = 0;
+            while runs < 3 || begin.elapsed().as_secs_f64() < 1.0 {
                 check(execute(plan, buffer, buffer, FORWARD), "transform")?;
                 check(wait(), "transform")?;
-                seconds = seconds.min(start.elapsed().as_secs_f64());
-                if run >= 2 && begin.elapsed().as_secs_f64() > 1.0 {
-                    break;
-                }
+                runs += 1;
             }
+            seconds = begin.elapsed().as_secs_f64() / f64::from(runs);
             check(destroy(plan), "clean-up")
         })();
         check(free(buffer), "clean-up")?;
