@@ -35,4 +35,5 @@ Only the tests link to it. `wgridrs` contains no code from it.
 Cargo downloads these, so their code and licence texts are not part of this repository.
 `deny.toml` lists the permitted licences, and CI checks every dependency against it.
 
-Binary releases do contain them, and must ship with their licence texts.
+Binary releases do contain them and Rust's standard library, and must ship with their licence texts.
+`about.hbs` is the template for these. `cd.yml` adds the result to the Python wheels.

@@ -1,0 +1,17 @@
+# Rust dependencies
+
+The compiled part of this package contains the following crates. It also contains the standard
+library of Rust, by The Rust Project Contributors, under the terms of the MIT licence below.
+
+{{#each licenses}}
+## {{{name}}}
+
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}: <{{#if crate.repository}}{{{crate.repository}}}{{else}}https://crates.io/crates/{{{crate.name}}}{{/if}}>
+{{/each}}
+
+```text
+{{{text}}}
+```
+
+{{/each}}
