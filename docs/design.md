@@ -49,9 +49,21 @@ The fallback is CUDA alone, through `cudarc` and with kernels in CUDA C.
 **Plans own their description, which may borrow its arrays.** The bindings hold plans for longer than
 any Rust scope. If a plan borrowed the description too, they would need self-referential types.
 
+**All languages share one shape: data and functions.** `Baselines`, `Image` and `Options` are plain
+records with public fields, except that Python has keyword arguments for the options. `plan` checks
+them and returns an opaque plan, and `grid` and `degrid` apply it. This is all that C can express, so
+the other languages need no concepts of their own. Later features add fields to the records.
+
 **The C interface is written by hand.** It is small, and the C++ tests set and check every member of
-its only structure. Making a plan is the only call that can fail, because the others have nothing
+its structures. Making a plan is the only call that can fail, because the others have nothing
 left to check.
+
+**The Python package has a compiled part and a typed part.** The compiled part takes arrays of one type
+and layout. The functions around it convert the arguments, so type checkers and documentation tools
+see their source and not only a stub.
+
+**ducc's Python tests run unmodified.** `wgridrs.ducc` has the functions of `ducc0.wgridder`, and CI runs
+ducc's test file with it in place of ducc.
 
 **Callbacks are evaluated once per visibility.** ducc evaluates them once in its initial scan and
 again for each w-plane, eight times in all at an accuracy of 10⁻⁴.
