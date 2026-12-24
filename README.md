@@ -9,53 +9,6 @@ The CPU gridder works, from Rust, C, C++ and Python. A GPU backend is still to c
 The interface may change until the first release. See [docs/design.md](docs/design.md) for the
 plan.
 
-```rust
-use wgridrs::{Baselines, Image, Options};
-
-let baselines = Baselines {
-    uvw: (&uvw).into(),
-    frequencies: (&frequencies).into(),
-    ..Baselines::default()
-};
-let image = Image {
-    size: [4096, 4096],
-    pixel_size: [pixel_size, pixel_size],
-    ..Image::default()
-};
-let plan = wgridrs::plan(baselines, &image, Options::default())?;
-let dirty = wgridrs::grid(&plan, &visibilities);
-let predicted = wgridrs::degrid(&plan, &model);
-```
-
-A plan can be reused for any number of images with the same coordinates.
-
-## C and C++
-
-```cpp
-#include <wgridrs.hpp>
-
-wgridrs::Baselines baselines;
-baselines.uvw = uvw.data();
-baselines.rows = uvw.size() / 3;
-baselines.frequencies = frequencies.data();
-baselines.channels = frequencies.size();
-const wgridrs::Image image({4096, 4096}, {pixel_size, pixel_size});
-
-const auto plan = wgridrs::plan<float>(baselines, image);
-wgridrs::grid(plan, visibilities.data(), dirty.data());
-wgridrs::degrid(plan, model.data(), predicted.data());
-```
-
-[`wgridrs.h`](crates/wgridrs-c/include/wgridrs.h) describes all options, and is the interface for C. With
-CMake, which runs `cargo` to build the library:
-
-```cmake
-add_subdirectory(wgrid-rs/crates/wgridrs-c)
-target_link_libraries(imager PRIVATE wgridrs::wgridrs)
-```
-
-## Python
-
 ```python
 import wgridrs
 
@@ -66,13 +19,11 @@ dirty = wgridrs.grid(plan, visibilities)
 predicted = wgridrs.degrid(plan, model)
 ```
 
-To install it from a clone of this repository, which needs Rust:
+## Documentation
 
-```bash
-pip install ./crates/wgridrs-python
-```
-
-Code that uses ducc works after changing its import to `import wgridrs.ducc as wgridder`.
+- How to use it in a project, with examples: [Python](docs/python.md), [Rust](docs/rust.md),
+  [C and C++](docs/c.md)
+- [Conventions and options](docs/conventions.md)
 
 ## Crates
 
@@ -107,6 +58,12 @@ So do those of the Python package, in `crates/wgridrs-python`. This also builds 
 
 ```bash
 uv run pytest
+```
+
+This builds the documentation, in `docs`:
+
+```bash
+uv run sphinx-build . ../target/docs
 ```
 
 The benchmarks compare against ducc, which must be compiled for the host CPU to be fast:

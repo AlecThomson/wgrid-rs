@@ -15,7 +15,7 @@ updates:
       actions:
         patterns: ["*"]
   - package-ecosystem: uv
-    directory: /crates/wgridrs-python
+    directories: [/crates/wgridrs-python, /docs]
     schedule:
       interval: monthly
     groups:

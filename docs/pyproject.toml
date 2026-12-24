@@ -1,0 +1,9 @@
+[project]
+name = "wgridrs-docs"
+version = "0"
+requires-python = ">=3.12"
+# numpy is for reading the documentation of the Python package from its source.
+dependencies = ["furo", "myst-parser", "numpy", "sphinx"]
+
+[tool.uv]
+package = false

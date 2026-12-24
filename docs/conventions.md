@@ -1,0 +1,76 @@
+# Conventions and options
+
+## Signs
+
+A visibility at $(u, v, w)$ wavelengths and a pixel at direction cosines $(l, m)$ are related by the
+phase
+
+$$\varphi = 2\pi\,\bigl(u l + v m - w (n - 1)\bigr), \qquad n = \sqrt{1 - l^2 - m^2}.$$
+
+Gridding computes the dirty image $I$ from the visibilities $V$ and their weights $W$, and degridding
+predicts visibilities from an image:
+
+$$I(l, m) = \sum_{uvw} \mathrm{Re}\bigl(W V e^{+i\varphi}\bigr), \qquad
+V(u, v, w) = W \sum_{lm} I e^{-i\varphi}.$$
+
+If your data have other signs, flip u, v or w with an option instead of changing the coordinates. A
+source on the wrong side of the image means that u or v needs flipping. Sources far from the centre
+that are blurred only with the w-term included mean that w does. Flips do not affect the image centre,
+unlike those of ducc.
+
+## Units
+
+Coordinates are in metres and frequencies in Hz. Pixel sizes and the image centre are in direction
+cosines, which are radians for small fields.
+
+## Arrays
+
+Visibilities are stored row by row, with frequency varying fastest. Channels must be sorted by
+frequency, in either direction.
+
+After baseline-dependent averaging, rows differ in their channels. Describe this with several bands
+and the index of the band for each row. The visibilities then follow one another without gaps.
+
+Images have l along the first axis and m along the second, which varies fastest. Both sizes must be
+even, and the centre is at pixel `size / 2`, counted from zero. Images in FITS files usually have m
+along the slower axis, and l decreasing along the faster one.
+
+## Normalisation
+
+Images are plain sums over the visibilities. Divide by the sum of the weights to get the flux density
+per beam.
+
+## Accuracy
+
+`epsilon` bounds the root mean square error relative to that of an exact sum. The default of 10⁻⁴ is
+well below the noise and calibration errors of most observations. Lower values take longer.
+
+Single precision reaches about 10⁻⁶. Ask for double precision if you need more. Making a plan
+fails if the accuracy is out of reach.
+
+## w-term
+
+By default, the w-term is included. Neglecting it is faster, and accurate enough if
+$w (n - 1) \ll 1$ for all baselines and pixels.
+
+With `divide_by_n`, the image is also divided by $n$. This is off by default. Use it if your
+model is a sky brightness instead of the flux density in each pixel.
+
+## Weights and masks
+
+Weights multiply the visibilities before gridding and after degridding, so that the two operations
+stay adjoint. To predict visibilities without weights, use a plan without them.
+
+Visibilities with zero weight, or excluded by the mask, are skipped and cost nothing more.
+
+## Reusing plans
+
+Making a plan sorts the visibilities. The plan can then grid and degrid any number of times, and from
+several threads. Keep it for as long as the coordinates, weights and mask stay the same, for example
+over all major cycles of a deconvolution.
+
+## Memory
+
+The largest arrays are usually complex grids, larger than the image by the oversampling factor in each
+direction. `wgridrs` chooses that factor to minimise the run time. Lower the upper limit of 2.6 to save
+memory.
