@@ -28,7 +28,10 @@ fn main() {
 
     let mut build = cc::Build::new();
     if let Some(cpu) = target_cpu() {
-        build.flag(format!("-march={cpu}"));
+        // On Arm, `-march` takes the name of an instruction set, and `-mcpu` that of a CPU.
+        let arm = env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch == "aarch64");
+        let option = if arm { "-mcpu" } else { "-march" };
+        build.flag(format!("{option}={cpu}"));
     }
     // ducc's own build uses the same optimisation flags.
     build

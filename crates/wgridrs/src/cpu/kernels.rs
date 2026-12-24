@@ -249,7 +249,7 @@ mod tests {
             .collect()
     }
 
-    fn check<T: Real + Into<f64>>(level: Level, kernel: &Parameters) {
+    fn check<T: Real>(level: Level, kernel: &Parameters) {
         let tolerance = if size_of::<T>() == 4 { 1e-5 } else { 1e-13 };
         let support = kernel.support;
         let value = Complex::new(0.8, -0.3);
@@ -285,7 +285,7 @@ mod tests {
             }
         }
         for (&actual, expected) in slots.iter().zip(&expected) {
-            assert!((actual.into() - expected).abs() < tolerance);
+            assert!((actual.to_f64_exact() - expected).abs() < tolerance);
         }
 
         // Interpolating the gridded sample yields the squared norm of the kernel.
@@ -306,8 +306,8 @@ mod tests {
             .map(|weights| weights.iter().map(|x| x * x).sum::<f64>())
             .product();
         let result = samples[0].value;
-        assert!((result.re.into() - value.re * norm).abs() < tolerance * norm);
-        assert!((result.im.into() - value.im * norm).abs() < tolerance * norm);
+        assert!((result.re.to_f64_exact() - value.re * norm).abs() < tolerance * norm);
+        assert!((result.im.to_f64_exact() - value.im * norm).abs() < tolerance * norm);
     }
 
     #[test]

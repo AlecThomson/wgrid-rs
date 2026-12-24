@@ -56,6 +56,29 @@ pub(crate) struct Key {
     pub(crate) tile: [i32; 2],
 }
 
+/// Part of an [`Index`].
+pub(crate) type Entries<'p> = &'p [(Key, Span)];
+
+/// Number of visibilities in `entries`.
+pub(crate) fn count(entries: Entries<'_>) -> usize {
+    entries.iter().map(|(_, span)| span.count as usize).sum()
+}
+
+/// Splits entries into parts with up to `limit` visibilities, or a single entry with more.
+pub(crate) fn split(entries: Entries<'_>, limit: usize) -> impl Iterator<Item = Entries<'_>> {
+    let mut rest = entries;
+    std::iter::from_fn(move || {
+        let mut sum = 0;
+        let end = rest.iter().position(|(_, span)| {
+            sum += span.count as usize;
+            sum > limit
+        });
+        let (part, remainder) = rest.split_at(end.map_or(rest.len(), |end| end.max(1)));
+        rest = remainder;
+        (!part.is_empty()).then_some(part)
+    })
+}
+
 /// Visibilities sorted by block.
 #[derive(Debug, Clone)]
 pub(crate) struct Index {
@@ -97,9 +120,19 @@ impl Index {
         Self { entries, planes }
     }
 
-    /// Blocks whose first w-plane is `plane`, in ascending order of tiles.
-    pub(crate) fn blocks(&self, plane: usize) -> impl Iterator<Item = &[(Key, Span)]> {
-        self.entries[self.planes[plane]..self.planes[plane + 1]].chunk_by(|a, b| a.0 == b.0)
+    /// Entries whose first w-plane is `plane`, in ascending order of tiles.
+    pub(crate) fn plane(&self, plane: usize) -> Entries<'_> {
+        &self.entries[self.planes[plane]..self.planes[plane + 1]]
+    }
+
+    /// Smallest and largest tile along the grid rows.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn tile_rows(&self) -> [i32; 2] {
+        let rows = self.entries.par_iter().map(|(key, _)| [key.tile[0]; 2]);
+        rows.reduce(
+            || [i32::MAX, i32::MIN],
+            |a, b| [a[0].min(b[0]), a[1].max(b[1])],
+        )
     }
 }
 

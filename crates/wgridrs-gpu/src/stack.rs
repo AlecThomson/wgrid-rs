@@ -1,0 +1,456 @@
+//! The w-planes of one transform, which share a grid.
+
+use cubecl::prelude::*;
+use cubecl::server::Handle;
+use num_complex::Complex;
+
+use crate::device::{Device, Error, Real, UNITS, to_u32};
+use crate::fft::{Fft, ImageBuffers};
+use crate::sampling::{Coefficients, Samples};
+
+/// Direction of a transform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Direction {
+    /// Gridding, with a positive sign in the exponent.
+    ToImage,
+    /// Degridding, with a negative sign.
+    ToGrid,
+}
+
+/// Consecutive cells along a periodic axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    /// Index of the first cell, below the size of the axis.
+    pub first: usize,
+    /// Number of cells, up to the size of the axis.
+    pub count: usize,
+}
+
+/// Dimensions of the grid and the image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shape {
+    /// Number of rows and columns. A tile and the kernel have to fit in either direction.
+    pub cells: [usize; 2],
+    /// Rows that hold visibilities.
+    pub occupied: Window,
+    /// Rows and columns of the transform that belong to the image. Pixels are stored in this order.
+    pub image: [Window; 2],
+    /// Whether the image has a w-screen.
+    pub screened: bool,
+}
+
+/// Phase of the w-screen for gridding, in turns from [`Real::turns`].
+#[derive(Debug, Clone)]
+pub struct Screen<I> {
+    /// Phase of each pixel on the first plane, plus half a turn.
+    pub start: Vec<I>,
+    /// Difference of the phase from one plane to the next.
+    pub step: Vec<I>,
+}
+
+/// Visibilities on the device that share their first w-plane.
+#[derive(Debug)]
+pub struct Batch {
+    pub(crate) count: usize,
+    pub(crate) chunks: usize,
+    /// First visibility of each chunk, and the total.
+    pub(crate) starts: Handle,
+    pub(crate) origins: Handle,
+    pub(crate) positions: Handle,
+    pub(crate) values: Handle,
+}
+
+/// A grid and an image on the device.
+#[derive(Debug)]
+pub struct Stack {
+    device: Device,
+    shape: Shape,
+    coefficients: Coefficients,
+    fft: Fft,
+    grid: Handle,
+    scratch: Handle,
+    buffers: ImageBuffers,
+}
+
+impl Stack {
+    /// Checks that a device can hold a stack.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the largest buffer does not fit, or if the device lacks the precision.
+    pub fn check<T: Real>(device: &Device, cells: [usize; 2], support: usize) -> Result<(), Error> {
+        device.check::<T>(
+            cells[0] * cells[1] * 2 * size_of::<T>(),
+            Coefficients::shared_memory::<T>(support),
+        )
+    }
+
+    /// Allocates a stack.
+    ///
+    /// `polynomials` holds the coefficients of the kernel in each cell under it, by descending
+    /// order. The image is zero if absent.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the arrays do not match the shape, or if a dimension of the grid does not come from
+    /// [`crate::size_at_least`].
+    #[must_use]
+    pub fn new<T: Real>(
+        device: &Device,
+        shape: &Shape,
+        direction: Direction,
+        polynomials: &[Vec<T>],
+        screen: Option<&Screen<T::Turns>>,
+        image: Option<&[T]>,
+    ) -> Self {
+        let pixels = shape.image[0].count * shape.image[1].count;
+        assert_eq!(shape.screened, screen.is_some(), "presence of a screen");
+        let cells = shape.cells[0] * shape.cells[1];
+        let grid = device.client.empty(cells * 2 * size_of::<T>());
+        let scratch = device.client.empty(cells * 2 * size_of::<T>());
+        let upload = |turns: &[T::Turns]| {
+            assert_eq!(turns.len(), pixels, "size of the screen");
+            device.upload(turns)
+        };
+        let screen = screen.map_or_else(
+            || std::array::from_fn(|_| device.client.empty(size_of::<T::Turns>())),
+            |screen| [upload(&screen.start), upload(&screen.step)],
+        );
+        let image = image.map_or_else(
+            || {
+                let buffer = device.client.empty(pixels * size_of::<T>());
+                clear::<T>(device, &buffer, 0, pixels);
+                buffer
+            },
+            |image| {
+                assert_eq!(image.len(), pixels, "size of the image");
+                device.upload(image)
+            },
+        );
+        let stack = Self {
+            device: device.clone(),
+            shape: *shape,
+            coefficients: Coefficients::new(device, polynomials, shape.screened),
+            fft: Fft::new::<T>(device, shape, direction),
+            grid,
+            scratch,
+            buffers: ImageBuffers { image, screen },
+        };
+        if direction == Direction::ToImage {
+            stack.clear_grid::<T>();
+        }
+        stack
+    }
+
+    /// Replaces the phase of the w-screen on the plane that counts as the first.
+    pub fn set_screen_start<T: Real>(&mut self, start: &[T::Turns]) {
+        self.buffers.screen[0] = self.device.upload(start);
+    }
+
+    /// Copies visibilities to the device.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there are no visibilities, or the arrays have different lengths.
+    #[must_use]
+    pub fn upload<T: Real>(&self, samples: &Samples<'_, T>) -> Batch {
+        let count = samples.positions.len();
+        assert!(count > 0 && !samples.chunks.is_empty(), "visibilities");
+        let chunks = samples.chunks;
+        let starts: Vec<u32> = (chunks.iter().map(|chunk| chunk.start))
+            .chain([to_u32(count)])
+            .collect();
+        let origins: Vec<[u32; 2]> = chunks.iter().map(|chunk| chunk.origin).collect();
+        let values = samples.values.map_or_else(
+            || {
+                let buffer = self.device.client.empty(count * 2 * size_of::<T>());
+                clear::<T>(&self.device, &buffer, 0, 2 * count);
+                buffer
+            },
+            |values| {
+                assert_eq!(values.len(), count, "number of values");
+                self.device.upload(values)
+            },
+        );
+        Batch {
+            count,
+            chunks: chunks.len(),
+            starts: self.device.upload(&starts),
+            origins: self.device.upload(&origins),
+            positions: self.device.upload(samples.positions),
+            values,
+        }
+    }
+
+    /// Adds visibilities to the grid. `depth` counts the planes from the first of the batch.
+    pub fn grid<T: Real>(&self, batch: &Batch, depth: usize) {
+        self.coefficients
+            .grid::<T>(&self.device, &self.shape, batch, depth, &self.grid);
+    }
+
+    /// Adds what the visibilities read from the grid to their values.
+    pub fn degrid<T: Real>(&self, batch: &Batch, depth: usize) {
+        self.coefficients
+            .degrid::<T>(&self.device, &self.shape, batch, depth, &self.grid);
+    }
+
+    /// Transforms between the grid and the image, in the direction of the stack.
+    ///
+    /// `plane` counts from the one that the screen starts on. To the image, this adds the transform
+    /// and clears the grid. To the grid, it overwrites the occupied rows.
+    pub fn transform<T: Real>(&self, plane: usize) {
+        self.fft.run::<T>(
+            &self.device,
+            [&self.grid, &self.scratch],
+            &self.buffers,
+            plane,
+        );
+        if self.fft.direction() == Direction::ToImage {
+            self.clear_grid::<T>();
+        }
+    }
+
+    /// Copies the image to the host.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the device has failed.
+    #[must_use]
+    pub fn image<T: Real>(self) -> Vec<T> {
+        self.device.download(self.buffers.image)
+    }
+
+    /// Copies the values of visibilities to the host.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the device has failed.
+    #[must_use]
+    pub fn values<T: Real>(&self, batch: Batch) -> Vec<Complex<T>> {
+        self.device.download(batch.values)
+    }
+
+    /// Sets the occupied rows of the grid to zero.
+    fn clear_grid<T: Real>(&self) {
+        let [rows, columns] = self.shape.cells;
+        let Window { first, count } = self.shape.occupied;
+        let before_end = count.min(rows - first);
+        for (first, count) in [(first, before_end), (0, count - before_end)] {
+            if count > 0 {
+                clear::<T>(
+                    &self.device,
+                    &self.grid,
+                    2 * first * columns,
+                    2 * count * columns,
+                );
+            }
+        }
+    }
+}
+
+/// Sets part of a buffer to zero.
+fn clear<T: Real>(device: &Device, buffer: &Handle, first: usize, count: usize) {
+    // More than one element per unit, to stay within the number of workgroups.
+    let groups = count.div_ceil(UNITS * RUN);
+    // SAFETY: The kernel stays below `first + count`, which is within the buffer.
+    unsafe {
+        fill::launch_unchecked::<T>(
+            &device.client,
+            crate::device::workgroups(groups),
+            CubeDim::new_1d(to_u32(UNITS)),
+            BufferArg::from_raw_parts(buffer.clone(), first + count),
+            first,
+            first + count,
+        );
+    }
+}
+
+/// Number of elements that a unit sets to zero.
+const RUN: usize = 16;
+
+#[cube(launch_unchecked)]
+fn fill<F: Float>(buffer: &mut [F], first: usize, end: usize) {
+    let group = CUBE_POS_Y as usize * CUBE_COUNT_X as usize + CUBE_POS_X as usize;
+    let start = first + group * UNITS * RUN + UNIT_POS as usize;
+    #[unroll]
+    for i in 0..RUN {
+        let index = start + i * UNITS;
+        if index < end {
+            buffer[index] = F::new(0.0_f32);
+        }
+    }
+}
+
+#[cfg(all(
+    test,
+    any(
+        feature = "cuda",
+        feature = "hip",
+        feature = "metal",
+        feature = "vulkan"
+    )
+))]
+mod tests {
+    use num_complex::Complex;
+    use rustfft::FftPlanner;
+
+    use super::{Direction, Screen, Shape, Stack, Window};
+    use crate::{Device, Real};
+
+    const SHAPE: Shape = Shape {
+        cells: [154, 104],
+        occupied: Window {
+            first: 120,
+            count: 60,
+        },
+        image: [
+            Window {
+                first: 104,
+                count: 100,
+            },
+            Window {
+                first: 74,
+                count: 60,
+            },
+        ],
+        screened: true,
+    };
+
+    /// Numbers that look random, in `[−1/2, 1/2)`.
+    fn numbers(count: usize, seed: f64) -> Vec<f64> {
+        (0..count)
+            .map(|i| ((i as f64 + seed) * 0.618_033_988_75 + (i * i) as f64 * 0.37).fract() - 0.5)
+            .collect()
+    }
+
+    /// The two-dimensional transform without shortcuts.
+    fn transform(grid: &mut [Complex<f64>], [rows, columns]: [usize; 2], direction: Direction) {
+        let mut planner = FftPlanner::new();
+        let mut plan = |size| match direction {
+            Direction::ToImage => planner.plan_fft_inverse(size),
+            Direction::ToGrid => planner.plan_fft_forward(size),
+        };
+        plan(columns).process(grid);
+        let mut transposed: Vec<_> = (0..columns)
+            .flat_map(|column| (0..rows).map(move |row| (row, column)))
+            .map(|(row, column)| grid[row * columns + column])
+            .collect();
+        plan(rows).process(&mut transposed);
+        for (i, value) in grid.iter_mut().enumerate() {
+            *value = transposed[i % columns * rows + i / columns];
+        }
+    }
+
+    /// Cell of a row and column within two windows.
+    fn cell(shape: &Shape, windows: [Window; 2], position: [usize; 2]) -> usize {
+        let [row, column] =
+            std::array::from_fn(|i| (windows[i].first + position[i]) % shape.cells[i]);
+        row * shape.cells[1] + column
+    }
+
+    fn positions([rows, columns]: [usize; 2]) -> impl Iterator<Item = [usize; 2]> {
+        (0..rows).flat_map(move |row| (0..columns).map(move |column| [row, column]))
+    }
+
+    fn check_transforms<T: Real + rustfft::FftNum>(tolerance: f64) {
+        let device = Device::open(0).expect("a GPU");
+        let widen = |x: T| rustfft::num_traits::ToPrimitive::to_f64(&x).expect("a number");
+        let whole = [
+            SHAPE.occupied,
+            Window {
+                first: 0,
+                count: SHAPE.cells[1],
+            },
+        ];
+        let plane = 3;
+        let pixels = SHAPE.image[0].count * SHAPE.image[1].count;
+        for screened in [false, true] {
+            let shape = Shape { screened, ..SHAPE };
+            let (start, step) = (numbers(pixels, 0.3), numbers(pixels, 0.7));
+            let phasors: Vec<_> = (start.iter().zip(&step))
+                .map(|(start, step)| {
+                    let turns = if screened {
+                        start + plane as f64 * step
+                    } else {
+                        0.0
+                    };
+                    Complex::from_polar(1.0, std::f64::consts::TAU * turns)
+                })
+                .collect();
+            let screen = screened.then(|| Screen {
+                start: start.iter().map(|x| T::turns(x + 0.5)).collect(),
+                step: step.iter().map(|&x| T::turns(x)).collect(),
+            });
+            let polynomials = vec![vec![T::narrow(1.0); 8]; 4];
+
+            let mut expected = vec![Complex::ZERO; shape.cells[0] * shape.cells[1]];
+            let values = numbers(2 * expected.len(), 0.1);
+            for position in positions(whole.map(|window| window.count)) {
+                let cell = cell(&shape, whole, position);
+                expected[cell] = Complex::new(values[2 * cell], values[2 * cell + 1]);
+            }
+            let grid: Vec<Complex<T>> = (expected.iter())
+                .map(|z| Complex::new(T::narrow(z.re), T::narrow(z.im)))
+                .collect();
+            let mut stack = Stack::new::<T>(
+                &device,
+                &shape,
+                Direction::ToImage,
+                &polynomials,
+                screen.as_ref(),
+                None,
+            );
+            stack.grid = device.upload(&grid);
+            stack.transform::<T>(plane);
+            let cleared: Vec<T> = device.download(stack.grid.clone());
+            transform(&mut expected, shape.cells, Direction::ToImage);
+            let actual = stack.image::<T>();
+            let scale = (expected.len() as f64).sqrt();
+            for (pixel, position) in positions(shape.image.map(|w| w.count)).enumerate() {
+                let value = expected[cell(&shape, shape.image, position)] * phasors[pixel];
+                let error = (widen(actual[pixel]) - value.re).abs() / scale;
+                assert!(error < tolerance, "pixel {position:?}: {error:e}");
+            }
+            for row in 0..shape.occupied.count {
+                let start = 2 * cell(&shape, whole, [row, 0]);
+                let zero = T::narrow(0.0);
+                assert!((cleared[start..start + 2 * shape.cells[1]].iter()).all(|&x| x == zero));
+            }
+
+            let image: Vec<T> = numbers(pixels, 0.2).into_iter().map(T::narrow).collect();
+            let stack = Stack::new::<T>(
+                &device,
+                &shape,
+                Direction::ToGrid,
+                &polynomials,
+                screen.as_ref(),
+                Some(&image),
+            );
+            stack.transform::<T>(plane);
+            let actual: Vec<Complex<T>> = device.download(stack.grid);
+            let mut expected = vec![Complex::ZERO; shape.cells[0] * shape.cells[1]];
+            for (pixel, position) in positions(shape.image.map(|w| w.count)).enumerate() {
+                expected[cell(&shape, shape.image, position)] =
+                    phasors[pixel].conj() * widen(image[pixel]);
+            }
+            transform(&mut expected, shape.cells, Direction::ToGrid);
+            for position in positions(whole.map(|window| window.count)) {
+                let cell = cell(&shape, whole, position);
+                let value = Complex::new(widen(actual[cell].re), widen(actual[cell].im));
+                let error = (value - expected[cell]).norm() / scale;
+                assert!(error < tolerance, "cell {position:?}: {error:e}");
+            }
+        }
+    }
+
+    #[test]
+    fn transforms_match_rustfft_in_single_precision() {
+        check_transforms::<f32>(1e-6);
+    }
+
+    #[test]
+    #[cfg_attr(feature = "metal", ignore = "needs double precision")]
+    fn transforms_match_rustfft_in_double_precision() {
+        check_transforms::<f64>(1e-14);
+    }
+}

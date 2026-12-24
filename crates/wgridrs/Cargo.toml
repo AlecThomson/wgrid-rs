@@ -8,13 +8,22 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+bytemuck = { workspace = true, optional = true }
 fearless_simd.workspace = true
 num-complex.workspace = true
 rayon.workspace = true
 rustfft.workspace = true
 thiserror.workspace = true
+wgridrs-gpu = { workspace = true, optional = true }
 
 [features]
+# Kinds of GPUs to support. The drivers and libraries are loaded at run time.
+cuda = ["gpu", "wgridrs-gpu/cuda"]
+hip = ["gpu", "wgridrs-gpu/hip"]
+metal = ["gpu", "wgridrs-gpu/metal"]
+vulkan = ["gpu", "wgridrs-gpu/vulkan"]
+# Any of the above.
+gpu = ["dep:bytemuck", "dep:wgridrs-gpu", "num-complex/bytemuck"]
 # Tests the design for w-towers and A-terms. Not part of the interface, and never to be released.
 subgrid-prototype = []
 

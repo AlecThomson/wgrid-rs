@@ -28,7 +28,8 @@ of the wgridder in [ducc](https://gitlab.mpcdf.mpg.de/mtr/ducc)
 ([Arras et al. 2021](https://arxiv.org/abs/2010.10122),
 [Ye et al. 2021](https://arxiv.org/abs/2101.11172)).
 
-The CPU gridder works, from Rust, C, C++ and Python. A GPU backend is still to come.
+The CPU gridder works, from Rust, C, C++ and Python. The GPU backend is new. It is only available from
+Rust so far, and has not been tuned.
 The interface may change until the first release. See the [design] for the plan.
 
 ```python
@@ -51,6 +52,7 @@ predicted = wgridrs.degrid(plan, model)
 | Crate | Purpose |
 |---|---|
 | `wgridrs` | The library |
+| `wgridrs-gpu` | Kernels for GPUs, which `wgridrs` uses |
 | `wgridrs-c` | C and C++ interface |
 | `wgridrs-python` | Python package |
 | `wgridrs-testkit` | Direct sums, with and without A-terms, and simulated observations |
@@ -67,6 +69,13 @@ git submodule update --init
 
 ```bash
 cargo test --workspace
+```
+
+To test the gridder on the first GPU, choose its kind: `cuda`, `hip`, `metal` or `vulkan`. Without a
+GPU, install Mesa's Vulkan drivers, which include one that runs on the CPU:
+
+```bash
+cargo test --package wgridrs --package wgridrs-gpu --package wgridrs-testkit --features wgridrs-testkit/vulkan
 ```
 
 The tests of the C and C++ interface run separately:
@@ -95,7 +104,13 @@ The benchmarks compare against ducc, which must be compiled for the host CPU to 
 RUSTFLAGS="-C target-cpu=native" cargo bench
 ```
 
-The gridder itself selects its instructions at run time and needs no such flag.
+The gridder itself selects its instructions at run time and needs no such flag. To compare a GPU with
+ducc on the CPU, add its kind. ducc takes the number of threads from `DUCC0_NUM_THREADS` or
+`OMP_NUM_THREADS`, which clusters often set to 1:
+
+```bash
+DUCC0_NUM_THREADS=0 RUSTFLAGS="-C target-cpu=native" cargo bench --package wgridrs-testkit --bench gridder --features cuda
+```
 
 ## Licence
 

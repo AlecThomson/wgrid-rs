@@ -20,6 +20,7 @@ use rustfft::{Fft, FftDirection, FftPlanner};
 use super::tile::{STRIDE, Sample, edge, slot_len};
 use super::transform::Transform;
 use super::{Engine, kernels, transposed};
+use crate::correct::correct;
 use crate::cost::smooth_at_least;
 use crate::index::{Key, Span, TILE, tile_origin};
 use crate::layout::{Axis, Layout, WPlanes};
@@ -100,14 +101,18 @@ impl<'p, T: Real> SubgridPlan<'p, T> {
     where
         F: Fn(usize, usize, [f64; 2]) -> Matrix<f64> + Sync,
     {
-        let Some(engine) = plan.engine() else {
+        let Some(engine) = plan.cpu_engine() else {
             return Ok(None);
         };
-        assert_eq!(a_terms.rows.len(), engine.baselines.rows(), "A-term rows");
+        assert_eq!(
+            a_terms.rows.len(),
+            engine.visibilities.baselines.rows(),
+            "A-term rows"
+        );
         let layout = engine.layout;
         let planes = height + engine.depth - 1;
         let half_height = 0.5 * (planes - 1) as f64;
-        let mut towers = layout.clone();
+        let mut towers = *layout;
         towers.w_planes = layout.w_planes.map(|fine| WPlanes {
             first: fine.position(0) + half_height * fine.step,
             step: height as f64 * fine.step,
@@ -196,13 +201,17 @@ impl<'p, T: Real> SubgridPlan<'p, T> {
         height: usize,
     ) -> Vec<(Block, (Key, Span))> {
         let mut entries: Vec<_> = (0..engine.layout.plane_count())
-            .flat_map(|plane| engine.index.blocks(plane))
+            .flat_map(|plane| engine.index.plane(plane).chunk_by(|a, b| a.0 == b.0))
             .flatten()
             .map(|&(key, span)| {
                 let row = span.row as usize;
                 let mut a_terms = rows[row];
                 // The conjugate transpose of a visibility belongs to the reversed baseline.
-                if engine.layout.frame(engine.baselines.uvw(row)).conjugate {
+                if engine
+                    .layout
+                    .frame(engine.visibilities.baselines.uvw(row))
+                    .conjugate
+                {
                     a_terms.stations.reverse();
                 }
                 let block = Block {
@@ -270,9 +279,10 @@ impl<'p, T: Real> SubgridPlan<'p, T> {
             self.correct(&mut image);
             image
         });
-        let count = self.engine.baselines.visibilities();
+        let count = self.engine.visibilities.baselines.visibilities();
         let mut visibilities = [(); 4].map(|()| vec![Complex::ZERO; count]);
-        let sinks = (visibilities.each_mut()).map(|v| Chunks::new(v, super::OUTPUT_CHUNK));
+        let sinks =
+            (visibilities.each_mut()).map(|v| Chunks::new(v, crate::visibilities::OUTPUT_CHUNK));
         let mut grids = [(); 4].map(|()| vec![Complex::ZERO; rows.cells * columns.cells]);
         for tower in self.entries.chunk_by(|a, b| a.0.tower == b.0.tower) {
             let occupied = vec![true; rows.cells];
@@ -354,7 +364,7 @@ impl<'p, T: Real> SubgridPlan<'p, T> {
     ///
     /// The engine conjugates the visibilities of reversed baselines. This transposes them.
     fn source_element(&self, element: usize, span: &Span) -> usize {
-        let uvw = self.engine.baselines.uvw(span.row as usize);
+        let uvw = self.engine.visibilities.baselines.uvw(span.row as usize);
         if self.engine.layout.frame(uvw).conjugate {
             [0, 2, 1, 3][element]
         } else {
@@ -508,7 +518,7 @@ impl<'p, T: Real> SubgridPlan<'p, T> {
     /// Undoes the kernel and the taper.
     fn correct(&self, image: &mut [T]) {
         let Layout { rows, columns, .. } = &self.towers;
-        self.engine.correct(image);
+        correct(self.engine.layout, self.engine.kernel, image);
         image
             .par_chunks_exact_mut(rows.pixels)
             .enumerate()

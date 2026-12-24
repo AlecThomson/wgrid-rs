@@ -69,6 +69,15 @@ Making a plan sorts the visibilities. The plan can then grid and degrid any numb
 several threads. Keep it for as long as the coordinates, weights and mask stay the same, for example
 over all major cycles of a deconvolution.
 
+## GPUs
+
+By default, everything runs on the CPU. The Rust crate can use a GPU instead, to the same accuracy.
+Choose the device in the options. The other languages will follow.
+
+Visibilities and images are copied to and from the GPU, so results are the same arrays as on the CPU.
+The CPU still finds the place of every visibility. A plan fails if the GPU is missing, lacks the
+precision, or is too small for the grid. If it fails later, `grid` and `degrid` panic.
+
 ## Memory
 
 The largest arrays are usually complex grids, larger than the image by the oversampling factor in each

@@ -10,8 +10,10 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
+bytemuck = { version = "1.25", features = ["extern_crate_alloc"] }
 cc = { version = "1.15", features = ["parallel"] }
 criterion = "0.8"
+cubecl = { version = "0.11.4", default-features = false, features = ["std"] }
 ducc = { path = "crates/ducc" }
 fastrand = "2.5"
 fearless_simd = "1.4"
@@ -22,6 +24,7 @@ rustfft = "6.4"
 ska-sdp-func = { path = "crates/ska-sdp-func" }
 thiserror = "2.0"
 wgridrs = { path = "crates/wgridrs" }
+wgridrs-gpu = { path = "crates/wgridrs-gpu" }
 
 [workspace.lints.rust]
 missing_docs = "deny"

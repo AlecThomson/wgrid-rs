@@ -1,13 +1,15 @@
 //! Memory needed by plans and transforms.
 
+#[cfg(feature = "gpu")]
+use crate::gpu;
 use crate::index::Index;
 use crate::layout::MAX_CELLS;
-use crate::{Error, Image, Options, Real, WTerm, cost, cpu, kernel};
+use crate::{Device, Error, Image, Options, Real, WTerm, cost, cpu, kernel};
 
 /// Upper bounds to the memory needed for a problem, in bytes.
 ///
 /// They cover a plan and one transform at a time, but not the arrays that the caller provides or
-/// receives.
+/// receives, nor the memory of a GPU.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Memory {
     /// Memory that does not depend on the number of visibilities.
@@ -37,12 +39,24 @@ pub fn memory<T: Real>(image: &Image, options: &Options<'_, T>) -> Result<Memory
     };
     for kernel in &kernels {
         let depth = depth(kernel.support);
-        let cells = cost::grid_size(image.size, kernel);
+        let cells = cost::grid_size(image.size, kernel, options.device);
         if cells.iter().any(|&cells| cells as f64 > MAX_CELLS) {
             return Err(Error::TooLarge("grid cells"));
         }
-        let fixed = cpu::fixed_memory::<T>(image.size, cells, kernel.support, depth);
-        let per_visibility = Index::PER_VISIBILITY + cpu::per_visibility::<T>(depth);
+        let (fixed, per_visibility) = match options.device {
+            Device::Cpu => (
+                cpu::fixed_memory::<T>(image.size, cells, kernel.support, depth),
+                cpu::per_visibility::<T>(depth),
+            ),
+            #[cfg(feature = "gpu")]
+            Device::Gpu(_) => (
+                gpu::fixed_memory::<T>(image.size),
+                gpu::per_visibility::<T>(),
+            ),
+            #[cfg(not(feature = "gpu"))]
+            Device::Gpu(index) => return Err(Error::NoDevice(index)),
+        };
+        let per_visibility = Index::PER_VISIBILITY + per_visibility;
         memory.fixed = memory.fixed.max(fixed);
         memory.per_visibility = memory.per_visibility.max(per_visibility);
     }

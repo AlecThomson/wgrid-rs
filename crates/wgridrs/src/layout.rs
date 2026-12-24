@@ -137,7 +137,7 @@ impl Curvature {
 }
 
 /// Everything that maps the problem to the uv-grid.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Layout {
     /// The axis that varies slowly on the grid and fast in the image.
     pub(crate) rows: Axis,
@@ -217,6 +217,16 @@ impl Layout {
             w_planes,
             divide_by_n,
             support,
+        }
+    }
+
+    /// The layout with the roles of rows and columns exchanged.
+    #[cfg(feature = "gpu")]
+    pub(crate) const fn swapped(&self) -> Self {
+        Self {
+            rows: self.columns,
+            columns: self.rows,
+            ..*self
         }
     }
 

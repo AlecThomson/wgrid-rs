@@ -20,8 +20,17 @@ pub struct Error(String);
 pub struct Ducc {
     /// Requested relative accuracy.
     pub epsilon: f64,
-    /// Number of threads, or zero to use all of them.
+    /// Number of threads, up to [`max_threads`], or zero for that many.
     pub threads: usize,
+}
+
+/// Largest number of threads that ducc uses.
+///
+/// The environment variables `DUCC0_NUM_THREADS` and `OMP_NUM_THREADS` limit it, in this order.
+#[must_use]
+pub fn max_threads() -> usize {
+    // SAFETY: the function has no arguments and only reads ducc's own state.
+    unsafe { ducc_threads() }
 }
 
 impl Ducc {
@@ -194,6 +203,7 @@ macro_rules! declare {
     ($($name:ident: $input:ty => $output:ty;)*) => {
         // SAFETY: the signatures match the definitions in `shim.cc`.
         unsafe extern "C" {
+            fn ducc_threads() -> usize;
             $(fn $name(
                 problem: *const Problem,
                 input: *const $input,

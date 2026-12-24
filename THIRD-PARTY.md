@@ -35,5 +35,9 @@ Only the tests link to it. `wgridrs` contains no code from it.
 Cargo downloads these, so their code and licence texts are not part of this repository.
 `deny.toml` lists the permitted licences, and CI checks every dependency against it.
 
+With the feature `cuda` or `hip`, the build also downloads a compiled LLVM, under Apache-2.0 with the
+LLVM exception, and links it. The default build and the Python wheels contain neither this nor any
+other GPU code.
+
 Binary releases do contain them and Rust's standard library, and must ship with their licence texts.
 `about.hbs` is the template for these. `cd.yml` adds the result to the Python wheels.

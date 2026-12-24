@@ -29,12 +29,33 @@ mod internal {
     use rustfft::num_traits::{ConstZero, NumAssign};
 
     use super::FftNum;
+
+    /// The same type for GPUs.
+    ///
+    /// It is not a bound of [`Internal`], because its methods would then be those of the public
+    /// [`Real`](super::Real), and clash with those of other traits.
+    #[cfg(feature = "gpu")]
+    pub trait Gpu: bytemuck::Pod {
+        type Number: wgridrs_gpu::Real;
+    }
+
+    #[cfg(feature = "gpu")]
+    impl<T: wgridrs_gpu::Real> Gpu for T {
+        type Number = Self;
+    }
+
+    #[cfg(not(feature = "gpu"))]
+    pub trait Gpu {}
+
+    #[cfg(not(feature = "gpu"))]
+    impl<T> Gpu for T {}
+
     use crate::kernel::Parameters;
     use crate::kernel::table;
     use crate::phasor;
 
     /// What the gridder needs to know about a precision.
-    pub trait Internal: FftNum + NumAssign + ConstZero + SimdFloatElement {
+    pub trait Internal: FftNum + NumAssign + ConstZero + SimdFloatElement + Gpu {
         /// The widest vector of this type on an instruction set.
         type Vector<S: Simd>: SimdFloat<S, Element = Self>;
 
