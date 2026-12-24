@@ -46,7 +46,7 @@ ways to cover several vendors. Whatever is chosen has to provide:
 
 NVIDIA and AMD come first, and Apple would be welcome. The
 [GPU benchmark](https://github.com/AlecThomson/wgrid-rs/tree/main/benchmarks/gpu) compares CubeCL
-with the libraries of the vendors.
+with the libraries of the vendors. For now, only NVIDIA and Apple GPUs are at hand for tests.
 
 The fallback is CUDA alone, through `cudarc` and with kernels in CUDA C.
 

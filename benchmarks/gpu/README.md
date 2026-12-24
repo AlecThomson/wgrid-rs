@@ -33,7 +33,8 @@ On AMD, with ROCm and hipFFT:
 RUSTFLAGS="-C target-cpu=native" cargo run --release --locked --features hip | tee hip.md
 ```
 
-On a Mac:
+On a Mac with Apple silicon, macOS 15 or later and the Xcode command line tools. Its GPU only has
+single precision:
 
 ```bash
 RUSTFLAGS="-C target-cpu=native" cargo run --release --locked --features metal | tee metal.md
