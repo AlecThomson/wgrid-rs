@@ -1,0 +1,110 @@
+# To release, set the version in Cargo.toml, and publish a GitHub release whose tag is `v` and this version.
+name: CD
+
+on:
+  release:
+    types: [published]
+  # Builds the packages without publishing them.
+  pull_request:
+    paths:
+      - .github/workflows/cd.yml
+      - about.*
+      - Cargo.*
+      - crates/wgridrs-python/Cargo.toml
+      - crates/wgridrs-python/pyproject.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  licences:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the tag is the version
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: test "$TAG" = "v$(cargo metadata --no-deps --format-version 1 | jq --raw-output '.packages[] | select(.name == "wgridrs-python").version')"
+      - run: cargo install cargo-about --version 0.9.3 --locked --features cli
+      - run: cargo about generate --locked --fail --manifest-path crates/wgridrs-python/Cargo.toml --output-file LICENSE-DEPENDENCIES.md about.hbs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: licences
+          path: LICENSE-DEPENDENCIES.md
+          if-no-files-found: error
+
+  wheels:
+    needs: licences
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The tests include those of ducc.
+          submodules: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: licences
+          path: crates/wgridrs-python
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          args: --release --locked --out dist --manifest-path crates/wgridrs-python/Cargo.toml
+          manylinux: auto
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Test the wheel
+        run: uv run --isolated --no-project --with dist/*.whl --with pytest --with pytest-xdist pytest --numprocesses auto crates/wgridrs-python/tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.runner }}
+          path: dist
+          if-no-files-found: error
+
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: sdist
+          args: --out dist --manifest-path crates/wgridrs-python/Cargo.toml
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Build and import it
+        run: uv run --isolated --no-project --with dist/*.tar.gz python -c "import wgridrs"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-source
+          path: dist
+          if-no-files-found: error
+
+  pypi:
+    if: github.event_name == 'release'
+    needs: [wheels, source]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/wgridrs
+    permissions:
+      # Identifies this workflow to PyPI, in place of a password.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
