@@ -50,6 +50,9 @@ const SMALL: Case = Case {
 /// Largest grid in bytes. The host holds three copies of it.
 const LARGEST: usize = 3 << 30;
 
+/// Relative error beyond which a result is wrong, rather than rounded.
+const TOLERANCE: f64 = 1e-4;
+
 fn main() -> Outcome<()> {
     let case = match std::env::args().nth(1).as_deref() {
         None => FULL,
@@ -108,12 +111,8 @@ fn transforms<F: Real>(client: &Client, size: usize) {
     let name = client.name();
     let vendor = vendor::library(name).map(|library| {
         vendor::transform::<F>(library, &input, size).and_then(|result| {
-            let error = fft::error(&input, &result.output, size);
-            if error < 1e-5 {
-                Ok(result.seconds)
-            } else {
-                Err(format!("wrong result from {library}, error {error:.1e}").into())
-            }
+            check(fft::error(&input, &result.output, size))?;
+            Ok(result.seconds)
         })
     });
     print!("| {size} | {} | ", F::NAME);
@@ -139,8 +138,26 @@ fn transform<F: Real>(client: &Client, input: &[[F; 2]], size: usize) -> Outcome
     let scratch = client.empty(size_of_val(input));
     fft.run::<F>(client, &grid, &scratch);
     let error = fft::error(input, &download(client, grid.clone())?, size);
+    check(error)?;
     let seconds = time(client, &[&grid], || fft.run::<F>(client, &grid, &scratch))?;
     Ok((seconds, error))
+}
+
+/// Real part of the inner product.
+fn product(a: &[Complex<f32>], b: &[Complex<f32>]) -> f64 {
+    let terms = a.iter().zip(b);
+    terms
+        .map(|(a, b)| f64::from(a.re) * f64::from(b.re) + f64::from(a.im) * f64::from(b.im))
+        .sum()
+}
+
+/// Fails if a result is wrong, which includes numbers that are not finite.
+fn check(error: f64) -> Outcome<()> {
+    if error < TOLERANCE {
+        Ok(())
+    } else {
+        Err(format!("wrong result, error {error:.0e}").into())
+    }
 }
 
 fn one_line(error: &dyn Error) -> String {
@@ -250,6 +267,15 @@ impl Problem {
         let source = upload(client, &visibilities);
         let target = client.empty(size_of_val(&visibilities[..]));
         let grid = upload(client, &vec![Complex::<f32>::default(); cells]);
+        let samples = Samples::new(client, &positions, self.size, 1024);
+        samples.grid::<f32>(client, &source, &grid);
+        samples.degrid::<f32>(client, &grid, &target);
+        // Degridding is the adjoint of gridding, so both products are the power of the grid.
+        let gridded: Vec<Complex<f32>> = download(client, grid.clone())?;
+        let power = product(&gridded, &gridded);
+        let degridded: Vec<Complex<f32>> = download(client, target.clone())?;
+        let error = (product(&visibilities, &degridded) / power - 1.0).abs();
+        check(error)?;
         let mut best = [f64::INFINITY; 2];
         for chunk in [256, 1024, 4096] {
             let samples = Samples::new(client, &positions, self.size, chunk);
@@ -394,11 +420,9 @@ mod tests {
             assert!(error < 1e-5, "gridding: {error:e}");
 
             // Degridding is the adjoint, so both products are the power of the grid.
-            let power: f64 = gridded.iter().map(Complex::norm_sqr).sum();
-            let product: f64 = (visibilities.iter().zip(&target))
-                .map(|(a, b)| f64::from(a.re * b.re + a.im * b.im))
-                .sum();
-            assert!((product / power - 1.0).abs() < 1e-5, "{product} {power}");
+            let power = product(&grid, &grid);
+            let error = product(&visibilities, &target) / power - 1.0;
+            assert!(error.abs() < 1e-5, "degridding: {error:e}");
         }
     }
 }

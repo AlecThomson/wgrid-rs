@@ -366,7 +366,7 @@ pub(crate) fn error<F: Real>(input: &[[F; 2]], output: &[[F; 2]], size: usize) -
         .map(|i| (-TAU * i as f64 / size as f64).sin_cos())
         .collect();
     let power: f64 = input.iter().flatten().map(|x| x.widen().powi(2)).sum();
-    let mut worst = 0.0_f64;
+    let mut difference = 0.0;
     for (u, v) in [
         (1, 0),
         (0, 1),
@@ -383,7 +383,7 @@ pub(crate) fn error<F: Real>(input: &[[F; 2]], output: &[[F; 2]], size: usize) -
             }
         }
         let [x, y] = output[u * size + v].map(F::widen);
-        worst = worst.max((x - re).hypot(y - im));
+        difference += (x - re).powi(2) + (y - im).powi(2);
     }
-    worst / power.sqrt()
+    (difference / power).sqrt()
 }

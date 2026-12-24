@@ -50,6 +50,10 @@ places. Without them, their column gives the reason. On a machine with several G
 The estimate is `planes × transform + 8 × gridding`, as every visibility falls on 8 planes. A backend
 also has to sort, copy and correct the image, but need not transform empty rows and columns.
 
+Every result is checked, and a wrong one gets an error in place of a time. CI runs the benchmark on a
+Mac when it changes, with the tables in the summary of the workflow run. Those Macs are virtual
+machines of different speed, so compare within a run only.
+
 The transform has not been tuned. Each axis takes two passes over the memory, as in the libraries of
 the vendors, so their ratio shows what the generated code and our design cost.
 
