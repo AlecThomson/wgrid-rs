@@ -68,58 +68,70 @@ destroyed.
 Functions in C++ take pointers, or any contiguous container, whose size they check. For example, with
 `std::span` to use a part of an array:
 
-```cpp
-wgridrs::grid(plan, std::span(visibilities).first(plan.visibilities), image);
+```{literalinclude} ../crates/wgridrs-c/tests/guide.cpp
+:language: c++
+:start-after: Begin span
+:end-before: End span
+:dedent:
 ```
 
-Apply weights, and skip flagged visibilities. A mask is true for visibilities to use:
+Apply weights, and skip flagged visibilities. A mask is true for visibilities to use. It has to be an
+array of `bool`, which `std::vector<bool>` is not:
 
-```cpp
-options.mask = used;
-const auto plan = wgridrs::plan<float>(baselines, geometry, options, weights);
+```{literalinclude} ../crates/wgridrs-c/tests/guide.cpp
+:language: c++
+:start-after: Begin weights
+:end-before: End weights
+:dedent:
 ```
 
 Flagged visibilities can also be zero. Gridding skips them, but a mask is faster.
 
 Use double precision. The visibilities can still be in single precision:
 
-```cpp
-options.epsilon = 1e-10;
-const auto plan = wgridrs::plan<double>(baselines, geometry, options);
-std::vector<double> image(plan.pixels);
-wgridrs::grid(plan, visibilities, image);
+```{literalinclude} ../crates/wgridrs-c/tests/guide.cpp
+:language: c++
+:start-after: Begin double precision
+:end-before: End double precision
+:dedent:
 ```
 
 Compute visibilities while gridding instead of storing them, for example to apply gains. The function
 gets consecutive channels of one row at a time, from several threads at once:
 
-```cpp
-const auto read = [&](const wgridrs::Run &run, std::complex<float> *output) {
-  const std::complex<float> gain = gains[run.row];
-  for (std::size_t i = 0; i < run.count; ++i) output[i] = gain * visibilities[run.index + i];
-};
-wgridrs::grid_from(plan, read, image);
+```{literalinclude} ../crates/wgridrs-c/tests/guide.cpp
+:language: c++
+:start-after: Begin function
+:end-before: End function
+:dedent:
 ```
 
 Grid rows that differ in their channels:
 
-```cpp
-// The frequencies of all bands follow one another.
-const wgridrs::Baselines baselines(uvw, frequencies, band_of_row, band_sizes);
+```{literalinclude} ../crates/wgridrs-c/tests/guide.cpp
+:language: c++
+:start-after: Begin bands
+:end-before: End bands
+:dedent:
 ```
 
 Decide how many visibilities to process at once, given the memory available. The estimate does not
 depend on their coordinates, and is an upper bound:
 
-```cpp
-const wgridrs::Memory memory = wgridrs::memory<float>(geometry, options);
-const std::size_t count = (available - memory.fixed) / memory.per_visibility;
+```{literalinclude} ../crates/wgridrs-c/tests/guide.cpp
+:language: c++
+:start-after: Begin memory
+:end-before: End memory
+:dedent:
 ```
 
 Limit the number of threads:
 
-```cpp
-options.threads = 4;
+```{literalinclude} ../crates/wgridrs-c/tests/guide.cpp
+:language: c++
+:start-after: Begin threads
+:end-before: End threads
+:dedent:
 ```
 
 A plan or estimate that cannot be made throws `std::invalid_argument` in C++. In C,
