@@ -44,6 +44,9 @@ ways to cover several vendors. Whatever is chosen has to provide:
 - double precision, or a way to do without it for the coordinates. Apple GPUs lack it.
 - loading at run time, so that building and installing `wgridrs` needs no vendor's toolkit.
 
+NVIDIA and AMD come first, and Apple would be welcome. The
+[GPU benchmark](../benchmarks/gpu/README.md) compares CubeCL with the libraries of the vendors.
+
 The fallback is CUDA alone, through `cudarc` and with kernels in CUDA C.
 
 **Plans own their description, which may borrow its arrays.** The bindings hold plans for longer than

@@ -76,6 +76,8 @@ RUSTFLAGS="-C target-cpu=native" cargo bench
 
 The gridder itself selects its instructions at run time and needs no such flag.
 
+The [GPU benchmark](benchmarks/gpu/README.md) is a separate project.
+
 ## Licence
 
 GPL-3.0-or-later. See [THIRD-PARTY.md](THIRD-PARTY.md) for the licences of other code.
