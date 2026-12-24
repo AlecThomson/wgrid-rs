@@ -40,6 +40,8 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
+        # Fails if any command of a pipe does.
+        shell: bash
         working-directory: benchmarks/gpu
     env:
       RUSTFLAGS: -C target-cpu=native
@@ -51,4 +53,4 @@ jobs:
         with:
           workspaces: benchmarks/gpu
       - run: cargo test --locked --features metal
-      - run: cargo run --locked --features metal -- small
+      - run: cargo run --release --locked --features metal | tee -a "$GITHUB_STEP_SUMMARY"
