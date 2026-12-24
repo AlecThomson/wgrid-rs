@@ -1,6 +1,7 @@
 //! Access to devices.
 
 use std::fmt;
+use std::sync::LazyLock;
 
 use bytemuck::Pod;
 use cubecl::client::Client;
@@ -111,10 +112,14 @@ impl Device {
     ///
     /// Fails if there is no such device.
     pub fn open(index: usize) -> Result<Self, Error> {
-        let devices = cubecl::Device::enumerate_all();
-        let device = devices.into_iter().nth(index);
-        let client = device.ok_or(Error::Missing(index))?.client();
-        Ok(Self { client })
+        // Once only, because looking for devices creates and destroys a Vulkan instance, which can
+        // crash other threads that use Vulkan at the time.
+        static DEVICES: LazyLock<Vec<cubecl::Device>> =
+            LazyLock::new(cubecl::Device::enumerate_all);
+        let device = DEVICES.get(index).ok_or(Error::Missing(index))?;
+        Ok(Self {
+            client: device.client(),
+        })
     }
 
     /// Checks that the device supports a precision, and memory of a size in bytes for a buffer and
