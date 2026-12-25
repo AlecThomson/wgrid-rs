@@ -2,9 +2,13 @@
 
 [![CI](https://github.com/AlecThomson/wgrid-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AlecThomson/wgrid-rs/actions/workflows/ci.yml)
 [![Documentation](https://readthedocs.org/projects/wgrid-rs/badge/?version=latest)](https://wgrid-rs.readthedocs.io/en/latest/)
-[![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue?logo=gnu)](https://github.com/AlecThomson/wgrid-rs/blob/main/LICENSE)
 [![Rust 1.97](https://img.shields.io/badge/Rust-1.97+-b7410e?logo=rust)](https://wgrid-rs.readthedocs.io/en/latest/rust.html)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12+-3776ab?logo=python&logoColor=white)](https://wgrid-rs.readthedocs.io/en/latest/python.html)
+[![C++17](https://img.shields.io/badge/C++-17-00599c?logo=cplusplus)](https://wgrid-rs.readthedocs.io/en/latest/c.html)
+
+[![NVIDIA: planned](https://img.shields.io/badge/NVIDIA-planned-lightgrey?logo=nvidia)](https://wgrid-rs.readthedocs.io/en/latest/design.html)
+[![AMD: planned](https://img.shields.io/badge/AMD-planned-lightgrey?logo=amd)](https://wgrid-rs.readthedocs.io/en/latest/design.html)
+[![Apple: planned](https://img.shields.io/badge/Apple-planned-lightgrey?logo=apple)](https://wgrid-rs.readthedocs.io/en/latest/design.html)
 
 Gridding and degridding of radio interferometric visibilities in Rust. It follows the algorithm
 of the wgridder in [ducc](https://gitlab.mpcdf.mpg.de/mtr/ducc)
