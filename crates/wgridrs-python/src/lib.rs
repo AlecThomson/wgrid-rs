@@ -10,7 +10,7 @@ use numpy::{Element, PyArrayDyn, PyArrayMethods, PyReadonlyArrayDyn, PyReadwrite
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuilder};
-use wgridrs::{Bands, Baselines, Image, Memory, Options, Real, WTerm};
+use wgridrs::{Bands, Baselines, Device, Image, Memory, Options, Real, WTerm};
 
 /// A plan of either precision.
 #[pyclass(frozen, module = "wgridrs._core")]
@@ -105,6 +105,7 @@ fn make_plan<T: Real + Element>(
         oversampling,
         weights: weights.map(Into::into),
         mask: mask.map(Into::into),
+        device: Device::Cpu,
     };
     let pool = make_pool(threads)?;
     let plan = py

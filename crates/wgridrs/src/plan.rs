@@ -6,13 +6,16 @@ use rayon::prelude::*;
 
 use crate::baselines::{Baselines, Coordinates};
 use crate::cost::{self, Workload};
-use crate::cpu::Engine;
+use crate::device::{Backend, Device};
+#[cfg(feature = "gpu")]
+use crate::gpu;
 use crate::image::{Image, WTerm};
 use crate::index::Index;
 use crate::kernel::{self, Parameters};
 use crate::layout::{Curvature, Extent, Layout, MAX_CELLS};
 use crate::real::convert;
-use crate::{Error, Real};
+use crate::visibilities::Visibilities;
+use crate::{Error, Real, cpu};
 
 /// Accuracy and data selection of a [`Plan`].
 ///
@@ -38,6 +41,8 @@ pub struct Options<'a, T: Real> {
     pub weights: Option<Cow<'a, [T]>>,
     /// Only visibilities whose entry is true are used.
     pub mask: Option<Cow<'a, [bool]>>,
+    /// Where the transforms run. The CPU by default.
+    pub device: Device,
 }
 
 impl<T: Real> Default for Options<'_, T> {
@@ -48,6 +53,7 @@ impl<T: Real> Default for Options<'_, T> {
             oversampling: 1.1..=2.6,
             weights: None,
             mask: None,
+            device: Device::Cpu,
         }
     }
 }
@@ -68,22 +74,40 @@ pub struct Plan<'a, T: Real> {
 
 #[derive(Debug, Clone)]
 struct Work {
+    backend: Backend,
     kernel: Parameters,
     layout: Layout,
     index: Index,
 }
 
 impl<T: Real> Plan<'_, T> {
-    pub(crate) fn engine(&self) -> Option<Engine<'_, T>> {
-        self.work.as_ref().map(|work| {
-            Engine::new(
-                &self.baselines,
-                &work.layout,
-                &work.index,
-                self.weights.as_deref(),
-                &work.kernel,
-            )
-        })
+    #[cfg(feature = "subgrid-prototype")]
+    pub(crate) fn cpu_engine(&self) -> Option<cpu::Engine<'_, T>> {
+        let work = self.work.as_ref()?;
+        Some(work.cpu_engine(self.visibilities(work)))
+    }
+
+    fn visibilities<'p>(&'p self, work: &'p Work) -> Visibilities<'p, T> {
+        Visibilities {
+            baselines: &self.baselines,
+            layout: &work.layout,
+            weights: self.weights.as_deref(),
+        }
+    }
+}
+
+impl Work {
+    fn cpu_engine<'p, T: Real>(&'p self, visibilities: Visibilities<'p, T>) -> cpu::Engine<'p, T> {
+        cpu::Engine::new(visibilities, &self.index, &self.kernel)
+    }
+
+    #[cfg(feature = "gpu")]
+    const fn gpu_engine<'p, T: Real>(
+        &'p self,
+        device: &'p wgridrs_gpu::Device,
+        visibilities: Visibilities<'p, T>,
+    ) -> gpu::Engine<'p, T> {
+        gpu::Engine::new(device, visibilities, &self.index, &self.kernel)
     }
 }
 
@@ -92,7 +116,7 @@ impl<T: Real> Plan<'_, T> {
 /// # Errors
 ///
 /// Fails if the baselines, the image or the options are inconsistent or not finite, if the accuracy
-/// is out of reach, or if the problem is too large to index.
+/// is out of reach, if the problem is too large to index, or if the device is missing or unsuitable.
 pub fn plan<'a, T: Real>(
     baselines: Baselines<'a>,
     image: &Image,
@@ -107,6 +131,7 @@ pub fn plan<'a, T: Real>(
         oversampling,
         weights,
         mask,
+        device,
     } = options;
     let expected = baselines.visibilities();
     for actual in [
@@ -151,12 +176,15 @@ pub fn plan<'a, T: Real>(
         });
     }
 
+    let backend = Backend::open(device)?;
     let curvature = Curvature::new(&geometry);
-    let workload = Workload::new::<T>(&geometry, w_term, &curvature, &extent);
-    let choice = cost::cheapest(&workload, &kernels);
-    if choice.planes > MAX_CELLS || choice.cells.iter().any(|&cells| cells as f64 > MAX_CELLS) {
-        return Err(Error::TooLarge("grid cells or w-planes"));
-    }
+    let workload = Workload::new::<T>(&geometry, w_term, &curvature, &extent, device);
+    let choice = cost::cheapest(&workload, &kernels, |choice| {
+        if choice.planes > MAX_CELLS || choice.cells.iter().any(|&cells| cells as f64 > MAX_CELLS) {
+            return Err(Error::TooLarge("grid cells or w-planes"));
+        }
+        backend.check::<T>(choice.cells, choice.kernel.support)
+    })?;
     let reach = (0..2).any(|i| {
         let coordinate = extent.uv[i] + extent.w[1] * curvature.tilt()[i].abs();
         coordinate * geometry.pixel_size[i] * choice.cells[i] as f64 > MAX_CELLS
@@ -179,6 +207,7 @@ pub fn plan<'a, T: Real>(
         geometry,
         weights,
         work: Some(Work {
+            backend,
             kernel: choice.kernel,
             layout,
             index,
@@ -203,6 +232,7 @@ pub struct Run {
 /// # Panics
 ///
 /// Panics if the number of visibilities does not match the plan.
+/// Also panics if a GPU fails, for example because its memory is full.
 #[must_use]
 pub fn grid<T: Real>(plan: &Plan<'_, T>, visibilities: &[Complex<T>]) -> Vec<T> {
     let mut image = vec![T::ZERO; plan.geometry.pixels()];
@@ -215,6 +245,7 @@ pub fn grid<T: Real>(plan: &Plan<'_, T>, visibilities: &[Complex<T>]) -> Vec<T> 
 /// # Panics
 ///
 /// Panics if the number of visibilities or pixels does not match the plan.
+/// Also panics if a GPU fails, for example because its memory is full.
 pub fn grid_into<T: Real, V: Real>(
     plan: &Plan<'_, T>,
     visibilities: &[Complex<V>],
@@ -242,6 +273,7 @@ pub fn grid_into<T: Real, V: Real>(
 /// # Panics
 ///
 /// Panics if the number of pixels does not match the plan.
+/// Also panics if a GPU fails, for example because its memory is full.
 pub fn grid_from<T: Real>(
     plan: &Plan<'_, T>,
     read: impl Fn(Run, &mut [Complex<T>]) + Sync,
@@ -249,8 +281,13 @@ pub fn grid_from<T: Real>(
 ) {
     assert_eq!(image.len(), plan.geometry.pixels(), "number of pixels");
     image.fill(T::ZERO);
-    if let Some(engine) = plan.engine() {
-        engine.grid(&read, image);
+    if let Some(work) = &plan.work {
+        let visibilities = plan.visibilities(work);
+        match &work.backend {
+            Backend::Cpu => work.cpu_engine(visibilities).grid(&read, image),
+            #[cfg(feature = "gpu")]
+            Backend::Gpu(device) => work.gpu_engine(device, visibilities).grid(&read, image),
+        }
     }
 }
 
@@ -261,6 +298,7 @@ pub fn grid_from<T: Real>(
 /// # Panics
 ///
 /// Panics if the number of pixels does not match the plan.
+/// Also panics if a GPU fails, for example because its memory is full.
 #[must_use]
 pub fn degrid<T: Real>(plan: &Plan<'_, T>, image: &[T]) -> Vec<Complex<T>> {
     let mut visibilities = vec![Complex::ZERO; plan.baselines.visibilities()];
@@ -274,6 +312,7 @@ pub fn degrid<T: Real>(plan: &Plan<'_, T>, image: &[T]) -> Vec<Complex<T>> {
 /// # Panics
 ///
 /// Panics if the number of pixels or visibilities does not match the plan.
+/// Also panics if a GPU fails, for example because its memory is full.
 pub fn degrid_into<T: Real, V: Real>(
     plan: &Plan<'_, T>,
     image: &[T],
@@ -285,7 +324,12 @@ pub fn degrid_into<T: Real, V: Real>(
         plan.baselines.visibilities(),
         "number of visibilities"
     );
-    if let Some(engine) = plan.engine() {
-        engine.degrid(image, visibilities);
+    if let Some(work) = &plan.work {
+        let access = plan.visibilities(work);
+        match &work.backend {
+            Backend::Cpu => work.cpu_engine(access).degrid(image, visibilities),
+            #[cfg(feature = "gpu")]
+            Backend::Gpu(device) => work.gpu_engine(device, access).degrid(image, visibilities),
+        }
     }
 }

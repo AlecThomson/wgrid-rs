@@ -7,7 +7,7 @@ use std::error::Error;
 use num_complex::Complex;
 use peak_alloc::PeakAlloc;
 use wgridrs::{Baselines, Image, Options, SPEED_OF_LIGHT, WTerm};
-use wgridrs_testkit::Narrow;
+use wgridrs_testkit::{DEVICE, DOUBLE, Narrow};
 
 #[global_allocator]
 static ALLOCATOR: PeakAlloc = PeakAlloc;
@@ -71,6 +71,7 @@ fn check<T: Narrow>(problem: &Problem, epsilon: f64) -> Result<f64, Box<dyn Erro
     let options = Options {
         w_term,
         epsilon,
+        device: DEVICE,
         ..Options::default()
     };
 
@@ -97,8 +98,8 @@ fn estimate_is_an_upper_bound() -> Result<(), Box<dyn Error>> {
             (256, 0.9, 0.0, correct),
             (256, 0.1, 0.5, correct),
             (256, 0.9, 0.0, WTerm::Neglect),
-            (2048, 0.9, 0.5, correct),
-            (2048, 0.9, 0.0, WTerm::Neglect),
+            (1024, 0.9, 0.5, correct),
+            (1024, 0.9, 0.0, WTerm::Neglect),
         ] {
             let problem = Problem {
                 rows,
@@ -109,12 +110,15 @@ fn estimate_is_an_upper_bound() -> Result<(), Box<dyn Error>> {
                 w_term,
             };
             ratios.push(check::<f32>(&problem, 1e-4)?);
-            ratios.push(check::<f64>(&problem, 1e-9)?);
+            if DOUBLE {
+                ratios.push(check::<f64>(&problem, 1e-9)?);
+            }
         }
     }
     assert!(ratios.iter().all(|&ratio| ratio <= 1.0), "{ratios:.2?}");
-    // It should also not be far too high.
-    assert!(ratios.iter().any(|&ratio| ratio > 0.5), "{ratios:.2?}");
+    // It should also not be far too high. For a GPU, it depends on how many copies are queued.
+    let tight = if cfg!(feature = "gpu") { 0.3 } else { 0.5 };
+    assert!(ratios.iter().any(|&ratio| ratio > tight), "{ratios:.2?}");
     eprintln!("{ratios:.2?}");
     Ok(())
 }

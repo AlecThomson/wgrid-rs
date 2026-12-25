@@ -29,6 +29,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: clang-format --dry-run --Werror $(git ls-files '*.h' '*.hpp' '*.c' '*.cc' '*.cpp')
       - run: cargo clippy --workspace --all-targets --locked
+      - run: cargo clippy --workspace --all-targets --all-features --locked
       - run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
@@ -42,6 +43,27 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --workspace --locked
       - run: cargo run --release --locked --package wgridrs --example image
+
+  # A Vulkan device that runs on the CPU, for lack of a GPU.
+  vulkan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: sudo apt-get update && sudo apt-get install --yes mesa-vulkan-drivers
+      - run: cargo test --package wgridrs --package wgridrs-gpu --package wgridrs-testkit --features wgridrs-testkit/vulkan --locked
+
+  metal:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --package wgridrs --package wgridrs-gpu --package wgridrs-testkit --features wgridrs-testkit/metal --locked
 
   c-bindings:
     runs-on: ubuntu-latest

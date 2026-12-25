@@ -72,6 +72,18 @@ pub enum Error {
     #[error("too many {0} to index")]
     TooLarge(&'static str),
 
+    /// There is no GPU with this index, or this build does not support its kind.
+    #[error("no GPU with index {0} was found")]
+    NoDevice(usize),
+
+    /// The GPU does not support the precision.
+    #[error("the GPU cannot calculate with {0}")]
+    DevicePrecision(&'static str),
+
+    /// The GPU does not have enough memory for the grid.
+    #[error("the GPU cannot allocate {0} bytes at once")]
+    DeviceMemory(usize),
+
     /// A row refers to a band that does not exist.
     #[error("row {row} refers to missing band {band}")]
     UnknownBand {

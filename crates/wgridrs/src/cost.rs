@@ -11,7 +11,7 @@
 use crate::image::{Image, WTerm};
 use crate::kernel::Parameters;
 use crate::layout::{Curvature, Extent};
-use crate::{Real, cpu};
+use crate::{Device, Error, Real, cpu};
 
 /// The properties of a problem that determine its cost.
 #[derive(Debug, Clone)]
@@ -25,6 +25,7 @@ pub(crate) struct Workload {
     lanes: usize,
     bytes: usize,
     threads: usize,
+    device: Device,
 }
 
 /// A kernel and the grid it needs.
@@ -42,6 +43,7 @@ impl Workload {
         w_term: WTerm,
         curvature: &Curvature,
         extent: &Extent,
+        device: Device,
     ) -> Self {
         Self {
             pixels: geometry.size,
@@ -51,11 +53,12 @@ impl Workload {
             lanes: cpu::lanes::<T>(),
             bytes: size_of::<T>(),
             threads: rayon::current_num_threads(),
+            device,
         }
     }
 
     fn choice(&self, kernel: &Parameters) -> Choice {
-        let cells = grid_size(self.pixels, kernel);
+        let cells = grid_size(self.pixels, kernel, self.device);
         let oversampling = (0..2)
             .map(|i| cells[i] as f64 / self.pixels[i] as f64)
             .fold(f64::INFINITY, f64::min);
@@ -88,14 +91,35 @@ impl Workload {
 
     /// Whether grid rows should run along u rather than v.
     pub(crate) fn prefers_transposed(&self, cells: [usize; 2]) -> bool {
+        if self.device != Device::Cpu {
+            // A GPU stores the image in the same order as the grid.
+            return true;
+        }
         // Transposing the image takes time, so the gain must be clear.
         self.transform_time(cells, 0) < 0.8 * self.transform_time(cells, 1)
     }
 
     /// Estimated run time in seconds.
-    ///
-    /// The constants were fitted to timings on a 2.3 GHz Xeon. Only their ratios matter.
     fn time(&self, choice: &Choice) -> f64 {
+        match self.device {
+            Device::Cpu => self.cpu_time(choice),
+            Device::Gpu(_) => self.gpu_time(choice),
+        }
+    }
+
+    /// The constants come from the GPU benchmark on an NVIDIA H100. Only their ratio matters.
+    fn gpu_time(&self, choice: &Choice) -> f64 {
+        const PER_CELL: f64 = 1.0e-10;
+        const PER_SAMPLE: f64 = 1.0e-11;
+        let support = choice.kernel.support;
+        let depth = if self.curvature.is_some() { support } else { 1 };
+        let samples = self.extent.visibilities as f64 * (depth * support * support) as f64;
+        let cells = choice.cells[0] as f64 * choice.cells[1] as f64;
+        samples * PER_SAMPLE + choice.planes * cells * PER_CELL
+    }
+
+    /// The constants were fitted to timings on a 2.3 GHz Xeon. Only their ratios matter.
+    fn cpu_time(&self, choice: &Choice) -> f64 {
         const PER_VISIBILITY: f64 = 4.0e-8;
         const PER_VECTOR: f64 = 1.0e-9;
         let support = choice.kernel.support;
@@ -110,24 +134,38 @@ impl Workload {
 }
 
 /// Number of cells along u and v that `kernel` needs for an image.
-pub(crate) fn grid_size(pixels: [usize; 2], kernel: &Parameters) -> [usize; 2] {
+pub(crate) fn grid_size(pixels: [usize; 2], kernel: &Parameters, device: Device) -> [usize; 2] {
     pixels.map(|pixels| {
         let minimum = pixels as f64 * kernel.oversampling / 2.0;
-        2 * smooth_at_least(crate::layout::to_count(minimum) + 1).max(8)
+        device.cells_at_least(2 * (crate::layout::to_count(minimum) + 1))
     })
 }
 
-/// The kernel with the lowest estimated run time.
+/// The kernel with the lowest estimated run time among those that `check` accepts.
+///
+/// # Errors
+///
+/// Fails if `check` accepts none.
 ///
 /// # Panics
 ///
 /// Panics if there are no kernels.
-pub(crate) fn cheapest(workload: &Workload, kernels: &[Parameters]) -> Choice {
-    kernels
-        .iter()
+pub(crate) fn cheapest(
+    workload: &Workload,
+    kernels: &[Parameters],
+    check: impl Fn(&Choice) -> Result<(), Error>,
+) -> Result<Choice, Error> {
+    let mut choices: Vec<_> = (kernels.iter())
         .map(|kernel| workload.choice(kernel))
-        .min_by(|a, b| workload.time(a).total_cmp(&workload.time(b)))
-        .expect("at least one kernel reaches the accuracy")
+        .collect();
+    choices.sort_by(|a, b| workload.time(a).total_cmp(&workload.time(b)));
+    let mut results = choices
+        .into_iter()
+        .map(|choice| check(&choice).map(|()| choice));
+    let first = results
+        .next()
+        .expect("at least one kernel reaches the accuracy");
+    first.or_else(|error| results.find_map(Result::ok).ok_or(error))
 }
 
 /// Smallest number that is not below `n` and has no prime factors above 11.

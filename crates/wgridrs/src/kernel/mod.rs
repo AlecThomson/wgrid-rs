@@ -95,6 +95,14 @@ impl Correction {
         Self { nodes }
     }
 
+    /// The transform as a sum of cosines, by their frequency in turns and amplitude. Coordinates
+    /// are in units of the grid's extent divided by `scale`.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn cosines(&self, scale: f64) -> Vec<[f64; 2]> {
+        let nodes = self.nodes.iter();
+        nodes.map(|&(x, weight)| [x * scale, weight]).collect()
+    }
+
     /// Computes the factors that undo the kernel at image coordinates given in units of the
     /// grid's extent.
     #[inline(always)]

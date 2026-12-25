@@ -1,0 +1,26 @@
+[package]
+name = "wgridrs-gpu"
+description = "The part of wgridrs that runs on GPUs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+cubecl.workspace = true
+num-complex = { workspace = true, features = ["bytemuck"] }
+
+[dev-dependencies]
+rustfft.workspace = true
+
+[features]
+# At least one of these is needed to find a device.
+cuda = ["cubecl/cuda"]
+hip = ["cubecl/hip"]
+metal = ["cubecl/metal"]
+vulkan = ["cubecl/vulkan"]
+
+[lints]
+workspace = true

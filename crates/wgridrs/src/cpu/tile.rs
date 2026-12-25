@@ -6,12 +6,13 @@ use std::ops::Range;
 use fearless_simd::Level;
 use num_complex::Complex;
 
-use super::{Engine, Source, kernels};
+use super::{Engine, kernels};
 use crate::Real;
-use crate::index::{Key, Span, TILE, tile_origin};
+use crate::index::{Entries, TILE, count, tile_origin};
 use crate::kernel::MAX_SUPPORT;
 use crate::layout::Layout;
 use crate::shared::Chunks;
+use crate::visibilities::Source;
 
 /// Distance between tile rows in units of `T`.
 ///
@@ -44,8 +45,6 @@ pub(super) struct Sample<T> {
     /// First row and column under the kernel, relative to the tile.
     pub(super) cell: [u16; 2],
 }
-
-pub(super) type Entries<'p> = &'p [(Key, Span)];
 
 /// A small block, whose samples are kept while the w-planes under its kernels are processed.
 #[derive(Debug)]
@@ -151,7 +150,7 @@ impl<'p, T: Real> Column<'p, T> {
     /// Files the new block with the dense or the sparse ones.
     fn admit(&mut self, engine: &Engine<'p, T>) -> Option<Entries<'p>> {
         let entries = self.new.take()?;
-        let visibilities = entries.iter().map(|(_, span)| span.count as usize).sum();
+        let visibilities = count(entries);
         if Self::is_dense(engine, visibilities) {
             self.ring
                 .resize(engine.depth * slot_len(engine.layout.support), T::ZERO);

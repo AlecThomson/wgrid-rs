@@ -1,5 +1,7 @@
 //! Times the gridder and ducc on simulated observations. The gridder includes making its plan,
 //! which ducc does in every call.
+//!
+//! With a feature for a GPU, the gridder runs there, and ducc still on the CPU.
 
 #![expect(
     clippy::significant_drop_tightening,
@@ -13,7 +15,7 @@ use criterion::{BenchmarkId, Criterion, SamplingMode, Throughput};
 use ducc::{Ducc, Precision};
 use num_complex::Complex;
 use wgridrs::{Options, Real, WTerm};
-use wgridrs_testkit::Array;
+use wgridrs_testkit::{Array, DEVICE, DOUBLE};
 
 struct Workload {
     size: usize,
@@ -61,10 +63,13 @@ fn bench<T: Precision + Real>(
                 Options {
                     w_term,
                     epsilon,
+                    device: DEVICE,
                     ..Options::default()
                 },
             )
         };
+        // The benchmarks would otherwise ignore an error.
+        plan()?;
         group.bench_function(BenchmarkId::new("wgridrs/grid", size), |bencher| {
             bencher.iter(|| plan().map(|plan| wgridrs::grid(&plan, black_box(&visibilities))));
         });
@@ -83,6 +88,7 @@ fn bench<T: Precision + Real>(
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    eprintln!("ducc uses {} threads", ducc::max_threads());
     let mut criterion = Criterion::default().configure_from_args();
     let single = [
         Workload {
@@ -102,7 +108,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         epsilon: 1e-10,
     }];
     bench(&mut criterion, "f32", 1.0_f32, &single)?;
-    bench(&mut criterion, "f64", 1.0_f64, &double)?;
+    if DOUBLE {
+        bench(&mut criterion, "f64", 1.0_f64, &double)?;
+    }
     criterion.final_summary();
     Ok(())
 }

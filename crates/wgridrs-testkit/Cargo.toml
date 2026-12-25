@@ -20,6 +20,14 @@ peak_alloc.workspace = true
 ska-sdp-func.workspace = true
 wgridrs = { workspace = true, features = ["subgrid-prototype"] }
 
+[features]
+# Tests the gridder on the first GPU instead of the CPU.
+cuda = ["gpu", "wgridrs/cuda"]
+hip = ["gpu", "wgridrs/hip"]
+metal = ["gpu", "wgridrs/metal"]
+vulkan = ["gpu", "wgridrs/vulkan"]
+gpu = []
+
 [[bench]]
 name = "gridder"
 harness = false

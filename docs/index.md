@@ -4,8 +4,8 @@
 from images (degridding). It accounts for the w-term, to an accuracy that you choose. It follows the
 algorithm of the wgridder in [ducc](https://gitlab.mpcdf.mpg.de/mtr/ducc).
 
-There has been no release yet, so the interface may still change. It runs on CPUs. A GPU backend is
-planned.
+There has been no release yet, so the interface may still change. It runs on CPUs. From
+Rust, it can also use GPUs, which is new and not yet tuned.
 
 Start with the page for your language. Each has a complete program that predicts the visibilities of
 a source and images them again.

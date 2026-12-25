@@ -23,7 +23,7 @@ loop over w-planes: gridding, FFT and w-screen.
 | 0 | Reference transforms, ducc comparison, benchmarks, CI | Direct sums agree with ducc |
 | 1 | CPU backend; unreleased subgrid prototype | Error below the requested accuracy, run time at most 1.1 × ducc |
 | 2 | C, C++ and Python bindings | ducc's wgridder tests pass for everything in scope |
-| 3 | Comparison of ways to support several GPU vendors, then a GPU backend | Same accuracy, at least 3 × faster than ducc on a full CPU node |
+| 3 | GPU backend for several vendors | Same accuracy, at least 3 × faster than ducc on a full CPU node |
 | 4 | WSClean integration | Images match those of its current wgridder |
 | 5 | Tuning, automatic backend choice, packages | First release |
 | 6 | w-towers | Accuracy follows from the request; used where it is faster |
@@ -36,15 +36,32 @@ w-term.
 
 ## Decisions
 
-**The GPU interface is open.** Supporting only NVIDIA is not enough, so phase 3 starts by comparing
-ways to cover several vendors. Whatever is chosen has to provide:
+**CubeCL covers the GPUs.** Supporting only NVIDIA is not enough. CubeCL compiles kernels written in
+Rust at run time, for NVIDIA, AMD, Apple and anything with Vulkan. It loads the vendor's libraries at
+run time too, so building `wgridrs` needs no toolkit. Its own FFT is limited to powers of two, which
+would enlarge a 6160² grid to 8192², so the backend has one for factors up to 13.
 
-- an FFT for sizes with factors up to 11. A library limited to powers of two, like that of CubeCL
-  when this was written, enlarges a 6160² grid to 8192².
-- double precision, or a way to do without it for the coordinates. Apple GPUs lack it.
-- loading at run time, so that building and installing `wgridrs` needs no vendor's toolkit.
+On an NVIDIA H100, the first version of this FFT took these multiples of the time of cuFFT:
 
-The fallback is CUDA alone, through `cudarc` and with kernels in CUDA C.
+| Precision | 4096² | 6160² | 8192² | 12544² | 16384² |
+|---|---|---|---|---|---|
+| Single | 2.3 | 1.0 | 2.0 | 1.9 | 1.9 |
+| Double | 1.2 | 0.6 | 2.5 | 1.5 | – |
+
+The FFT takes more than 80 % of the run time for 4096² pixels, so it is the first thing to tune. If
+that falls short, CubeCL can pass its buffers to cuFFT and hipFFT. The
+[benchmark](https://github.com/AlecThomson/wgrid-rs/pull/14) has the details.
+
+**The host does what needs double precision for coordinates.** It finds the place of each visibility
+in the grid, and copies the visibilities to the GPU one w-plane at a time, while the GPU works on
+earlier planes. They stay there for as many planes as the kernel is wide. The GPU grids, transforms
+and applies the w-screen. The phase of the screen is a fixed-point fraction of a turn, which wraps
+around without rounding, so single precision suffices for any number of planes. Where the GPU has
+double precision, it also computes that phase and corrects the image. Apple's GPUs do not, so there
+the host does both.
+
+**Kernels for GPUs have their own crate.** They run without bounds checks, which needs `unsafe`.
+`wgridrs` forbids it, and passes plain arrays to `wgridrs-gpu`.
 
 **Plans own their description, which may borrow its arrays.** The bindings hold plans for longer than
 any Rust scope. If a plan borrowed the description too, they would need self-referential types.
@@ -56,7 +73,8 @@ the other languages need no concepts of their own. Later features add fields to 
 
 **The C interface is written by hand.** It is small, and the C++ tests set and check every member of
 its structures. Making a plan and estimating memory are the only calls that can fail, because the
-others have nothing left to check.
+others have nothing left to check. A GPU can still fail in the middle of a transform. This panics for
+now, and needs an error before the other languages get GPUs.
 
 **The interface covers what WSClean needs.** This was tested by replacing ducc in its gridder class,
 in regular, irregular and corrected gridding and in prediction. The results agree within the

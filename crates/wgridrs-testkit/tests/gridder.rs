@@ -4,8 +4,10 @@ use std::error::Error;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use num_complex::{Complex, Complex64};
-use wgridrs::{Bands, Baselines, Image, Options, Run, WTerm};
-use wgridrs_testkit::{Array, Narrow, Observation, direct, random_phasors, relative_l2};
+use wgridrs::{Bands, Baselines, Image, Options, Real, Run, WTerm};
+use wgridrs_testkit::{
+    Array, DEVICE, DOUBLE, Narrow, Observation, direct, random_phasors, relative_l2,
+};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -14,6 +16,13 @@ const W_TERMS: [WTerm; 3] = [
     WTerm::Correct { divide_by_n: false },
     WTerm::Correct { divide_by_n: true },
 ];
+
+fn options<T: Real>() -> Options<'static, T> {
+    Options {
+        device: DEVICE,
+        ..Options::default()
+    }
+}
 
 const FULL: WTerm = WTerm::Correct { divide_by_n: true };
 
@@ -74,7 +83,7 @@ impl<'a> Reference<'a> {
             Options {
                 w_term: self.w_term,
                 epsilon,
-                ..Options::default()
+                ..options()
             },
         )?;
         let visibilities: Vec<Complex<T>> = self
@@ -107,6 +116,7 @@ fn check(
         let reference = Reference::new(baselines, geometry, w_term);
         double
             .iter()
+            .filter(|_| DOUBLE)
             .try_for_each(|&epsilon| reference.check::<f64>(epsilon))?;
         single
             .iter()
@@ -119,9 +129,35 @@ fn check(
 fn reaches_every_accuracy() -> TestResult {
     let observation = observation();
     let baselines = observation.baselines();
-    let double = [1e-2, 1e-4, 1e-6, 1e-8, 1e-10, 1e-12];
+    let mut double = vec![1e-2, 1e-4, 1e-6, 1e-8, 1e-10];
+    if !cfg!(feature = "vulkan") {
+        // This needs more shared memory than Vulkan has without a GPU.
+        double.push(1e-12);
+    }
     let single = [1e-2, 1e-3, 1e-4, 1e-5, 3e-6];
     check(&baselines, &WIDE_FIELD, &double, &single)
+}
+
+/// Rounding must not build up from one plane to the next.
+#[test]
+fn handles_thousands_of_planes() -> TestResult {
+    let uvw: Vec<[f64; 3]> = (0..60)
+        .map(|row| {
+            let angle = 2.4 * f64::from(row);
+            [4.0 * angle.cos(), 3.0 * angle.sin(), 60.0 * f64::from(row)]
+        })
+        .collect();
+    let baselines = Baselines {
+        uvw: uvw.into(),
+        frequencies: vec![1.0e9].into(),
+        ..Baselines::default()
+    };
+    let geometry = Image {
+        size: [16, 18],
+        pixel_size: [5e-2, 4e-2],
+        ..Image::default()
+    };
+    check(&baselines, &geometry, &[1e-9], &[1e-4])
 }
 
 #[test]
@@ -264,7 +300,7 @@ fn keeps_single_precision_for_coherent_sums() -> TestResult {
         Options {
             w_term: FULL,
             epsilon: 3e-6,
-            ..Options::default()
+            ..options()
         },
     )?;
     wgridrs::grid_from(&plan, |_, values| values.fill(Complex::ONE), &mut image);
@@ -287,6 +323,7 @@ fn handles_undersampled_images() -> TestResult {
 }
 
 #[test]
+#[cfg_attr(feature = "metal", ignore = "needs double precision")]
 fn applies_weights_and_masks() -> TestResult {
     let observation = observation();
     let baselines = observation.baselines();
@@ -307,7 +344,7 @@ fn applies_weights_and_masks() -> TestResult {
             epsilon: 1e-10,
             weights: Some((&weights).into()),
             mask: Some((&mask).into()),
-            ..Options::default()
+            ..options()
         },
     )?;
 
@@ -344,6 +381,7 @@ fn applies_weights_and_masks() -> TestResult {
 }
 
 #[test]
+#[cfg_attr(feature = "metal", ignore = "needs double precision")]
 fn gridding_and_degridding_are_adjoint() -> TestResult {
     let observation = observation();
     let baselines = observation.baselines();
@@ -361,7 +399,7 @@ fn gridding_and_degridding_are_adjoint() -> TestResult {
             Options {
                 w_term,
                 epsilon: 1e-3,
-                ..Options::default()
+                ..options()
             },
         )?;
         let in_image: f64 = wgridrs::grid(&plan, &visibilities)
@@ -383,6 +421,7 @@ fn gridding_and_degridding_are_adjoint() -> TestResult {
 }
 
 #[test]
+#[cfg_attr(feature = "metal", ignore = "needs double precision")]
 fn reads_each_visibility_once() -> TestResult {
     let observation = observation();
     let band_of_row: Vec<usize> = (0..observation.uvw.len()).map(|row| row % 2).collect();
@@ -401,7 +440,7 @@ fn reads_each_visibility_once() -> TestResult {
         &geometry,
         Options {
             mask: Some((&mask).into()),
-            ..Options::default()
+            ..options()
         },
     )?;
     let reads: Vec<AtomicU8> = visibilities.iter().map(|_| AtomicU8::new(0)).collect();
@@ -428,6 +467,7 @@ fn reads_each_visibility_once() -> TestResult {
 
 /// Zeros are skipped, which must not affect the visibilities next to them.
 #[test]
+#[cfg_attr(feature = "metal", ignore = "needs double precision")]
 fn accepts_zeros_for_flagged_visibilities() -> TestResult {
     let observation = observation();
     let baselines = observation.baselines();
@@ -454,7 +494,7 @@ fn accepts_zeros_for_flagged_visibilities() -> TestResult {
             Options {
                 w_term: FULL,
                 epsilon: 1e-10,
-                ..Options::default()
+                ..options()
             },
         )?;
         let image = wgridrs::grid(&plan, &visibilities);
@@ -476,6 +516,7 @@ fn narrowed(value: Complex64) -> Complex<f32> {
 
 /// Visibilities in single precision do not limit the accuracy of a calculation in double precision.
 #[test]
+#[cfg_attr(feature = "metal", ignore = "needs double precision")]
 fn accepts_visibilities_of_either_precision() -> TestResult {
     let observation = observation();
     let baselines = observation.baselines();
@@ -495,7 +536,7 @@ fn accepts_visibilities_of_either_precision() -> TestResult {
         &geometry,
         Options {
             epsilon: 1e-10,
-            ..Options::<f64>::default()
+            ..options()
         },
     )?;
     let mut gridded = vec![0.0; geometry.pixels()];
@@ -508,7 +549,7 @@ fn accepts_visibilities_of_either_precision() -> TestResult {
         assert!((narrow - expected).norm() <= f32::EPSILON * expected.norm());
     }
 
-    let plan = wgridrs::plan(baselines, &geometry, Options::<f32>::default())?;
+    let plan = wgridrs::plan(baselines, &geometry, options())?;
     let mut gridded = vec![0.0; geometry.pixels()];
     wgridrs::grid_into(&plan, &wide, &mut gridded);
     assert!(relative_l2(&gridded, &wgridrs::grid(&plan, &narrow)) < 1e-5);
@@ -516,13 +557,14 @@ fn accepts_visibilities_of_either_precision() -> TestResult {
 }
 
 #[test]
+#[cfg_attr(feature = "metal", ignore = "needs double precision")]
 fn accepts_empty_selections() -> TestResult {
     let geometry = WIDE_FIELD;
     let baselines = Baselines {
         frequencies: vec![1e9].into(),
         ..Baselines::default()
     };
-    let plan = wgridrs::plan(baselines.clone(), &geometry, Options::<f32>::default())?;
+    let plan = wgridrs::plan(baselines.clone(), &geometry, options())?;
     assert!(wgridrs::grid(&plan, &[]).iter().all(|&x| x == 0.0));
     assert_eq!(wgridrs::degrid(&plan, &vec![1.0; geometry.pixels()]), []);
 
@@ -534,7 +576,7 @@ fn accepts_empty_selections() -> TestResult {
         &geometry,
         Options {
             mask: Some((&mask).into()),
-            ..Options::default()
+            ..options()
         },
     )?;
     let visibilities = wgridrs::degrid(&plan, &vec![1.0; geometry.pixels()]);
@@ -552,21 +594,21 @@ fn rejects_impossible_requests() {
     assert!(matches!(
         plan(Options {
             epsilon: 1e-9,
-            ..Options::default()
+            ..options()
         }),
         Err(wgridrs::Error::Accuracy { .. })
     ));
     assert!(matches!(
         plan(Options {
             mask: Some(vec![true].into()),
-            ..Options::default()
+            ..options()
         }),
         Err(wgridrs::Error::SelectionLength { actual: 1, .. })
     ));
     assert!(matches!(
         plan(Options {
             weights: Some(vec![1.0].into()),
-            ..Options::default()
+            ..options()
         }),
         Err(wgridrs::Error::SelectionLength { actual: 1, .. })
     ));
@@ -581,7 +623,7 @@ fn rejects_impossible_requests() {
             &coarse,
             Options {
                 w_term: WTerm::Neglect,
-                ..Options::<f32>::default()
+                ..options::<f32>()
             }
         ),
         Err(wgridrs::Error::Undersampled)

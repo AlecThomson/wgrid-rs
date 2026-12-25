@@ -30,7 +30,8 @@
 //! ```
 //!
 //! The work runs on the current [`rayon`] thread pool. To limit the number of threads, call the
-//! library from within [`rayon::ThreadPool::install`].
+//! library from within [`rayon::ThreadPool::install`]. With [`Device::Gpu`], the pool only prepares the
+//! visibilities.
 //!
 //! # Conventions
 //!
@@ -42,9 +43,13 @@
 #![forbid(unsafe_code)]
 
 mod baselines;
+mod correct;
 mod cost;
 mod cpu;
+mod device;
 mod error;
+#[cfg(feature = "gpu")]
+mod gpu;
 mod image;
 mod index;
 mod kernel;
@@ -54,11 +59,13 @@ mod phasor;
 mod plan;
 mod real;
 mod shared;
+mod visibilities;
 
 pub use baselines::{Bands, Baselines, SPEED_OF_LIGHT};
 #[cfg(feature = "subgrid-prototype")]
 #[doc(hidden)]
 pub use cpu::subgrid;
+pub use device::Device;
 pub use error::Error;
 pub use image::{Image, WTerm, n_minus_one};
 pub use memory::{Memory, memory};

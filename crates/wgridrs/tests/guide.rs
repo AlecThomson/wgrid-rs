@@ -4,7 +4,8 @@ use std::error::Error;
 
 use num_complex::Complex;
 use wgridrs::{
-    Bands, Baselines, Image, Options, Plan, Run, degrid, grid, grid_from, grid_into, memory, plan,
+    Bands, Baselines, Device, Image, Options, Plan, Run, degrid, grid, grid_from, grid_into,
+    memory, plan,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -181,6 +182,22 @@ fn threads() -> TestResult {
     let image = pool.install(|| grid(&plan, &visibilities));
     // End threads
     example.check(&image, 4000.0);
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(not(feature = "gpu"), ignore = "needs a GPU")]
+fn gpu() -> TestResult {
+    let example = Example::new()?;
+    let (baselines, geometry) = (example.baselines(), &example.geometry);
+    // Begin gpu
+    let options = Options {
+        device: Device::Gpu(0),
+        ..Options::default()
+    };
+    let plan = plan(baselines, geometry, options)?;
+    // End gpu
+    example.check(&grid(&plan, &example.visibilities), 4000.0);
     Ok(())
 }
 

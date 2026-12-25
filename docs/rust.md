@@ -1,6 +1,7 @@
 # Use from Rust
 
-The crate is called `wgridrs`. It needs Rust 1.97 and contains no `unsafe` code.
+The crate is called `wgridrs`. It needs Rust 1.97 and contains no `unsafe` code. The kernels for GPUs
+are in a crate of their own, which does, and which is only used if you ask for it.
 
 ## Add it to a project
 
@@ -88,6 +89,26 @@ Limit the number of threads. The library runs on the current `rayon` pool:
 :end-before: End threads
 :dedent:
 ```
+
+Run on a GPU, here the first one. If there is none, making the plan fails:
+
+```{literalinclude} ../crates/wgridrs/tests/guide.rs
+:language: rust
+:start-after: Begin gpu
+:end-before: End gpu
+:dedent:
+```
+
+This needs a feature of the crate for the kind of GPU:
+
+| Feature | GPUs | To build | To run |
+|---|---|---|---|
+| `cuda` | NVIDIA | Internet access and glibc 2.34, for LLVM | The driver |
+| `hip` | AMD | As above | ROCm |
+| `metal` | Apple, in single precision only | | macOS 15 |
+| `vulkan` | Most, some without double precision | | A Vulkan driver |
+
+For example, `cargo add` with `--features cuda` supports NVIDIA.
 
 Keep a plan in a struct. Plans borrow the arrays that describe them. If you pass owned arrays instead,
 the plan is a `Plan<'static, f32>`:

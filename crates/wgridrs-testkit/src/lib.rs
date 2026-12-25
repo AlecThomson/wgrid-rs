@@ -14,3 +14,13 @@ mod simulate;
 pub use compare::{Narrow, Sample, relative_l2};
 pub use jones::Jones;
 pub use simulate::{Array, Observation, random_phasors};
+
+/// Device that the tests run on, which depends on the features of this crate.
+pub const DEVICE: wgridrs::Device = if cfg!(feature = "gpu") {
+    wgridrs::Device::Gpu(0)
+} else {
+    wgridrs::Device::Cpu
+};
+
+/// Whether [`DEVICE`] supports double precision, which Apple GPUs do not.
+pub const DOUBLE: bool = !cfg!(feature = "metal");
