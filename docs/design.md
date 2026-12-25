@@ -37,6 +37,9 @@ Phase 3 goes in this order:
 4. Compare with ducc on a full CPU node. If this misses the target, reassess before continuing.
 5. Settle how a failing GPU reports errors, then offer GPUs in C, C++ and Python.
 
+Before the first release, review the dependencies: whether each is needed and the best fit, and how
+many others it brings in. Most come with CubeCL.
+
 The CPU backend takes 0.44–0.79 × the time of ducc in the benchmarks, with four threads and the
 w-term.
 
