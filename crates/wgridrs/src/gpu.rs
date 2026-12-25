@@ -9,14 +9,15 @@ use fearless_simd::{Level, dispatch};
 use num_complex::Complex;
 use rayon::prelude::*;
 use wgridrs_gpu::{
-    Batch, Chunk, Device, Direction, MAX_CHUNK, Real as _, Samples, Screen, Shape, Stack, Window,
+    Batch, Chunk, Device, Direction, Download, MAX_CHUNK, Real as _, Samples, Screen, Shape, Sky,
+    SkyBuffers, Stack, Window,
 };
 
 use crate::Real;
-use crate::correct::correct;
+use crate::correct::{along, correct};
 use crate::index::{Entries, Index, TILE, count, split, split_cell, tile_origin};
-use crate::kernel::{Parameters, Polynomials};
-use crate::layout::{Axis, Layout, WPlanes};
+use crate::kernel::{Correction, Parameters, Polynomials};
+use crate::layout::{Axis, Layout};
 use crate::shared::Chunks;
 use crate::visibilities::{OUTPUT_CHUNK, Source, Visibilities};
 
@@ -46,6 +47,12 @@ pub(crate) struct Engine<'p, T> {
     kernel: &'p Parameters,
 }
 
+/// Number of batches that may be on their way back while the GPU goes on.
+const PENDING: usize = 2;
+
+/// Number of pixels that a thread copies at a time.
+const COPY: usize = 1 << 16;
+
 /// Visibilities whose kernels start on the plane `first`.
 #[derive(Debug)]
 struct Active<'p> {
@@ -72,8 +79,10 @@ impl<'p, T: Real> Engine<'p, T> {
 
     /// Overwrites `image` with that of the visibilities from `source`.
     pub(crate) fn grid(&self, source: &Source<'_, T>, image: &mut [T]) {
+        let sky = self.sky();
         let mut stack = self.stack(Direction::ToImage, None);
-        let mut screen = 0;
+        let mut start = 0;
+        self.set_screen(&mut stack, sky.as_ref(), start);
         let mut active: VecDeque<Active<'p>> = VecDeque::new();
         let depth = self.layout.depth();
         for plane in 0..self.layout.plane_count() {
@@ -94,22 +103,38 @@ impl<'p, T: Real> Engine<'p, T> {
                 }
             }
             if !is_empty {
-                self.transform(&mut stack, plane, &mut screen);
+                self.transform(&mut stack, sky.as_ref(), &mut start, plane);
             }
             active.retain(|active| active.first + depth > plane + 1);
         }
-        image.copy_from_slice(bytemuck::cast_slice(&stack.image::<T::Number>()));
-        correct(&self.layout.swapped(), self.kernel, image);
+        if let Some(sky) = &sky {
+            stack.correct::<T::Number>(sky);
+        }
+        stack.image::<T::Number>().read(|pixels| {
+            (image.par_chunks_mut(COPY))
+                .zip(bytemuck::cast_slice(pixels).par_chunks(COPY))
+                .for_each(|(image, pixels)| image.copy_from_slice(pixels));
+        });
+        if sky.is_none() {
+            correct(&self.layout.swapped(), self.kernel, image);
+        }
     }
 
     /// Predicts the selected visibilities. Leaves the others unchanged.
     pub(crate) fn degrid<V: Real>(&self, image: &[T], visibilities: &mut [Complex<V>]) {
-        let mut image = image.to_vec();
-        correct(&self.layout.swapped(), self.kernel, &mut image);
-        let mut stack = self.stack(Direction::ToGrid, Some(&image));
-        drop(image);
-        let mut screen = 0;
+        let sky = self.sky();
+        let mut image: Vec<T> = image.par_iter().copied().collect();
+        if sky.is_none() {
+            correct(&self.layout.swapped(), self.kernel, &mut image);
+        }
+        let mut stack = self.stack(Direction::ToGrid, Some(bytemuck::cast_vec(image)));
+        if let Some(sky) = &sky {
+            stack.correct::<T::Number>(sky);
+        }
+        let mut start = 0;
+        self.set_screen(&mut stack, sky.as_ref(), start);
         let mut active: VecDeque<Active<'p>> = VecDeque::new();
+        let mut finished = VecDeque::new();
         let sink = Chunks::new(visibilities, OUTPUT_CHUNK);
         let depth = self.layout.depth();
         for plane in 0..self.layout.plane_count() {
@@ -117,7 +142,7 @@ impl<'p, T: Real> Engine<'p, T> {
             if active.is_empty() && new.is_empty() {
                 continue;
             }
-            self.transform(&mut stack, plane, &mut screen);
+            self.transform(&mut stack, sky.as_ref(), &mut start, plane);
             for Active { first, batch, .. } in &active {
                 stack.degrid::<T::Number>(batch, plane - first);
             }
@@ -131,34 +156,34 @@ impl<'p, T: Real> Engine<'p, T> {
                 });
             }
             while let Some(done) = active.pop_front_if(|active| active.first + depth == plane + 1) {
-                self.store(
-                    done.entries,
-                    bytemuck::cast_slice(&stack.values::<T::Number>(done.batch)),
-                    &sink,
-                );
+                let values = done.batch.values::<T::Number>(self.device);
+                finished.push_back((done.entries, values));
             }
+            while finished.len() > PENDING {
+                if let Some((entries, values)) = finished.pop_front() {
+                    self.store(entries, values, &sink);
+                }
+            }
+        }
+        for (entries, values) in finished {
+            self.store(entries, values, &sink);
         }
     }
 
-    fn stack(&self, direction: Direction, image: Option<&[T]>) -> Stack {
+    fn stack(&self, direction: Direction, image: Option<Vec<T::Number>>) -> Stack {
         let Layout { rows, columns, .. } = self.layout;
+        let screened = self.layout.w_planes.is_some();
         let window = |axis: &Axis| Window {
             first: axis.transform_index(0),
             count: axis.pixels,
         };
-        let screen = self.layout.w_planes.map(|planes| Screen {
-            start: self.screen_start(&planes, 0),
-            step: self.map_pixels(|row, column| {
-                T::Number::turns(-planes.step * self.layout.screen(row, column, planes.shift))
-            }),
-        });
         let shape = Shape {
             cells: [rows.cells, columns.cells],
             occupied: self.occupied_rows(),
             image: [window(rows), window(columns)],
-            screened: screen.is_some(),
+            screened,
         };
-        let polynomials = Polynomials::<T>::new(self.kernel, screen.is_some());
+        let polynomials = Polynomials::<T>::new(self.kernel, screened);
         let terms = Polynomials::<T>::terms(self.kernel.support);
         let polynomials: Vec<Vec<T::Number>> = (0..self.kernel.support)
             .map(|cell| {
@@ -169,14 +194,7 @@ impl<'p, T: Real> Engine<'p, T> {
                     .collect()
             })
             .collect();
-        Stack::new::<T::Number>(
-            self.device,
-            &shape,
-            direction,
-            &polynomials,
-            screen.as_ref(),
-            image.map(bytemuck::cast_slice),
-        )
+        Stack::new::<T::Number>(self.device, &shape, direction, &polynomials, image)
     }
 
     /// Computes a value for each pixel from its direction cosines.
@@ -192,28 +210,67 @@ impl<'p, T: Real> Engine<'p, T> {
             .collect()
     }
 
-    /// Phase of the w-screen on a plane.
-    fn screen_start(
-        &self,
-        planes: &WPlanes,
-        plane: usize,
-    ) -> Vec<<T::Number as wgridrs_gpu::Real>::Turns> {
-        let w = -planes.position(plane);
-        self.map_pixels(|row, column| {
-            T::Number::turns(w * self.layout.screen(row, column, planes.shift) + 0.5)
-        })
+    /// Describes the image to the GPU, unless it lacks double precision.
+    fn sky(&self) -> Option<SkyBuffers> {
+        let Layout { rows, columns, .. } = self.layout;
+        let axes = [rows, columns];
+        let correction = Correction::new(self.kernel);
+        let directions = axes.map(|axis| {
+            let pixels = 0..axis.pixels;
+            pixels
+                .map(|pixel| axis.direction(pixel))
+                .collect::<Vec<_>>()
+        });
+        let factors = axes.map(|axis| along(&correction, axis));
+        let planes = self.layout.w_planes;
+        SkyBuffers::new(
+            self.device,
+            &Sky {
+                directions: directions.each_ref().map(Vec::as_slice),
+                factors: factors.each_ref().map(Vec::as_slice),
+                tilt: axes.map(|axis| axis.tilt),
+                shift: planes.map_or(0.0, |planes| planes.shift),
+                divide_by_n: self.layout.divide_by_n,
+                cosines: &planes.map_or_else(Vec::new, |planes| correction.cosines(planes.step)),
+            },
+        )
     }
 
-    /// Transforms a plane. `screen` is the plane that the w-screen starts on.
-    fn transform(&self, stack: &mut Stack, plane: usize, screen: &mut usize) {
-        let start = plane - plane % SCREEN_PERIOD;
-        if let Some(planes) = &self.layout.w_planes
-            && start != *screen
-        {
-            stack.set_screen_start::<T::Number>(&self.screen_start(planes, start));
-            *screen = start;
+    /// Makes the w-screen start on a plane.
+    fn set_screen(&self, stack: &mut Stack, sky: Option<&SkyBuffers>, plane: usize) {
+        let Some(planes) = &self.layout.w_planes else {
+            return;
+        };
+        let phase = [-planes.position(plane), -planes.step];
+        if let Some(sky) = sky {
+            stack.compute_screen::<T::Number>(sky, phase);
+        } else {
+            let turns = |phase: f64, offset| {
+                self.map_pixels(|row, column| {
+                    let screen = self.layout.screen(row, column, planes.shift);
+                    T::Number::turns(phase * screen + offset)
+                })
+            };
+            stack.set_screen::<T::Number>(Screen {
+                start: turns(phase[0], 0.5),
+                step: turns(phase[1], 0.0),
+            });
         }
-        stack.transform::<T::Number>(plane - start);
+    }
+
+    /// Transforms a plane. `start` is the one that the w-screen starts on.
+    fn transform(
+        &self,
+        stack: &mut Stack,
+        sky: Option<&SkyBuffers>,
+        start: &mut usize,
+        plane: usize,
+    ) {
+        if plane >= *start + SCREEN_PERIOD {
+            *start = plane;
+            self.set_screen(stack, sky, plane);
+        }
+        stack.transform::<T::Number>(plane - *start);
     }
 
     /// The grid rows from the first to the last that hold visibilities.
@@ -261,10 +318,10 @@ impl<'p, T: Real> Engine<'p, T> {
             .for_each(|(entries, positions, values)| {
                 self.prepare(entries, source, positions, values);
             });
-        stack.upload::<T::Number>(&Samples {
-            positions: bytemuck::cast_slice(&positions),
-            values: source.is_some().then(|| bytemuck::cast_slice(&values)),
-            chunks: &chunks,
+        stack.upload::<T::Number>(Samples {
+            positions: bytemuck::cast_vec(positions),
+            values: source.is_some().then(|| bytemuck::cast_vec(values)),
+            chunks,
         })
     }
 
@@ -302,29 +359,31 @@ impl<'p, T: Real> Engine<'p, T> {
     fn store<V: Real>(
         &self,
         entries: Entries<'_>,
-        values: &[Complex<T>],
+        values: Download<'_, Complex<T::Number>>,
         sink: &Chunks<'_, Complex<V>>,
     ) {
-        let mut rest = values;
-        let mut jobs = Vec::new();
-        for part in split(entries, JOB) {
-            let (values, remainder) = rest.split_at(count(part));
-            jobs.push((part, values));
-            rest = remainder;
-        }
-        jobs.into_par_iter().for_each(|(entries, mut values)| {
-            for (_, span) in entries {
-                let (part, remainder) = values.split_at(span.count as usize);
-                self.visibilities.write(*span, part.iter().copied(), sink);
-                values = remainder;
+        values.read(|values| {
+            let mut rest: &[Complex<T>] = bytemuck::cast_slice(values);
+            let mut jobs = Vec::new();
+            for part in split(entries, JOB) {
+                let (values, remainder) = rest.split_at(count(part));
+                jobs.push((part, values));
+                rest = remainder;
             }
+            jobs.into_par_iter().for_each(|(entries, mut values)| {
+                for (_, span) in entries {
+                    let (part, remainder) = values.split_at(span.count as usize);
+                    self.visibilities.write(*span, part.iter().copied(), sink);
+                    values = remainder;
+                }
+            });
         });
     }
 }
 
 /// Upper bound to the number of copies of the data on its way to or from the GPU, from
 /// measurements.
-const COPIES: usize = 4;
+const COPIES: usize = 2;
 
 /// Upper bound to the memory of the host, in bytes, apart from [`per_visibility`].
 pub(crate) const fn fixed_memory<T: Real>(pixels: [usize; 2]) -> usize {

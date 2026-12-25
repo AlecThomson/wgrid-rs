@@ -116,8 +116,9 @@ fn estimate_is_an_upper_bound() -> Result<(), Box<dyn Error>> {
         }
     }
     assert!(ratios.iter().all(|&ratio| ratio <= 1.0), "{ratios:.2?}");
-    // It should also not be far too high.
-    assert!(ratios.iter().any(|&ratio| ratio > 0.5), "{ratios:.2?}");
+    // It should also not be far too high. For a GPU, it depends on how many copies are queued.
+    let tight = if cfg!(feature = "gpu") { 0.3 } else { 0.5 };
+    assert!(ratios.iter().any(|&ratio| ratio > tight), "{ratios:.2?}");
     eprintln!("{ratios:.2?}");
     Ok(())
 }

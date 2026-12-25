@@ -13,7 +13,7 @@ use cubecl::prelude::*;
 use cubecl::server::Handle;
 
 use crate::arithmetic::{Pair, wrap};
-use crate::device::{Device, Real, UNITS, to_u32, workgroups};
+use crate::device::{Device, Real, UNITS, group, to_u32, workgroups};
 use crate::stack::{Batch, Shape};
 use num_complex::Complex;
 
@@ -37,15 +37,15 @@ pub struct Chunk {
 }
 
 /// Visibilities that share their first w-plane.
-#[derive(Debug, Clone, Copy)]
-pub struct Samples<'a, T> {
+#[derive(Debug, Clone)]
+pub struct Samples<T> {
     /// Coordinates at which to evaluate the kernel's polynomials along rows, columns and w. The
     /// last entry is the first cell under the kernel, counted along the rows of the tile.
-    pub positions: &'a [[T; 4]],
+    pub positions: Vec<[T; 4]>,
     /// Zero if absent.
-    pub values: Option<&'a [Complex<T>]>,
+    pub values: Option<Vec<Complex<T>>>,
     /// These cover all visibilities.
-    pub chunks: &'a [Chunk],
+    pub chunks: Vec<Chunk>,
 }
 
 /// Shape of a kernel.
@@ -89,7 +89,7 @@ impl Coefficients {
                 blocks: (TILE + support - 1).div_ceil(support),
                 deep,
             },
-            buffer: device.upload(&padded),
+            buffer: device.upload(padded),
             native: device.adds_atomically::<T>(),
         }
     }
@@ -259,11 +259,6 @@ fn along_w<F: Float>(
     }
 }
 
-#[cube]
-fn chunk() -> usize {
-    CUBE_POS_Y as usize * CUBE_COUNT_X as usize + CUBE_POS_X as usize
-}
-
 #[expect(
     clippy::too_many_arguments,
     reason = "a kernel gets its data as separate arguments"
@@ -282,7 +277,7 @@ fn collect<F: Float, A: Accumulate>(
     depth: usize,
     #[comptime] kernel: Kernel,
 ) {
-    let chunk = chunk();
+    let chunk = group();
     if chunk >= chunks {
         terminate!();
     }
@@ -341,7 +336,7 @@ fn interpolate<F: Float>(
     depth: usize,
     #[comptime] kernel: Kernel,
 ) {
-    let chunk = chunk();
+    let chunk = group();
     if chunk >= chunks {
         terminate!();
     }

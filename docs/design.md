@@ -56,7 +56,9 @@ that falls short, CubeCL can pass its buffers to cuFFT and hipFFT. The
 in the grid, and copies the visibilities to the GPU one w-plane at a time, while the GPU works on
 earlier planes. They stay there for as many planes as the kernel is wide. The GPU grids, transforms
 and applies the w-screen. The phase of the screen is a fixed-point fraction of a turn, which wraps
-around without rounding, so single precision suffices for any number of planes.
+around without rounding, so single precision suffices for any number of planes. Where the GPU has
+double precision, it also computes that phase and corrects the image. Apple's GPUs do not, so there
+the host does both.
 
 **Kernels for GPUs have their own crate.** They run without bounds checks, which needs `unsafe`.
 `wgridrs` forbids it, and passes plain arrays to `wgridrs-gpu`.

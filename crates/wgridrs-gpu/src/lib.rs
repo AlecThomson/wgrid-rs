@@ -19,9 +19,11 @@ mod arithmetic;
 mod device;
 mod fft;
 mod sampling;
+mod sky;
 mod stack;
 
-pub use device::{Device, Error, Precision, Real};
+pub use device::{Device, Download, Error, Precision, Real};
 pub use fft::size_at_least;
 pub use sampling::{Chunk, MAX_CHUNK, Samples, TILE};
+pub use sky::{Sky, SkyBuffers};
 pub use stack::{Batch, Direction, Screen, Shape, Stack, Window};

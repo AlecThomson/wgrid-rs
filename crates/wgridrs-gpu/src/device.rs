@@ -1,13 +1,17 @@
 //! Access to devices.
 
 use std::fmt;
+use std::marker::PhantomData;
+use std::pin::Pin;
 use std::sync::LazyLock;
 
 use bytemuck::Pod;
+use cubecl::bytes::Bytes;
 use cubecl::client::Client;
 use cubecl::features::{AtomicUsage, EnumSet};
+use cubecl::future::reader::read_sync;
 use cubecl::prelude::*;
-use cubecl::server::Handle;
+use cubecl::server::{Handle, ServerError};
 
 /// Units per workgroup that every device supports.
 pub(crate) const UNITS: usize = 256;
@@ -128,10 +132,7 @@ impl Device {
         let properties = self.client.properties();
         let accumulates = self.adds_atomically::<T>()
             || self.has_atomic::<T::Turns>(AtomicUsage::LoadStore | AtomicUsage::CompareExchange);
-        if !accumulates
-            || !properties.supports_type(T::elem_type_native())
-            || !properties.supports_type(T::Turns::elem_type_native())
-        {
+        if !accumulates || !self.supports::<T>() || !self.supports::<T::Turns>() {
             return Err(Error::Precision(T::NAME));
         }
         if buffer as u64 > properties.memory.max_page_size {
@@ -154,22 +155,59 @@ impl Device {
         properties.atomic_type_usage(element).is_superset(usage)
     }
 
-    /// Copies a slice to the device.
-    pub(crate) fn upload<E: Pod>(&self, data: &[E]) -> Handle {
-        self.client.create_from_slice(bytemuck::cast_slice(data))
+    /// Whether the device can calculate with this type.
+    pub(crate) fn supports<E: Scalar>(&self) -> bool {
+        self.client
+            .properties()
+            .supports_type(E::elem_type_native())
     }
 
-    /// Copies a buffer to the host.
+    /// Moves data to the device.
+    pub(crate) fn upload<E: Pod + Send + Sync>(&self, data: Vec<E>) -> Handle {
+        self.client.create(Bytes::from_elems(data))
+    }
+
+    /// Starts to copy a buffer to the host.
+    pub(crate) fn download<E: Pod>(&self, buffer: Handle) -> Download<'_, E> {
+        Download {
+            bytes: Box::pin(self.client.read_async(vec![buffer])),
+            element: PhantomData,
+        }
+    }
+}
+
+type Read<'d> = dyn Future<Output = Result<Vec<Bytes>, ServerError>> + Send + 'd;
+
+/// Data on its way to the host. The device can go on working.
+pub struct Download<'d, E> {
+    bytes: Pin<Box<Read<'d>>>,
+    element: PhantomData<E>,
+}
+
+impl<E> fmt::Debug for Download<'_, E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Download").finish_non_exhaustive()
+    }
+}
+
+impl<E: Pod> Download<'_, E> {
+    /// Waits for the data, and passes them to a function.
     ///
     /// # Panics
     ///
     /// Panics if the device has failed.
-    pub(crate) fn download<E: Pod>(&self, buffer: Handle) -> Vec<E> {
-        match self.client.read_one(buffer) {
-            Ok(bytes) => bytemuck::pod_collect_to_vec(&bytes),
+    pub fn read<R>(self, f: impl FnOnce(&[E]) -> R) -> R {
+        match read_sync(self.bytes) {
+            Ok(buffers) => f(bytemuck::cast_slice(&buffers[0])),
             Err(error) => panic!("the GPU failed: {error}"),
         }
     }
+}
+
+/// Index of the workgroup, in a kernel launched with [`workgroups`].
+#[cube]
+pub(crate) fn group() -> usize {
+    CUBE_POS_Y as usize * CUBE_COUNT_X as usize + CUBE_POS_X as usize
 }
 
 /// At least `count` workgroups, within the limit of 65535 along each axis.

@@ -94,14 +94,6 @@ pub(crate) struct Fft {
     roots: [Handle; 2],
 }
 
-/// The image on the device, and what turns it into the images of w-planes.
-#[derive(Debug, Clone)]
-pub(crate) struct ImageBuffers {
-    pub(crate) image: Handle,
-    /// Phase of the first plane in turns, and the step from one plane to the next.
-    pub(crate) screen: [Handle; 2],
-}
-
 /// Largest number of cells along an axis.
 const MAX_SIZE: usize = 1 << 16;
 
@@ -164,7 +156,7 @@ impl Fft {
                     [T::narrow(cos), T::narrow(sin)]
                 })
                 .collect();
-            device.upload(bytemuck::cast_slice::<_, T>(&roots))
+            device.upload(roots)
         };
         Self {
             shape: *shape,
@@ -190,12 +182,25 @@ impl Fft {
         &self,
         device: &Device,
         [grid, scratch]: [&Handle; 2],
-        buffers: &ImageBuffers,
+        image: &Handle,
+        screen: Option<&[Handle; 2]>,
         plane: usize,
     ) {
         let cells = self.shape.cells[0] * self.shape.cells[1];
         let pixels = self.shape.image[0].count * self.shape.image[1].count;
-        let screen = if self.shape.screened { pixels } else { 1 };
+        assert_eq!(
+            self.shape.screened,
+            screen.is_some(),
+            "presence of a screen"
+        );
+        // The kernel does not use the screen if there is none, but still needs a buffer.
+        let (screen, turns) = screen.map_or_else(
+            || {
+                let buffer = device.client.empty(size_of::<T::Turns>());
+                ([buffer.clone(), buffer], 1)
+            },
+            |screen| (screen.clone(), pixels),
+        );
         for (i, pass) in self.passes.into_iter().enumerate() {
             let (from, to) = if i % 2 == 0 {
                 (grid, scratch)
@@ -229,10 +234,10 @@ impl Fft {
                     CubeDim::new_1d(to_u32(pass.lines * pass.radices[0].max(pass.radices[1]))),
                     BufferArg::from_raw_parts(from.clone(), cells),
                     BufferArg::from_raw_parts(roots.clone(), pass.size),
-                    BufferArg::from_raw_parts(buffers.screen[0].clone(), screen),
-                    BufferArg::from_raw_parts(buffers.screen[1].clone(), screen),
+                    BufferArg::from_raw_parts(screen[0].clone(), turns),
+                    BufferArg::from_raw_parts(screen[1].clone(), turns),
                     BufferArg::from_raw_parts(to.clone(), cells),
-                    BufferArg::from_raw_parts(buffers.image.clone(), pixels),
+                    BufferArg::from_raw_parts(image.clone(), pixels),
                     to_u32(plane),
                     along.first,
                     along.count,

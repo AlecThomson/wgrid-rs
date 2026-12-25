@@ -32,7 +32,7 @@ pub(crate) struct Axis {
     ///
     /// For an image away from the phase centre, tilting the w-planes to be tangential to the
     /// sky at its centre reduces their number.
-    tilt: f64,
+    pub(crate) tilt: f64,
 }
 
 impl Axis {

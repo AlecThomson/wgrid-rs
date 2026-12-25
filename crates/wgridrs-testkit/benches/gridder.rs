@@ -68,6 +68,8 @@ fn bench<T: Precision + Real>(
                 },
             )
         };
+        // The benchmarks would otherwise ignore an error.
+        plan()?;
         group.bench_function(BenchmarkId::new("wgridrs/grid", size), |bencher| {
             bencher.iter(|| plan().map(|plan| wgridrs::grid(&plan, black_box(&visibilities))));
         });

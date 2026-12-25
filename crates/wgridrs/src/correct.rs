@@ -15,13 +15,7 @@ pub(crate) fn correct<T: Real>(layout: &Layout, kernel: &Parameters, image: &mut
     let level = Level::new();
     let Layout { rows, columns, .. } = layout;
     let correction = Correction::new(kernel);
-    let along = |axis: &Axis| {
-        let offsets: Vec<f64> = (0..axis.pixels).map(|pixel| axis.offset(pixel)).collect();
-        let mut factors = vec![0.0; axis.pixels];
-        correction.evaluate(&offsets, &mut factors);
-        factors
-    };
-    let (along_rows, along_columns) = (along(rows), along(columns));
+    let [along_rows, along_columns] = [rows, columns].map(|axis| along(&correction, axis));
     image
         .par_chunks_exact_mut(rows.pixels)
         .enumerate()
@@ -49,4 +43,12 @@ pub(crate) fn correct<T: Real>(layout: &Layout, kernel: &Parameters, image: &mut
                 });
             },
         );
+}
+
+/// Factors that undo the effect of the gridding kernel along an axis.
+pub(crate) fn along(correction: &Correction, axis: &Axis) -> Vec<f64> {
+    let offsets: Vec<f64> = (0..axis.pixels).map(|pixel| axis.offset(pixel)).collect();
+    let mut factors = vec![0.0; axis.pixels];
+    correction.evaluate(&offsets, &mut factors);
+    factors
 }
