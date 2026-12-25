@@ -155,6 +155,7 @@ pub fn plan<'a, T: Real>(
                 .as_deref()
                 .is_none_or(|weights| weights[index] != T::ZERO)
     };
+    let t0 = std::time::Instant::now();
     let extent = (0..baselines.rows())
         .into_par_iter()
         .map(|row| {
@@ -176,6 +177,7 @@ pub fn plan<'a, T: Real>(
         });
     }
 
+    eprintln!("T extent+candidates {:.1?}", t0.elapsed()); let t0 = std::time::Instant::now();
     let backend = Backend::open(device)?;
     let curvature = Curvature::new(&geometry);
     let workload = Workload::new::<T>(&geometry, w_term, &curvature, &extent, device);
@@ -201,7 +203,9 @@ pub fn plan<'a, T: Real>(
         choice.kernel.support,
         workload.prefers_transposed(choice.cells),
     );
+    eprintln!("T open+choose {:.1?} planes={} s={} cells={:?}", t0.elapsed(), layout.plane_count(), choice.kernel.support, choice.cells); let t0 = std::time::Instant::now();
     let index = Index::new(&baselines, &layout, selected);
+    eprintln!("T index {:.1?}", t0.elapsed());
     Ok(Plan {
         baselines,
         geometry,

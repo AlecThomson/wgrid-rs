@@ -79,21 +79,22 @@ impl<'p, T: Real> Engine<'p, T> {
 
     /// Overwrites `image` with that of the visibilities from `source`.
     pub(crate) fn grid(&self, source: &Source<'_, T>, image: &mut [T]) {
-        let sky = self.sky();
+        let t0 = std::time::Instant::now(); let sky = self.sky(); eprintln!("T sky {:.1?}", t0.elapsed()); let t0 = std::time::Instant::now();
         let mut stack = self.stack(Direction::ToImage, None);
         let mut start = 0;
         self.set_screen(&mut stack, sky.as_ref(), start);
+        eprintln!("T stack+screen {:.1?}", t0.elapsed()); let t0 = std::time::Instant::now(); let (mut loads, mut launches) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
         let mut active: VecDeque<Active<'p>> = VecDeque::new();
         let depth = self.layout.depth();
         for plane in 0..self.layout.plane_count() {
             let mut is_empty = active.is_empty();
             for Active { first, batch, .. } in &active {
-                stack.grid::<T::Number>(batch, plane - first);
+                let t1 = std::time::Instant::now(); stack.grid::<T::Number>(batch, plane - first); launches += t1.elapsed();
             }
             for entries in split(self.index.plane(plane), BATCH) {
                 is_empty = false;
-                let batch = self.load(&stack, entries, Some(source));
-                stack.grid::<T::Number>(&batch, 0);
+                let t1 = std::time::Instant::now(); let batch = self.load(&stack, entries, Some(source)); loads += t1.elapsed();
+                let t1 = std::time::Instant::now(); stack.grid::<T::Number>(&batch, 0); launches += t1.elapsed();
                 if depth > 1 {
                     active.push_back(Active {
                         first: plane,
@@ -103,17 +104,18 @@ impl<'p, T: Real> Engine<'p, T> {
                 }
             }
             if !is_empty {
-                self.transform(&mut stack, sky.as_ref(), &mut start, plane);
+                let t1 = std::time::Instant::now(); self.transform(&mut stack, sky.as_ref(), &mut start, plane); launches += t1.elapsed();
             }
             active.retain(|active| active.first + depth > plane + 1);
         }
+        eprintln!("T loop {:.1?} loads {:.1?} launches {:.1?}", t0.elapsed(), loads, launches); let t0 = std::time::Instant::now();
         if let Some(sky) = &sky {
             stack.correct::<T::Number>(sky);
         }
-        stack.image::<T::Number>().read(|pixels| {
+        stack.image::<T::Number>().read(|pixels| { eprintln!("T wait {:.1?}", t0.elapsed()); let t0 = std::time::Instant::now();
             (image.par_chunks_mut(COPY))
                 .zip(bytemuck::cast_slice(pixels).par_chunks(COPY))
-                .for_each(|(image, pixels)| image.copy_from_slice(pixels));
+                .for_each(|(image, pixels)| image.copy_from_slice(pixels)); eprintln!("T copy {:.1?}", t0.elapsed());
         });
         if sky.is_none() {
             correct(&self.layout.swapped(), self.kernel, image);
@@ -122,7 +124,7 @@ impl<'p, T: Real> Engine<'p, T> {
 
     /// Predicts the selected visibilities. Leaves the others unchanged.
     pub(crate) fn degrid<V: Real>(&self, image: &[T], visibilities: &mut [Complex<V>]) {
-        let sky = self.sky();
+        let t0 = std::time::Instant::now(); let sky = self.sky(); eprintln!("T sky {:.1?}", t0.elapsed()); let t0 = std::time::Instant::now();
         let mut image: Vec<T> = image.par_iter().copied().collect();
         if sky.is_none() {
             correct(&self.layout.swapped(), self.kernel, &mut image);
@@ -133,6 +135,7 @@ impl<'p, T: Real> Engine<'p, T> {
         }
         let mut start = 0;
         self.set_screen(&mut stack, sky.as_ref(), start);
+        eprintln!("T stack+screen {:.1?}", t0.elapsed()); let t0 = std::time::Instant::now(); let (mut loads, mut launches) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
         let mut active: VecDeque<Active<'p>> = VecDeque::new();
         let mut finished = VecDeque::new();
         let sink = Chunks::new(visibilities, OUTPUT_CHUNK);
@@ -142,13 +145,13 @@ impl<'p, T: Real> Engine<'p, T> {
             if active.is_empty() && new.is_empty() {
                 continue;
             }
-            self.transform(&mut stack, sky.as_ref(), &mut start, plane);
+            let t1 = std::time::Instant::now(); self.transform(&mut stack, sky.as_ref(), &mut start, plane); launches += t1.elapsed();
             for Active { first, batch, .. } in &active {
-                stack.degrid::<T::Number>(batch, plane - first);
+                let t1 = std::time::Instant::now(); stack.degrid::<T::Number>(batch, plane - first); launches += t1.elapsed();
             }
             for entries in split(new, BATCH) {
-                let batch = self.load(&stack, entries, None);
-                stack.degrid::<T::Number>(&batch, 0);
+                let t1 = std::time::Instant::now(); let batch = self.load(&stack, entries, None); loads += t1.elapsed();
+                let t1 = std::time::Instant::now(); stack.degrid::<T::Number>(&batch, 0); launches += t1.elapsed();
                 active.push_back(Active {
                     first: plane,
                     entries,
@@ -165,9 +168,11 @@ impl<'p, T: Real> Engine<'p, T> {
                 }
             }
         }
+        eprintln!("T loop {:.1?} loads {:.1?} launches {:.1?}", t0.elapsed(), loads, launches); let t0 = std::time::Instant::now();
         for (entries, values) in finished {
             self.store(entries, values, &sink);
         }
+        eprintln!("T rest {:.1?}", t0.elapsed());
     }
 
     fn stack(&self, direction: Direction, image: Option<Vec<T::Number>>) -> Stack {
