@@ -301,7 +301,9 @@ pub fn grid_from<T: Real>(
 /// Also panics if a GPU fails, for example because its memory is full.
 #[must_use]
 pub fn degrid<T: Real>(plan: &Plan<'_, T>, image: &[T]) -> Vec<Complex<T>> {
-    let mut visibilities = vec![Complex::ZERO; plan.baselines.visibilities()];
+    // In parallel, because the first access to new memory is slow.
+    let zeros = rayon::iter::repeat_n(Complex::ZERO, plan.baselines.visibilities());
+    let mut visibilities: Vec<_> = zeros.collect();
     degrid_into(plan, image, &mut visibilities);
     visibilities
 }
