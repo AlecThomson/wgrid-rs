@@ -101,7 +101,7 @@ Its code comes from the examples and from tests called `guide`, so that it is kn
 The benchmarks compare against ducc, which must be compiled for the host CPU to be fast:
 
 ```bash
-RUSTFLAGS="-C target-cpu=native" cargo bench
+RUSTFLAGS="-C target-cpu=native" cargo bench --package wgridrs-testkit --bench gridder
 ```
 
 The gridder itself selects its instructions at run time and needs no such flag. To compare a GPU with
@@ -110,6 +110,13 @@ ducc on the CPU, add its kind. ducc takes the number of threads from `DUCC0_NUM_
 
 ```bash
 DUCC0_NUM_THREADS=0 RUSTFLAGS="-C target-cpu=native" cargo bench --package wgridrs-testkit --bench gridder --features cuda
+```
+
+The benchmark `scaling` times every combination of several image sizes and numbers of visibilities,
+and fits how the run times depend on both. A number at the end limits the image size, here to 4096²:
+
+```bash
+DUCC0_NUM_THREADS=0 RUSTFLAGS="-C target-cpu=native" cargo bench --package wgridrs-testkit --bench scaling --features cuda -- 4096
 ```
 
 ## Licence
