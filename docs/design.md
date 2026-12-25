@@ -25,11 +25,23 @@ loop over w-planes: gridding, FFT and w-screen.
 | 2 | C, C++ and Python bindings | ducc's wgridder tests pass for everything in scope |
 | 3 | GPU backend for several vendors | Same accuracy, at least 3 × faster than ducc on a full CPU node |
 | 4 | WSClean integration | Images match those of its current wgridder |
-| 5 | Tuning, automatic backend choice, packages | First release |
+| 5 | Automatic backend choice, from how run times scale; packages | First release |
 | 6 | w-towers | Accuracy follows from the request; used where it is faster |
 | 7 | A-terms | Images match WSClean's IDG gridder |
 
-If phase 3 misses its target, reassess before continuing.
+Phase 3 goes in this order:
+
+1. Grid and degrid on a GPU from Rust.
+2. Measure how run times scale with image size and number of visibilities.
+3. Tune what these measurements show to be slow, starting with the FFT.
+4. Compare with ducc on a full CPU node. If this misses the target, reassess before continuing.
+5. Settle how a failing GPU reports errors, then offer GPUs in C, C++ and Python.
+
+Before the first release:
+
+- Review the dependencies: whether each is needed and the best fit, and how many others it brings in.
+  Most come with CubeCL.
+- Make the crates `ducc` and `ska-sdp-func` show which upstream version they wrap, instead of 0.0.0.
 
 The CPU backend takes 0.44–0.79 × the time of ducc in the benchmarks, with four threads and the
 w-term.

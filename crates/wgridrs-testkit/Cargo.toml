@@ -32,5 +32,9 @@ gpu = []
 name = "gridder"
 harness = false
 
+[[bench]]
+name = "scaling"
+harness = false
+
 [lints]
 workspace = true
