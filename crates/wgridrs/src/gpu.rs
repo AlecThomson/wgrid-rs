@@ -377,7 +377,9 @@ impl<'p, T: Real> Engine<'p, T> {
         values: Download<'_, Complex<T::Number>>,
         sink: &Chunks<'_, Complex<V>>,
     ) {
+        let t0 = std::time::Instant::now();
         values.read(|values| {
+            let t1 = std::time::Instant::now();
             let mut rest: &[Complex<T>] = bytemuck::cast_slice(values);
             let mut jobs = Vec::new();
             for part in split(entries, JOB) {
@@ -392,6 +394,7 @@ impl<'p, T: Real> Engine<'p, T> {
                     values = remainder;
                 }
             });
+            eprintln!("T storewait {:.1?}\nT storewrite {:.1?}", t1 - t0, t1.elapsed());
         });
     }
 }
