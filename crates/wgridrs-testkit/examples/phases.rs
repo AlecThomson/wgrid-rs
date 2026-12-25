@@ -23,6 +23,11 @@ fn show<T: Real>(one: T, size: usize, times: usize, epsilon: f64) {
 }
 fn main() {
     let small = std::env::args().nth(1).is_some_and(|a| a == "small");
+    if std::env::args().nth(1).is_some_and(|a| a == "many") {
+        show(1.0_f32, 1024, 32, 1e-4);
+        show(1.0_f32, 1024, 128, 1e-4);
+        return;
+    }
     let s = if small { 4 } else { 1 };
     show(1.0_f64, 2048 / s, 10, 1e-10);
     show(1.0_f32, 2048 / s, 10, 1e-4);
