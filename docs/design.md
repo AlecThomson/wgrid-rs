@@ -33,7 +33,7 @@ Phase 3 goes in this order:
 
 1. Grid and degrid on a GPU from Rust.
 2. Measure how run times scale with image size and number of visibilities.
-3. Tune what these measurements show to be slow, starting with the FFT.
+3. Tune what these measurements show to be slow.
 4. Compare with ducc on a full CPU node. If this misses the target, reassess before continuing.
 5. Settle how a failing GPU reports errors, then offer GPUs in C, C++ and Python.
 
@@ -60,8 +60,9 @@ On an NVIDIA H100, the first version of this FFT took these multiples of the tim
 | Single | 2.3 | 1.0 | 2.0 | 1.9 | 1.9 |
 | Double | 1.2 | 0.6 | 2.5 | 1.5 | – |
 
-The FFT takes more than 80 % of the run time for 4096² pixels, so it is the first thing to tune. If
-that falls short, CubeCL can pass its buffers to cuFFT and hipFFT. The
+The FFT takes a bit more than half of the GPU's time for 4096² pixels in single precision, and
+gridding most of the rest. If tuning the FFT falls short, CubeCL can pass its buffers to cuFFT and
+hipFFT. The
 [benchmark](https://github.com/AlecThomson/wgrid-rs/pull/14) has the details.
 
 **The host does what needs double precision for coordinates.** It finds the place of each visibility
