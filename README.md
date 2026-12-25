@@ -3,25 +3,8 @@
 [![CI](https://github.com/AlecThomson/wgrid-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AlecThomson/wgrid-rs/actions/workflows/ci.yml)
 [![Documentation](https://readthedocs.org/projects/wgrid-rs/badge/?version=latest)](https://wgrid-rs.readthedocs.io/en/latest/)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue?logo=gnu)](https://github.com/AlecThomson/wgrid-rs/blob/main/LICENSE)
-
 [![Rust 1.97](https://img.shields.io/badge/Rust-1.97+-b7410e?logo=rust)](https://wgrid-rs.readthedocs.io/en/latest/rust.html)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12+-3776ab?logo=python&logoColor=white)](https://wgrid-rs.readthedocs.io/en/latest/python.html)
-[![C++17](https://img.shields.io/badge/C++-17-00599c?logo=cplusplus)](https://wgrid-rs.readthedocs.io/en/latest/c.html)
-[![C99](https://img.shields.io/badge/C-99-a8b9cc?logo=c&logoColor=white)](https://wgrid-rs.readthedocs.io/en/latest/c.html)
-[![NumPy 2](https://img.shields.io/badge/NumPy-2+-013243?logo=numpy)](https://wgrid-rs.readthedocs.io/en/latest/python.html)
-
-[![NVIDIA: planned](https://img.shields.io/badge/NVIDIA-planned-lightgrey?logo=nvidia)](https://wgrid-rs.readthedocs.io/en/latest/design.html)
-[![AMD: planned](https://img.shields.io/badge/AMD-planned-lightgrey?logo=amd)](https://wgrid-rs.readthedocs.io/en/latest/design.html)
-[![Apple: planned](https://img.shields.io/badge/Apple-planned-lightgrey?logo=apple)](https://wgrid-rs.readthedocs.io/en/latest/design.html)
-
-[![rustfmt](https://img.shields.io/badge/format-rustfmt-b7410e?logo=rust)](https://github.com/rust-lang/rustfmt)
-[![Clippy: pedantic and nursery](https://img.shields.io/badge/clippy-pedantic_+_nursery-b7410e?logo=rust)](https://github.com/AlecThomson/wgrid-rs/blob/main/Cargo.toml)
-[![cargo-deny](https://img.shields.io/badge/dependencies-cargo--deny-b7410e?logo=rust)](https://github.com/AlecThomson/wgrid-rs/blob/main/deny.toml)
-[![ClangFormat](https://img.shields.io/badge/format-ClangFormat-262d3a?logo=llvm)](https://clang.llvm.org/docs/ClangFormat.html)
-[![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
-[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-[![ty](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ty/main/assets/badge/v0.json)](https://github.com/astral-sh/ty)
-[![mypy: strict](https://img.shields.io/badge/mypy-strict-2a6db2)](https://mypy-lang.org)
 
 Gridding and degridding of radio interferometric visibilities in Rust. It follows the algorithm
 of the wgridder in [ducc](https://gitlab.mpcdf.mpg.de/mtr/ducc)
