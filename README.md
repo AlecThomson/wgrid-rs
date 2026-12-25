@@ -100,7 +100,8 @@ DUCC0_NUM_THREADS=0 RUSTFLAGS="-C target-cpu=native" cargo bench --package wgrid
 ```
 
 The benchmark `scaling` times every combination of several image sizes and numbers of visibilities,
-and fits how the run times depend on both. A number at the end limits the image size, here to 4096²:
+and fits how the run times depend on both. It tries several numbers of threads for ducc and reports the
+fastest. A number at the end limits the image size, here to 4096²:
 
 ```bash
 DUCC0_NUM_THREADS=0 RUSTFLAGS="-C target-cpu=native" cargo bench --package wgridrs-testkit --bench scaling --features cuda -- 4096
