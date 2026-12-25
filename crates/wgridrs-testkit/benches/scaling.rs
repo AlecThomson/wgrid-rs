@@ -3,11 +3,15 @@
 //!
 //! It times every combination of the two, because they depend on each other: a large image hides the
 //! cost of the visibilities, and the reverse. An argument sets the largest image size.
+//!
+//! ducc runs with the number of threads that suits it best, because small images take longer with too
+//! many.
 
 #![expect(clippy::print_stdout, reason = "the output is the result")]
 
 use std::error::Error;
 use std::hint::black_box;
+use std::iter::successors;
 use std::time::Instant;
 
 use ducc::Ducc;
@@ -19,6 +23,8 @@ const SIZES: [usize; 4] = [1024, 2048, 4096, 8192];
 /// Numbers of integrations, each with 129 024 visibilities.
 const TIMES: [usize; 3] = [8, 32, 128];
 const REPEATS: usize = 3;
+/// How many numbers of threads to try with ducc, each half the previous one.
+const THREADS: usize = 4;
 const EPSILON: f64 = 1e-4;
 const NAMES: [&str; 4] = ["wgridrs grid", "ducc grid", "wgridrs degrid", "ducc degrid"];
 
@@ -38,15 +44,30 @@ fn time<R, E>(f: impl Fn() -> Result<R, E>) -> Result<f64, E> {
     })
 }
 
+/// Shortest of a few run times with the best number of threads.
+fn time_threads<R, E>(f: impl Fn(usize) -> Result<R, E>) -> Result<f64, E> {
+    let counts = successors(Some(ducc::max_threads()), |threads| Some(threads / 2));
+    let (mut shortest, mut best) = (f64::INFINITY, 0);
+    for threads in counts.take(THREADS).take_while(|&threads| threads > 0) {
+        let start = Instant::now();
+        black_box(f(threads)?);
+        let seconds = start.elapsed().as_secs_f64();
+        if seconds < shortest {
+            (shortest, best) = (seconds, threads);
+        }
+    }
+    Ok(shortest.min(time(|| f(best))?))
+}
+
 fn measure(array: &Array, size: usize, times: usize) -> Result<Sample, Box<dyn Error>> {
     let frequencies = (0..64).map(|i| 1.1e9 + 4e6 * f64::from(i)).collect();
     let observation = array.observe(-0.8, times, frequencies);
     let baselines = observation.baselines();
     let geometry = observation.geometry(size);
     let w_term = WTerm::Correct { divide_by_n: false };
-    let ducc = Ducc {
+    let ducc = |threads| Ducc {
         epsilon: EPSILON,
-        threads: 0,
+        threads,
     };
     let plan = || {
         wgridrs::plan(
@@ -67,9 +88,11 @@ fn measure(array: &Array, size: usize, times: usize) -> Result<Sample, Box<dyn E
         visibilities: baselines.visibilities() as f64,
         seconds: [
             time(|| plan().map(|plan| wgridrs::grid(&plan, &visibilities)))?,
-            time(|| ducc.grid(&baselines, &geometry, w_term, &visibilities))?,
+            time_threads(|threads| {
+                ducc(threads).grid(&baselines, &geometry, w_term, &visibilities)
+            })?,
             time(|| plan().map(|plan| wgridrs::degrid(&plan, &image)))?,
-            time(|| ducc.degrid(&baselines, &geometry, w_term, &image))?,
+            time_threads(|threads| ducc(threads).degrid(&baselines, &geometry, w_term, &image))?,
         ],
     })
 }
@@ -113,7 +136,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         seed: 0,
     };
     println!(
-        "ducc uses {} threads. Times are in ms.\n",
+        "ducc uses up to {} threads. Times are in ms.\n",
         ducc::max_threads()
     );
     println!(
