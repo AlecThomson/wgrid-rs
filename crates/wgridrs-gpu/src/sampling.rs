@@ -3,7 +3,8 @@
 //! The visibilities are sorted into tiles, and those of a tile split into chunks. A workgroup
 //! collects a chunk in shared memory and adds it to the grid with atomics. Each unit owns the cells
 //! with one residue modulo the support of the kernel. A visibility covers exactly one of them, so
-//! the units need no synchronisation.
+//! the units can add to their cells without synchronisation. They work on a few visibilities at a
+//! time, for which they first share the evaluation of the kernel's polynomials.
 //!
 //! Devices that cannot add to floating-point numbers atomically exchange their bits instead.
 
@@ -60,6 +61,38 @@ struct Kernel {
     deep: bool,
 }
 
+impl Kernel {
+    /// Number of units that collect a chunk.
+    const fn units(&self) -> usize {
+        self.support * self.support
+    }
+
+    /// Number of cells that a workgroup collects.
+    const fn cells(&self) -> usize {
+        self.units() * self.blocks * self.blocks
+    }
+
+    /// Number of polynomials to evaluate for each visibility.
+    const fn weights(&self) -> usize {
+        2 * self.support + self.deep as usize
+    }
+
+    /// Number of visibilities to work on at a time, such that each unit evaluates one polynomial.
+    const fn visibilities(&self) -> usize {
+        self.units() / self.weights()
+    }
+
+    const fn new(support: usize, terms: usize, deep: bool) -> Self {
+        assert!(support >= 3, "a unit for each polynomial");
+        Self {
+            support,
+            groups: terms.div_ceil(4),
+            blocks: (TILE + support - 1).div_ceil(support),
+            deep,
+        }
+    }
+}
+
 /// Coefficients of the kernel's polynomials.
 #[derive(Debug, Clone)]
 pub(crate) struct Coefficients {
@@ -73,22 +106,17 @@ impl Coefficients {
     /// Expects the polynomial of each cell under the kernel, by descending order.
     pub(crate) fn new<T: Real>(device: &Device, polynomials: &[Vec<T>], deep: bool) -> Self {
         let support = polynomials.len();
-        let groups = polynomials[0].len().div_ceil(4);
+        let kernel = Kernel::new(support, polynomials[0].len(), deep);
         let zero = T::narrow(0.0);
         let padded: Vec<T> = polynomials
             .iter()
             .flat_map(|terms| {
-                let padding = std::iter::repeat_n(zero, 4 * groups - terms.len());
+                let padding = std::iter::repeat_n(zero, 4 * kernel.groups - terms.len());
                 padding.chain(terms.iter().copied())
             })
             .collect();
         Self {
-            kernel: Kernel {
-                support,
-                groups,
-                blocks: (TILE + support - 1).div_ceil(support),
-                deep,
-            },
+            kernel,
             buffer: device.upload(padded),
             native: device.adds_atomically::<T>(),
         }
@@ -96,8 +124,8 @@ impl Coefficients {
 
     /// Bytes of memory that a workgroup shares.
     pub(crate) const fn shared_memory<T>(support: usize) -> usize {
-        let edge = (TILE + support - 1).div_ceil(support) * support;
-        edge * edge * 2 * size_of::<T>()
+        let kernel = Kernel::new(support, 0, true);
+        (2 * kernel.cells() + kernel.units()) * size_of::<T>()
     }
 
     /// Adds visibilities to `grid`. `depth` counts the planes from the first of the batch.
@@ -133,7 +161,7 @@ impl Coefficients {
             collect::launch_unchecked::<T, A>(
                 &device.client,
                 workgroups(batch.chunks),
-                CubeDim::new_1d(to_u32(support * support)),
+                CubeDim::new_1d(to_u32(self.kernel.units())),
                 BufferArg::from_raw_parts(batch.starts.clone(), batch.chunks + 1),
                 BufferArg::from_raw_parts(batch.origins.clone(), batch.chunks),
                 BufferArg::from_raw_parts(batch.positions.clone(), batch.count),
@@ -244,21 +272,6 @@ fn evaluate<F: Float>(
     sum
 }
 
-/// The kernel along w, which is the same for all cells of a visibility.
-#[cube]
-fn along_w<F: Float>(
-    coefficients: &[Vector<F, Const<4>>],
-    depth: usize,
-    x: F,
-    #[comptime] kernel: Kernel,
-) -> F {
-    if comptime!(kernel.deep) {
-        evaluate::<F>(coefficients, depth, x, comptime!(kernel.groups))
-    } else {
-        F::new(1.0_f32)
-    }
-}
-
 #[expect(
     clippy::too_many_arguments,
     reason = "a kernel gets its data as separate arguments"
@@ -285,26 +298,53 @@ fn collect<F: Float, A: Accumulate>(
     let blocks = comptime!(to_u32(kernel.blocks));
     let groups = comptime!(kernel.groups);
     let (own_row, own_column) = (UNIT_POS / support, UNIT_POS % support);
-    let mut cells = Shared::<[Pair<F>]>::new_slice(comptime!(
-        (kernel.support * kernel.blocks) * (kernel.support * kernel.blocks)
-    ));
+    let mut cells = Shared::<[Pair<F>]>::new_slice(comptime!(kernel.cells()));
+    let mut weights = Shared::<[F]>::new_slice(comptime!(kernel.units()));
     let own = (UNIT_POS * blocks * blocks) as usize;
     for block in 0..comptime!(kernel.blocks * kernel.blocks) {
         cells[own + block] = Vector::new(F::new(0.0_f32));
     }
 
-    for i in starts[chunk]..starts[chunk + 1] {
-        let position = positions[i as usize];
-        let first = u32::cast_from(position.extract(3usize));
-        let (row, column) = (first / EDGE, first % EDGE);
-        // The cell of this unit among those that the visibility covers.
-        let a = (own_row + support - row % support) % support;
-        let b = (own_column + support - column % support) % support;
-        let weight = evaluate::<F>(coefficients, a as usize, position.extract(0usize), groups)
-            * evaluate::<F>(coefficients, b as usize, position.extract(1usize), groups)
-            * along_w::<F>(coefficients, depth, position.extract(2usize), kernel);
-        let block = ((row + a) / support * blocks + (column + b) / support) as usize;
-        cells[own + block] += values[i as usize] * Vector::new(weight);
+    let count = comptime!(to_u32(kernel.weights()));
+    let (own_visibility, own_weight) = (UNIT_POS / count, UNIT_POS % count);
+    let (axis, cell) = (own_weight / support, own_weight % support);
+    let cell = select(axis == 2, depth, cell as usize);
+    let mut first = starts[chunk];
+    let end = starts[chunk + 1];
+    while first < end {
+        let i = first + own_visibility;
+        if own_visibility < comptime!(to_u32(kernel.visibilities())) && i < end {
+            let position = positions[i as usize];
+            let (row, column) = (position.extract(0usize), position.extract(1usize));
+            let x = select(
+                axis == 0,
+                row,
+                select(axis == 1, column, position.extract(2usize)),
+            );
+            weights[UNIT_POS as usize] = evaluate::<F>(coefficients, cell, x, groups);
+        }
+        sync_cube();
+        #[unroll]
+        for j in 0..comptime!(to_u32(kernel.visibilities())) {
+            let i = first + j;
+            if i < end {
+                let cell = u32::cast_from(positions[i as usize].extract(3usize));
+                let (row, column) = (cell / EDGE, cell % EDGE);
+                // The cell of this unit among those that the visibility covers.
+                let a = (own_row + support - row % support) % support;
+                let b = (own_column + support - column % support) % support;
+                let start = j * count;
+                let mut weight =
+                    weights[(start + a) as usize] * weights[(start + support + b) as usize];
+                if comptime!(kernel.deep) {
+                    weight *= weights[(start + 2 * support) as usize];
+                }
+                let block = ((row + a) / support * blocks + (column + b) / support) as usize;
+                cells[own + block] += values[i as usize] * Vector::new(weight);
+            }
+        }
+        sync_cube();
+        first += comptime!(to_u32(kernel.visibilities()));
     }
 
     let origin = origins[chunk];
@@ -365,8 +405,11 @@ fn interpolate<F: Float>(
             let weight = evaluate::<F>(coefficients, a, position.extract(0usize), groups);
             sum += partial * Vector::new(weight);
         }
-        let weight = along_w::<F>(coefficients, depth, position.extract(2usize), kernel);
-        values[i as usize] += sum * Vector::new(weight);
+        if comptime!(kernel.deep) {
+            let weight = evaluate::<F>(coefficients, depth, position.extract(2usize), groups);
+            sum *= Vector::new(weight);
+        }
+        values[i as usize] += sum;
         i += CUBE_DIM;
     }
 }

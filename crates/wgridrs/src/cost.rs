@@ -99,7 +99,7 @@ impl Workload {
         self.transform_time(cells, 0) < 0.8 * self.transform_time(cells, 1)
     }
 
-    /// Estimated run time in seconds.
+    /// Estimated run time. Only its ratios matter.
     fn time(&self, choice: &Choice) -> f64 {
         match self.device {
             Device::Cpu => self.cpu_time(choice),
@@ -107,15 +107,14 @@ impl Workload {
         }
     }
 
-    /// The constants come from the GPU benchmark on an NVIDIA H100. Only their ratio matters.
+    /// In units of what gridding a visibility costs per cell, which is as much as the transform of a
+    /// cell takes on an NVIDIA H100.
     fn gpu_time(&self, choice: &Choice) -> f64 {
-        const PER_CELL: f64 = 1.0e-10;
-        const PER_SAMPLE: f64 = 1.0e-11;
         let support = choice.kernel.support;
         let depth = if self.curvature.is_some() { support } else { 1 };
         let samples = self.extent.visibilities as f64 * (depth * support * support) as f64;
         let cells = choice.cells[0] as f64 * choice.cells[1] as f64;
-        samples * PER_SAMPLE + choice.planes * cells * PER_CELL
+        choice.planes.mul_add(cells, samples)
     }
 
     /// The constants were fitted to timings on a 2.3 GHz Xeon. Only their ratios matter.
