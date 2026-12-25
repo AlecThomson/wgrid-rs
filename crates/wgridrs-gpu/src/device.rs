@@ -146,7 +146,8 @@ impl Device {
 
     /// Whether one instruction adds to a number that several workgroups share.
     pub(crate) fn adds_atomically<T: Real>(&self) -> bool {
-        self.has_atomic::<T>(AtomicUsage::Add.into())
+        // On AMD GPUs, CubeCL supports this in double precision too, but does not report it.
+        self.has_atomic::<T>(AtomicUsage::Add.into()) || self.client.name() == "hip"
     }
 
     fn has_atomic<E: Scalar>(&self, usage: EnumSet<AtomicUsage>) -> bool {
