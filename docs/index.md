@@ -28,5 +28,6 @@ python
 rust
 c
 conventions
+contributing
 clankers/index
 ```
