@@ -21,9 +21,13 @@ for case in ["dirty", "double", "clean", "clean-double", "large", "facets", "ban
         images.append(np.nan_to_num(fits.getdata(path).astype(float)))
         log = Path(f"run/{case}-{gridder}.log").read_text()
         # The total run time of the jobs that grid and degrid.
-        jobs = re.findall(r"^  (?:invert|predict) +\d+ +[\d.]+ +([\d.]+)", log, re.MULTILINE)
+        jobs = re.findall(
+            r"^  (?:invert|predict) +\d+ +[\d.]+ +([\d.]+)", log, re.MULTILINE
+        )
         times.append(sum(map(float, jobs)))
     else:
         difference = np.std(images[0] - images[1]) / np.std(images[0])
         ducc, wgridrs = times
-        print(f"| {case} | {difference:.1e} | {ducc:.2f} | {wgridrs:.2f} | {ducc / wgridrs:.1f} |")
+        print(
+            f"| {case} | {difference:.1e} | {ducc:.2f} | {wgridrs:.2f} | {ducc / wgridrs:.1f} |"
+        )
