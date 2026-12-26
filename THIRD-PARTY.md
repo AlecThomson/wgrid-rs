@@ -36,8 +36,8 @@ Cargo downloads these, so their code and licence texts are not part of this repo
 `deny.toml` lists the permitted licences, and CI checks every dependency against it.
 
 With the feature `cuda` or `hip`, the build also downloads a compiled LLVM, under Apache-2.0 with the
-LLVM exception, and links it. The Python wheels for recent Linux systems contain it, with its notices
-in `LICENSE-LLVM.txt`. The default build contains neither this nor any other GPU code.
+LLVM exception, and links it. The packages for Linux with support for GPUs contain it, with its
+notices in `LICENSE-LLVM.txt`. The default build contains neither this nor any other GPU code.
 
 Binary releases do contain them and Rust's standard library, and must ship with their licence texts.
 `about.hbs` is the template for these. `cd.yml` adds the result to the Python wheels.
