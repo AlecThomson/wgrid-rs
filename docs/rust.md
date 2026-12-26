@@ -121,4 +121,4 @@ To read the documentation of the crate, run this in your project:
 cargo doc --open --package wgridrs
 ```
 
-It will be on [docs.rs](https://docs.rs) after the first release.
+It is also on [docs.rs](https://docs.rs/wgridrs).
