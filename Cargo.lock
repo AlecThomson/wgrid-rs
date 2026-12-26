@@ -1505,7 +1505,7 @@ checksum = "117240f60069e65410b3ae1bb213295bd828f707b5bec6596a1afc8793ce0cbc"
 
 [[package]]
 name = "ducc"
-version = "0.0.0"
+version = "0.42.0"
 dependencies = [
  "cc",
  "num-complex",
@@ -3859,7 +3859,7 @@ checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "ska-sdp-func"
-version = "0.0.0"
+version = "1.2.2"
 dependencies = [
  "cc",
  "num-complex",
