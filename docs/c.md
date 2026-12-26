@@ -117,7 +117,7 @@ array of `bool`, which `std::vector<bool>` is not:
 :dedent:
 ```
 
-Flagged visibilities can also be zero, but [a mask can be much faster](conventions.md#weights-and-masks).
+Flagged visibilities can also be zero, but [a mask can save more time](conventions.md#weights-and-masks).
 
 Use double precision. The visibilities can still be in single precision:
 

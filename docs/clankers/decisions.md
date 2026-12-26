@@ -104,5 +104,6 @@ single precision, and between 15 % faster and 20 % slower in double precision.
 ## Known differences from ducc
 
 - With division by `n`, a pixel exactly on the horizon is zero. ducc returns infinity.
-- ducc skips visibilities that are zero. Here they must be masked or have zero weight, because a
-  plan is made before the visibilities are known.
+- ducc leaves out visibilities that are zero when it chooses its grid. Here a plan is made before the
+  visibilities are known, so this needs a mask or zero weights. Gridding still skips w-planes on which
+  all visibilities are zero.

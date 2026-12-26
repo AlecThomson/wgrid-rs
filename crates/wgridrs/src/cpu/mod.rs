@@ -70,12 +70,19 @@ impl<'p, T: Real> Engine<'p, T> {
             for plane in 0..self.layout.plane_count() {
                 self.activate(&mut active, plane);
                 let bands = Chunks::new(&mut grid, TILE * columns.cells);
-                active.par_iter_mut().for_each_init(
-                    || Scratch::new(self.layout.support),
-                    |scratch, column| column.grid(self, source, plane, scratch, &bands),
-                );
+                let used: Vec<bool> = active
+                    .par_iter_mut()
+                    .map_init(
+                        || Scratch::new(self.layout.support),
+                        |scratch, column| column.grid(self, source, plane, scratch, &bands),
+                    )
+                    .collect();
                 drop(bands);
-                let occupied = self.occupied_rows(&active);
+                if !used.contains(&true) {
+                    continue;
+                }
+                let columns_used = active.iter().zip(&used).filter(|(_, used)| **used);
+                let occupied = self.occupied_rows(columns_used.map(|(column, _)| column));
                 transform.add_to_image(plane, &mut grid, &occupied, image);
                 grid.par_chunks_exact_mut(columns.cells)
                     .zip(&occupied)
@@ -101,7 +108,7 @@ impl<'p, T: Real> Engine<'p, T> {
         let sink = Chunks::new(visibilities, OUTPUT_CHUNK);
         for plane in 0..self.layout.plane_count() {
             self.activate(&mut active, plane);
-            let occupied = self.occupied_rows(&active);
+            let occupied = self.occupied_rows(active.iter());
             transform.fill_from_image(plane, &image, &mut grid, &occupied);
             active.par_iter_mut().for_each_init(
                 || Scratch::new(self.layout.support),
@@ -142,7 +149,10 @@ impl<'p, T: Real> Engine<'p, T> {
     }
 
     /// Marks the grid rows that hold visibilities.
-    fn occupied_rows(&self, active: &[Column<'p, T>]) -> Vec<bool> {
+    fn occupied_rows<'a>(&self, active: impl Iterator<Item = &'a Column<'p, T>>) -> Vec<bool>
+    where
+        'p: 'a,
+    {
         let mut occupied = vec![false; self.layout.rows.cells];
         let mut previous = None;
         for column in active {

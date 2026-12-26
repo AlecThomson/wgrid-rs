@@ -171,13 +171,20 @@ impl<'p, T: Real> Column<'p, T> {
         self.sparse.retain(|block| !ends(block.entries));
         if self.dense.front().is_some_and(|&entries| ends(entries)) {
             self.dense.pop_front();
-            if self.dense.is_empty() {
-                self.ring = Vec::new();
-            }
+            self.free_ring();
+        }
+    }
+
+    /// Frees the ring if no block needs it any more.
+    fn free_ring(&mut self) {
+        if self.dense.is_empty() {
+            self.ring = Vec::new();
         }
     }
 
     /// Grids the visibilities that touch `plane` and adds that plane of the tile to the grid.
+    ///
+    /// Drops blocks in which all visibilities are zero. Returns whether any others are left.
     pub(super) fn grid(
         &mut self,
         engine: &Engine<'p, T>,
@@ -185,8 +192,9 @@ impl<'p, T: Real> Column<'p, T> {
         plane: usize,
         scratch: &mut Scratch<T>,
         grid: &Chunks<'_, Complex<T>>,
-    ) {
+    ) -> bool {
         if let Some(entries) = self.admit(engine) {
+            let mut is_zero = true;
             for (_, span) in entries {
                 engine.prepare(
                     *span,
@@ -194,11 +202,16 @@ impl<'p, T: Real> Column<'p, T> {
                     &mut scratch.values,
                     &mut scratch.samples,
                 );
+                is_zero &= scratch.samples.is_empty();
                 if scratch.samples.len() >= BATCH {
                     self.grid_dense(engine, plane, &mut scratch.samples);
                 }
             }
             self.grid_dense(engine, plane, &mut scratch.samples);
+            if is_zero {
+                self.dense.pop_back();
+                self.free_ring();
+            }
         }
         for Sparse { entries, samples } in &mut self.sparse {
             let offset = plane - first_plane(entries);
@@ -216,9 +229,14 @@ impl<'p, T: Real> Column<'p, T> {
                 0,
             );
         }
-        let tile = slot(&mut self.ring, &mut scratch.slot, plane, engine);
-        drain(engine.level, tile, self.tile, grid, engine.layout);
-        self.retire(engine, plane);
+        self.sparse.retain(|block| !block.samples.is_empty());
+        let is_used = !self.is_empty();
+        if is_used {
+            let tile = slot(&mut self.ring, &mut scratch.slot, plane, engine);
+            drain(engine.level, tile, self.tile, grid, engine.layout);
+            self.retire(engine, plane);
+        }
+        is_used
     }
 
     fn grid_dense(&mut self, engine: &Engine<'p, T>, plane: usize, samples: &mut Vec<Sample<T>>) {
