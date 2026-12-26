@@ -86,13 +86,18 @@ typedef struct {
 
   /* Number of threads, or zero for one per processor. Default: zero. */
   size_t threads;
+
+  /* Index of the GPU that runs the transforms, or -1 for the CPU. The library has to be built for
+   * this kind of GPU. Default: -1. */
+  int gpu;
 } wgridrs_options;
 
 wgridrs_options wgridrs_options_default(void);
 
 /* Upper bounds to the memory needed, in bytes.
  *
- * They cover a plan and one transform at a time, but not the arrays that the caller provides. */
+ * They cover a plan and one transform at a time, but not the arrays that the caller provides, nor
+ * the memory of a GPU. */
 typedef struct {
   /* Memory that does not depend on the number of visibilities. */
   size_t fixed;

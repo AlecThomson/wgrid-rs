@@ -6,17 +6,17 @@
 [![Python 3.12](https://img.shields.io/badge/Python-3.12+-3776ab?logo=python&logoColor=white)](https://wgrid-rs.readthedocs.io/en/latest/python.html)
 [![C++17](https://img.shields.io/badge/C++-17-00599c?logo=cplusplus)](https://wgrid-rs.readthedocs.io/en/latest/c.html)
 
-[![NVIDIA: planned](https://img.shields.io/badge/NVIDIA-planned-lightgrey?logo=nvidia)](https://wgrid-rs.readthedocs.io/en/latest/design.html)
-[![AMD: planned](https://img.shields.io/badge/AMD-planned-lightgrey?logo=amd)](https://wgrid-rs.readthedocs.io/en/latest/design.html)
-[![Apple: planned](https://img.shields.io/badge/Apple-planned-lightgrey?logo=apple)](https://wgrid-rs.readthedocs.io/en/latest/design.html)
+[![NVIDIA: CUDA](https://img.shields.io/badge/NVIDIA-CUDA-76b900?logo=nvidia)](https://wgrid-rs.readthedocs.io/en/latest/conventions.html#gpus)
+[![AMD: HIP](https://img.shields.io/badge/AMD-HIP-ed1c24?logo=amd)](https://wgrid-rs.readthedocs.io/en/latest/conventions.html#gpus)
+[![Apple: Metal](https://img.shields.io/badge/Apple-Metal-555555?logo=apple)](https://wgrid-rs.readthedocs.io/en/latest/conventions.html#gpus)
 
 Gridding and degridding of radio interferometric visibilities in Rust. It follows the algorithm
 of the wgridder in [ducc](https://gitlab.mpcdf.mpg.de/mtr/ducc)
 ([Arras et al. 2021](https://arxiv.org/abs/2010.10122),
 [Ye et al. 2021](https://arxiv.org/abs/2101.11172)).
 
-The CPU gridder works, from Rust, C, C++ and Python. The GPU backend is new. It is only available from
-Rust so far, and has not been tuned.
+The gridder works on CPUs and GPUs, from Rust, C, C++ and Python. The GPU backend is new and still being
+tuned.
 The interface may change until the first release. See the [design] for the plan.
 
 ```python

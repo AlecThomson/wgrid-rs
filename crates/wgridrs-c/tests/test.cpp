@@ -40,6 +40,7 @@ struct Observation {
   // Frequency and row of each visibility.
   std::vector<std::pair<double, std::size_t>> visibilities;
   std::unique_ptr<bool[]> mask;
+  int gpu = -1;
 
   Observation() {
     std::mt19937 random(1);
@@ -56,7 +57,7 @@ struct Observation {
     for (std::size_t i = 0; i < visibilities.size(); ++i) mask[i] = i % 7 != 0;
   }
 
-  // Here and in options(), every member differs from its default.
+  // Here and in options(), every member differs from its default, except on the CPU.
   wgridrs::Baselines baselines() const {
     wgridrs::Baselines baselines(uvw, frequencies, band_of_row, band_sizes);
     baselines.flip[1] = true;
@@ -69,6 +70,7 @@ struct Observation {
     options.oversampling[1] = 2.0;
     options.mask = mask.get();
     options.threads = 2;
+    options.gpu = gpu;
     return options;
   }
 
@@ -298,6 +300,11 @@ void test_errors(const Observation &observation) {
   });
   check(message.find("band 2") != std::string::npos, "message for an unknown band");
 
+  wgridrs::Options options;
+  options.gpu = 1000;
+  message = message_of([&] { wgridrs::plan<float>(baselines, observation.geometry, options); });
+  check(message.find("GPU with index 1000") != std::string::npos, "message for a missing GPU");
+
   const auto plan = wgridrs::plan<float>(baselines, observation.geometry);
   std::vector<float> image(plan.pixels);
   message.clear();
@@ -317,12 +324,17 @@ void test_errors(const Observation &observation) {
 }  // namespace
 
 int main() {
-  const Observation observation;
+  Observation observation;
   test_results<float>(observation, 1e-4, true, "single");
   test_results<double>(observation, 1e-9, false, "double");
   test_mixed_precision(observation);
   test_memory(observation);
   test_sizes(observation);
   test_errors(observation);
+#ifdef TEST_GPU
+  observation.gpu = 0;
+  test_results<float>(observation, 1e-4, true, "single on a GPU");
+  test_results<double>(observation, 1e-9, false, "double on a GPU");
+#endif
   return failures == 0 ? 0 : 1;
 }

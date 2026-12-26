@@ -12,6 +12,14 @@ Until the first release, `Cargo.toml` has to refer to the repository:
 wgridrs = { git = "https://github.com/AlecThomson/wgrid-rs" }
 ```
 
+This runs on the CPU. To support GPUs as well, add the feature for [their kind](conventions.md#gpus),
+here for NVIDIA:
+
+```toml
+[dependencies]
+wgridrs = { git = "https://github.com/AlecThomson/wgrid-rs", features = ["cuda"] }
+```
+
 Visibilities are of the type `Complex` from `num-complex`, so most projects also need that crate.
 
 ## Example
@@ -98,17 +106,6 @@ Run on a GPU, here the first one. If there is none, making the plan fails:
 :end-before: End gpu
 :dedent:
 ```
-
-This needs a feature of the crate for the kind of GPU:
-
-| Feature | GPUs | To build | To run |
-|---|---|---|---|
-| `cuda` | NVIDIA | Internet access and glibc 2.34, for LLVM | The driver |
-| `hip` | AMD | As above | ROCm |
-| `metal` | Apple, in single precision only | | macOS 15 |
-| `vulkan` | Most, some without double precision | | A Vulkan driver |
-
-For example, `cargo add` with `--features cuda` supports NVIDIA.
 
 Keep a plan in a struct. Plans borrow the arrays that describe them. If you pass owned arrays instead,
 the plan is a `Plan<'static, f32>`:

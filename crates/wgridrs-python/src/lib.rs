@@ -62,6 +62,10 @@ const fn w_term(correct_w: bool, divide_by_n: bool) -> WTerm {
     }
 }
 
+fn device(gpu: Option<usize>) -> Device {
+    gpu.map_or(Device::Cpu, Device::Gpu)
+}
+
 fn value_error(error: &wgridrs::Error) -> PyErr {
     PyValueError::new_err(error.to_string())
 }
@@ -80,6 +84,7 @@ struct Description {
     oversampling: RangeInclusive<f64>,
     mask: Option<Vec<bool>>,
     threads: usize,
+    device: Device,
 }
 
 fn make_plan<T: Real + Element>(
@@ -95,6 +100,7 @@ fn make_plan<T: Real + Element>(
         oversampling,
         mask,
         threads,
+        device,
     } = description;
     let weights = weights
         .map(|weights| copy::<T>(&weights.extract()?))
@@ -105,7 +111,7 @@ fn make_plan<T: Real + Element>(
         oversampling,
         weights: weights.map(Into::into),
         mask: mask.map(Into::into),
-        device: Device::Cpu,
+        device,
     };
     let pool = make_pool(threads)?;
     let plan = py
@@ -179,6 +185,7 @@ fn plan(
     weights: Option<&Bound<'_, PyAny>>,
     mask: Option<PyReadonlyArrayDyn<'_, bool>>,
     threads: usize,
+    gpu: Option<usize>,
 ) -> PyResult<Plan> {
     let of_row = band_of_row.as_ref().map(copy).transpose()?;
     let description = Description {
@@ -201,6 +208,7 @@ fn plan(
         oversampling: oversampling[0]..=oversampling[1],
         mask: mask.as_ref().map(copy).transpose()?,
         threads,
+        device: device(gpu),
     };
     Ok(Plan(if double {
         Precision::Double(make_plan(py, description, weights)?)
@@ -218,17 +226,20 @@ fn memory(
     epsilon: f64,
     oversampling: [f64; 2],
     threads: usize,
+    gpu: Option<usize>,
 ) -> PyResult<(usize, usize)> {
     fn estimate<T: Real>(
         image: &Image,
         w_term: WTerm,
         epsilon: f64,
         [min, max]: [f64; 2],
+        gpu: Option<usize>,
     ) -> Result<Memory, wgridrs::Error> {
         let options = Options::<T> {
             w_term,
             epsilon,
             oversampling: min..=max,
+            device: device(gpu),
             ..Options::default()
         };
         wgridrs::memory(image, &options)
@@ -247,7 +258,7 @@ fn memory(
         estimate::<f32>
     };
     let memory = install(make_pool(threads)?.as_ref(), || {
-        estimate(&image, w_term, epsilon, oversampling)
+        estimate(&image, w_term, epsilon, oversampling, gpu)
     })
     .map_err(|error| value_error(&error))?;
     Ok((memory.fixed, memory.per_visibility))

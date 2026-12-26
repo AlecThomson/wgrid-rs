@@ -88,7 +88,8 @@ class Plan[R: np.floating, C: np.complexfloating]:
 class Memory:
     """Upper bounds to the memory needed for a problem, in bytes.
 
-    They cover a plan and one transform at a time, but not the visibilities and the image.
+    They cover a plan and one transform at a time, but not the visibilities, the image, or the
+    memory of a GPU.
     """
 
     fixed: int
@@ -106,6 +107,7 @@ def memory(
     oversampling: tuple[float, float] = (1.1, 2.6),
     dtype: type[np.float32 | np.float64] = np.float32,
     threads: int = 0,
+    gpu: int | None = None,
 ) -> Memory:
     """Estimate memory, for example to decide how many visibilities to process at once.
 
@@ -126,6 +128,7 @@ def memory(
         epsilon=epsilon,
         oversampling=oversampling,
         threads=threads,
+        gpu=gpu,
     )
     return Memory(fixed, per_visibility)
 
@@ -144,6 +147,7 @@ def plan(  # type: ignore[overload-overlap]
     mask: ArrayLike | None = None,
     dtype: type[np.float64],
     threads: int = 0,
+    gpu: int | None = None,
 ) -> Plan[np.float64, np.complex128]: ...
 
 
@@ -160,6 +164,7 @@ def plan(
     mask: ArrayLike | None = None,
     dtype: type[np.float32] = np.float32,
     threads: int = 0,
+    gpu: int | None = None,
 ) -> Plan[np.float32, np.complex64]: ...
 
 
@@ -175,6 +180,7 @@ def plan(
     mask: ArrayLike | None = None,
     dtype: type[np.float32 | np.float64] = np.float32,
     threads: int = 0,
+    gpu: int | None = None,
 ) -> Plan[Any, Any]:
     """Choose the kernel and grid size, and sort the visibilities.
 
@@ -204,11 +210,15 @@ def plan(
         Precision of the calculation and of its results.
     threads
         Number of threads, or zero for one per processor.
+    gpu
+        Index of the GPU that runs the transforms, instead of the CPU. The package has to be built
+        for this kind of GPU.
 
     Raises
     ------
     ValueError
-        If the problem is inconsistent or the accuracy is out of reach.
+        If the problem is inconsistent, the accuracy is out of reach, or the GPU is missing or
+        cannot be used.
 
     """
     precision = _precision_of(dtype)
@@ -248,6 +258,7 @@ def plan(
         weights=None if weights is None else _convert("weights", weights, precision.real, shape),
         mask=None if mask is None else _convert("mask", np.not_equal(mask, 0), np.bool, shape),
         threads=threads,
+        gpu=gpu,
     )
     return Plan(image.size, shape, precision, compiled)
 
@@ -266,6 +277,11 @@ def grid[R: np.floating, C: np.complexfloating](
         are zero, for example because they are flagged.
     out
         Array to overwrite with the image and return, instead of a new one.
+
+    Raises
+    ------
+    RuntimeError
+        If a GPU fails, for example because its memory is full.
 
     """
     precision = plan._precision
@@ -305,6 +321,11 @@ def degrid(plan: Plan[Any, Any], image: ArrayLike, out: NDArray[Any] | None = No
     out
         Array to overwrite with the visibilities and return, instead of a new one. It can have
         either precision.
+
+    Raises
+    ------
+    RuntimeError
+        If a GPU fails, for example because its memory is full.
 
     """
     precision = plan._precision

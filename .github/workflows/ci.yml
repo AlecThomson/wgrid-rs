@@ -101,6 +101,22 @@ jobs:
       - run: uv run pytest --numprocesses auto
       - run: uv run examples/image.py
 
+  gpu-bindings:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: sudo apt-get update && sudo apt-get install --yes mesa-vulkan-drivers
+      - run: cmake -S crates/wgridrs-c -B build -DWGRIDRS_GPU=vulkan
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+      - run: uv sync --locked --config-setting build-args="--features vulkan"
+        working-directory: crates/wgridrs-python
+      - run: uv run --no-sync pytest tests/test_guide.py tests/test_plan.py -k gpu
+        working-directory: crates/wgridrs-python
+        env:
+          TEST_GPU: 1
+
   docs:
     runs-on: ubuntu-latest
     steps:

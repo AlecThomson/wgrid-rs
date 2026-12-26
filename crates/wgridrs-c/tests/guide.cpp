@@ -147,6 +147,19 @@ void test_threads() {
   check(has_source(image, 4000), "threads");
 }
 
+#ifdef TEST_GPU
+void test_gpu() {
+  wgridrs::Options options;
+  // Begin gpu
+  options.gpu = 0;
+  // End gpu
+  const auto plan = wgridrs::plan<float>(baselines, geometry, options);
+  std::vector<float> image(plan.pixels);
+  wgridrs::grid(plan, visibilities, image);
+  check(has_source(image, 4000), "gpu");
+}
+#endif
+
 }  // namespace
 
 int main() {
@@ -159,5 +172,8 @@ int main() {
   test_bands();
   test_memory();
   test_threads();
+#ifdef TEST_GPU
+  test_gpu();
+#endif
   return failures == 0 ? 0 : 1;
 }

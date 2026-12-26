@@ -30,6 +30,7 @@ def plan(
     weights: _Real | None,
     mask: NDArray[np.bool] | None,
     threads: int,
+    gpu: int | None,
 ) -> Plan: ...
 def memory(
     double: bool,
@@ -38,6 +39,7 @@ def memory(
     epsilon: float,
     oversampling: tuple[float, float],
     threads: int,
+    gpu: int | None,
 ) -> tuple[int, int]: ...
 def grid(plan: Plan, visibilities: _Complex, image: _Real) -> None: ...
 def degrid(plan: Plan, image: _Real, visibilities: _Complex) -> None: ...

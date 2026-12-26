@@ -17,6 +17,20 @@ With pip:
 pip install "wgridrs @ git+https://github.com/AlecThomson/wgrid-rs#subdirectory=crates/wgridrs-python"
 ```
 
+This runs on the CPU. To support GPUs as well, name [their kind](conventions.md#gpus), here NVIDIA.
+With uv, add this to `pyproject.toml` before you add the package:
+
+```toml
+[tool.uv.config-settings-package]
+wgridrs = { build-args = "--features cuda" }
+```
+
+With pip:
+
+```bash
+pip install --config-settings build-args="--features cuda" "wgridrs @ git+https://github.com/AlecThomson/wgrid-rs#subdirectory=crates/wgridrs-python"
+```
+
 ## Example
 
 ```{literalinclude} ../crates/wgridrs-python/examples/image.py
@@ -89,6 +103,15 @@ Limit the number of threads:
 :language: python
 :start-after: Begin threads
 :end-before: End threads
+:dedent:
+```
+
+Run on a GPU, here the first one:
+
+```{literalinclude} ../crates/wgridrs-python/tests/test_guide.py
+:language: python
+:start-after: Begin gpu
+:end-before: End gpu
 :dedent:
 ```
 

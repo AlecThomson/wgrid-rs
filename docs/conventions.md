@@ -71,8 +71,17 @@ over all major cycles of a deconvolution.
 
 ## GPUs
 
-By default, everything runs on the CPU. The Rust crate can use a GPU instead, to the same accuracy.
-Choose the device in the options. The other languages will follow.
+By default, everything runs on the CPU. A GPU can be used instead, to the same accuracy. Choose it in
+the options, by its index among those that are found.
+
+The library has to be built for the kind of GPU. The page of each language describes how to name it:
+
+| Name | GPUs | To build | To run |
+|---|---|---|---|
+| `cuda` | NVIDIA | Internet access and glibc 2.34, for LLVM | The driver |
+| `hip` | AMD | As above | ROCm |
+| `metal` | Apple, in single precision only | | macOS 15 |
+| `vulkan` | Most, some without double precision | | A Vulkan driver |
 
 Visibilities and images are copied to and from the GPU, so results are the same arrays as on the CPU.
 The CPU still finds the place of every visibility. A plan fails if the GPU is missing, lacks the
