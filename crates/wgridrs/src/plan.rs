@@ -229,28 +229,34 @@ pub struct Run {
 
 /// Computes the dirty image, the sum over all visibilities of `Re(V exp(+i phase))`.
 ///
+/// # Errors
+///
+/// Fails if a GPU fails, for example because its memory is full. The CPU never fails.
+///
 /// # Panics
 ///
 /// Panics if the number of visibilities does not match the plan.
-/// Also panics if a GPU fails, for example because its memory is full.
-#[must_use]
-pub fn grid<T: Real>(plan: &Plan<'_, T>, visibilities: &[Complex<T>]) -> Vec<T> {
+pub fn grid<T: Real>(plan: &Plan<'_, T>, visibilities: &[Complex<T>]) -> Result<Vec<T>, Error> {
     let mut image = vec![T::ZERO; plan.geometry.pixels()];
-    grid_into(plan, visibilities, &mut image);
-    image
+    grid_into(plan, visibilities, &mut image)?;
+    Ok(image)
 }
 
 /// Like [`grid`], but overwrites an existing image, and accepts visibilities of either precision.
 ///
+/// # Errors
+///
+/// Fails if a GPU fails, for example because its memory is full. The image is then not usable. The
+/// CPU never fails.
+///
 /// # Panics
 ///
 /// Panics if the number of visibilities or pixels does not match the plan.
-/// Also panics if a GPU fails, for example because its memory is full.
 pub fn grid_into<T: Real, V: Real>(
     plan: &Plan<'_, T>,
     visibilities: &[Complex<V>],
     image: &mut [T],
-) {
+) -> Result<(), Error> {
     assert_eq!(
         visibilities.len(),
         plan.baselines.visibilities(),
@@ -261,7 +267,7 @@ pub fn grid_into<T: Real, V: Real>(
             *value = convert(visibility);
         }
     };
-    grid_from(plan, read, image);
+    grid_from(plan, read, image)
 }
 
 /// Like [`grid_into`], but gets the visibilities from a function.
@@ -270,15 +276,18 @@ pub fn grid_into<T: Real, V: Real>(
 /// cover each visibility that is used once. They come in no particular order and from several
 /// threads.
 ///
+/// # Errors
+///
+/// Fails if a GPU fails, for example because its memory is full. The CPU never fails.
+///
 /// # Panics
 ///
 /// Panics if the number of pixels does not match the plan.
-/// Also panics if a GPU fails, for example because its memory is full.
 pub fn grid_from<T: Real>(
     plan: &Plan<'_, T>,
     read: impl Fn(Run, &mut [Complex<T>]) + Sync,
     image: &mut [T],
-) {
+) -> Result<(), Error> {
     assert_eq!(image.len(), plan.geometry.pixels(), "number of pixels");
     image.fill(T::ZERO);
     if let Some(work) = &plan.work {
@@ -286,40 +295,46 @@ pub fn grid_from<T: Real>(
         match &work.backend {
             Backend::Cpu => work.cpu_engine(visibilities).grid(&read, image),
             #[cfg(feature = "gpu")]
-            Backend::Gpu(device) => work.gpu_engine(device, visibilities).grid(&read, image),
+            Backend::Gpu(device) => work.gpu_engine(device, visibilities).grid(&read, image)?,
         }
     }
+    Ok(())
 }
 
 /// Predicts visibilities, the sum over all pixels of `I exp(−i phase)`.
 ///
 /// Visibilities that are not used become zero.
 ///
+/// # Errors
+///
+/// Fails if a GPU fails, for example because its memory is full. The CPU never fails.
+///
 /// # Panics
 ///
 /// Panics if the number of pixels does not match the plan.
-/// Also panics if a GPU fails, for example because its memory is full.
-#[must_use]
-pub fn degrid<T: Real>(plan: &Plan<'_, T>, image: &[T]) -> Vec<Complex<T>> {
+pub fn degrid<T: Real>(plan: &Plan<'_, T>, image: &[T]) -> Result<Vec<Complex<T>>, Error> {
     // In parallel, because the first access to new memory is slow.
     let zeros = rayon::iter::repeat_n(Complex::ZERO, plan.baselines.visibilities());
     let mut visibilities: Vec<_> = zeros.collect();
-    degrid_into(plan, image, &mut visibilities);
-    visibilities
+    degrid_into(plan, image, &mut visibilities)?;
+    Ok(visibilities)
 }
 
 /// Like [`degrid`], but writes to an existing array of either precision, and leaves visibilities
 /// that are not used unchanged.
 ///
+/// # Errors
+///
+/// Fails if a GPU fails, for example because its memory is full. The CPU never fails.
+///
 /// # Panics
 ///
 /// Panics if the number of pixels or visibilities does not match the plan.
-/// Also panics if a GPU fails, for example because its memory is full.
 pub fn degrid_into<T: Real, V: Real>(
     plan: &Plan<'_, T>,
     image: &[T],
     visibilities: &mut [Complex<V>],
-) {
+) -> Result<(), Error> {
     assert_eq!(image.len(), plan.geometry.pixels(), "number of pixels");
     assert_eq!(
         visibilities.len(),
@@ -331,7 +346,10 @@ pub fn degrid_into<T: Real, V: Real>(
         match &work.backend {
             Backend::Cpu => work.cpu_engine(access).degrid(image, visibilities),
             #[cfg(feature = "gpu")]
-            Backend::Gpu(device) => work.gpu_engine(device, access).degrid(image, visibilities),
+            Backend::Gpu(device) => work
+                .gpu_engine(device, access)
+                .degrid(image, visibilities)?,
         }
     }
+    Ok(())
 }

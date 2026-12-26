@@ -126,12 +126,12 @@ where
     let visibilities = visibilities.as_slice()?;
     let mut pixels: PyReadwriteArrayDyn<'_, T> = image.extract()?;
     let pixels = pixels.as_slice_mut()?;
-    image.py().detach(|| {
+    let result = image.py().detach(|| {
         install(handle.pool.as_ref(), || {
-            wgridrs::grid_into(&handle.plan, visibilities, pixels);
-        });
+            wgridrs::grid_into(&handle.plan, visibilities, pixels)
+        })
     });
-    Ok(())
+    result.map_err(|error| PyRuntimeError::new_err(error.to_string()))
 }
 
 fn degrid_into<T: Real + Element, V: Real>(
@@ -146,12 +146,12 @@ where
     let pixels = pixels.as_slice()?;
     let mut visibilities = visibilities.try_readwrite()?;
     let visibilities = visibilities.as_slice_mut()?;
-    image.py().detach(|| {
+    let result = image.py().detach(|| {
         install(handle.pool.as_ref(), || {
-            wgridrs::degrid_into(&handle.plan, pixels, visibilities);
-        });
+            wgridrs::degrid_into(&handle.plan, pixels, visibilities)
+        })
     });
-    Ok(())
+    result.map_err(|error| PyRuntimeError::new_err(error.to_string()))
 }
 
 /// Makes a plan. The weights must have its precision.

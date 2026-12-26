@@ -13,13 +13,13 @@ use wgridrs_gpu::{
     SkyBuffers, Stack, Window,
 };
 
-use crate::Real;
 use crate::correct::{along, correct};
 use crate::index::{Entries, Index, TILE, count, split, split_cell, tile_origin};
 use crate::kernel::{Correction, Parameters, Polynomials};
 use crate::layout::{Axis, Layout};
 use crate::shared::Chunks;
 use crate::visibilities::{OUTPUT_CHUNK, Source, Visibilities};
+use crate::{Error, Real};
 
 const _: () = assert!(TILE == wgridrs_gpu::TILE, "both crates use the same tiles");
 
@@ -78,7 +78,7 @@ impl<'p, T: Real> Engine<'p, T> {
     }
 
     /// Overwrites `image` with that of the visibilities from `source`.
-    pub(crate) fn grid(&self, source: &Source<'_, T>, image: &mut [T]) {
+    pub(crate) fn grid(&self, source: &Source<'_, T>, image: &mut [T]) -> Result<(), Error> {
         let sky = self.sky();
         let mut stack = self.stack(Direction::ToImage, None);
         let mut start = 0;
@@ -114,14 +114,19 @@ impl<'p, T: Real> Engine<'p, T> {
             (image.par_chunks_mut(COPY))
                 .zip(bytemuck::cast_slice(pixels).par_chunks(COPY))
                 .for_each(|(image, pixels)| image.copy_from_slice(pixels));
-        });
+        })?;
         if sky.is_none() {
             correct(&self.layout.swapped(), self.kernel, image);
         }
+        Ok(())
     }
 
     /// Predicts the selected visibilities. Leaves the others unchanged.
-    pub(crate) fn degrid<V: Real>(&self, image: &[T], visibilities: &mut [Complex<V>]) {
+    pub(crate) fn degrid<V: Real>(
+        &self,
+        image: &[T],
+        visibilities: &mut [Complex<V>],
+    ) -> Result<(), Error> {
         let sky = self.sky();
         let mut image: Vec<T> = image.par_iter().copied().collect();
         if sky.is_none() {
@@ -161,13 +166,14 @@ impl<'p, T: Real> Engine<'p, T> {
             }
             while finished.len() > PENDING {
                 if let Some((entries, values)) = finished.pop_front() {
-                    self.store(entries, values, &sink);
+                    self.store(entries, values, &sink)?;
                 }
             }
         }
         for (entries, values) in finished {
-            self.store(entries, values, &sink);
+            self.store(entries, values, &sink)?;
         }
+        Ok(())
     }
 
     fn stack(&self, direction: Direction, image: Option<Vec<T::Number>>) -> Stack {
@@ -365,8 +371,8 @@ impl<'p, T: Real> Engine<'p, T> {
         entries: Entries<'_>,
         values: Download<'_, Complex<T::Number>>,
         sink: &Chunks<'_, Complex<V>>,
-    ) {
-        values.read(|values| {
+    ) -> Result<(), Error> {
+        let result = values.read(|values| {
             let mut rest: &[Complex<T>] = bytemuck::cast_slice(values);
             let mut jobs = Vec::new();
             for part in split(entries, JOB) {
@@ -382,6 +388,7 @@ impl<'p, T: Real> Engine<'p, T> {
                 }
             });
         });
+        Ok(result?)
     }
 }
 

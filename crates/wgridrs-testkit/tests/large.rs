@@ -59,11 +59,11 @@ fn compare<T: Narrow + ducc::Precision>(
     )?;
     let differences: [f64; 2] = [
         relative_l2(
-            &wgridrs::grid(&plan, &visibilities),
+            &wgridrs::grid(&plan, &visibilities)?,
             &ducc.grid(&baselines, geometry, w_term, &visibilities)?,
         ),
         relative_l2(
-            &wgridrs::degrid(&plan, &image),
+            &wgridrs::degrid(&plan, &image)?,
             &ducc.degrid(&baselines, geometry, w_term, &image)?,
         ),
     ];

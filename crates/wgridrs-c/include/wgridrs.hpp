@@ -1,7 +1,8 @@
 // C++17 interface to wgridrs. See wgridrs.h for the conventions and the members of the records.
 //
 // Functions take arrays as pointers, or as std::vector, std::span and other contiguous containers.
-// They throw std::invalid_argument if a container has the wrong size.
+// They throw std::invalid_argument if a container has the wrong size. grid(), grid_from() and
+// degrid() throw std::runtime_error if a GPU fails. The result is then not usable.
 
 #ifndef WGRIDRS_HPP
 #define WGRIDRS_HPP
@@ -70,6 +71,11 @@ auto data(const char *name, Container &container, std::size_t size) {
                                 " elements instead of " + std::to_string(size));
   }
   return std::data(container);
+}
+
+// Throws the last error if a transform has failed.
+inline void check(bool succeeded) {
+  if (!succeeded) throw std::runtime_error(wgridrs_last_error());
 }
 
 inline std::size_t count_visibilities(const wgridrs_baselines &baselines) {
@@ -169,13 +175,14 @@ Plan<T> plan(const wgridrs_baselines &baselines, const wgridrs_image &image,
 template <typename T>
 void grid(const Plan<T> &plan, const std::complex<T> *visibilities, T *image) {
   using Interface = internal::Interface<T>;
-  Interface::grid(plan.handle.get(),
-                  reinterpret_cast<const typename Interface::Complex *>(visibilities), image);
+  internal::check(
+      Interface::grid(plan.handle.get(),
+                      reinterpret_cast<const typename Interface::Complex *>(visibilities), image));
 }
 
 inline void grid(const Plan<double> &plan, const std::complex<float> *visibilities, double *image) {
-  wgridrs_grid_mixed(plan.handle.get(), reinterpret_cast<const wgridrs_complex_f32 *>(visibilities),
-                     image);
+  internal::check(wgridrs_grid_mixed(
+      plan.handle.get(), reinterpret_cast<const wgridrs_complex_f32 *>(visibilities), image));
 }
 
 template <typename T, typename Visibilities, typename Image>
@@ -210,8 +217,10 @@ void grid_from(const Plan<T> &plan, Read &&read, T *image) {
       if (!context.failed.exchange(true)) context.exception = std::current_exception();
     }
   };
-  internal::Interface<T>::grid_from(plan.handle.get(), call, &context, image);
+  const bool succeeded =
+      internal::Interface<T>::grid_from(plan.handle.get(), call, &context, image);
   if (context.exception) std::rethrow_exception(context.exception);
+  internal::check(succeeded);
 }
 
 template <typename T, typename Read, typename Image>
@@ -227,14 +236,14 @@ internal::IfContainers<Image> grid_from(const Plan<T> &plan, Read &&read, Image 
 template <typename T>
 void degrid(const Plan<T> &plan, const T *image, std::complex<T> *visibilities) {
   using Interface = internal::Interface<T>;
-  Interface::degrid(plan.handle.get(), image,
-                    reinterpret_cast<typename Interface::Complex *>(visibilities));
+  internal::check(Interface::degrid(plan.handle.get(), image,
+                                    reinterpret_cast<typename Interface::Complex *>(visibilities)));
 }
 
 inline void degrid(const Plan<double> &plan, const double *image,
                    std::complex<float> *visibilities) {
-  wgridrs_degrid_mixed(plan.handle.get(), image,
-                       reinterpret_cast<wgridrs_complex_f32 *>(visibilities));
+  internal::check(wgridrs_degrid_mixed(plan.handle.get(), image,
+                                       reinterpret_cast<wgridrs_complex_f32 *>(visibilities)));
 }
 
 template <typename T, typename Image, typename Visibilities>

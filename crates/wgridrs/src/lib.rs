@@ -22,8 +22,8 @@
 //! };
 //!
 //! let plan = plan(baselines, &image, Options::default())?;
-//! let dirty = grid(&plan, &[Complex::<f32>::ONE; 4]);
-//! let visibilities = degrid(&plan, &dirty);
+//! let dirty = grid(&plan, &[Complex::<f32>::ONE; 4])?;
+//! let visibilities = degrid(&plan, &dirty)?;
 //! # assert_eq!(visibilities.len(), 4);
 //! # Ok(())
 //! # }

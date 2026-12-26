@@ -71,10 +71,10 @@ fn bench<T: Precision + Real>(
         // The benchmarks would otherwise ignore an error.
         plan()?;
         group.bench_function(BenchmarkId::new("wgridrs/grid", size), |bencher| {
-            bencher.iter(|| plan().map(|plan| wgridrs::grid(&plan, black_box(&visibilities))));
+            bencher.iter(|| plan().and_then(|plan| wgridrs::grid(&plan, black_box(&visibilities))));
         });
         group.bench_function(BenchmarkId::new("wgridrs/degrid", size), |bencher| {
-            bencher.iter(|| plan().map(|plan| wgridrs::degrid(&plan, black_box(&image))));
+            bencher.iter(|| plan().and_then(|plan| wgridrs::degrid(&plan, black_box(&image))));
         });
         group.bench_function(BenchmarkId::new("ducc/grid", size), |bencher| {
             bencher.iter(|| ducc.grid(&baselines, &geometry, w_term, black_box(&visibilities)));

@@ -312,8 +312,8 @@ mod tests {
     use num_complex::Complex;
     use rustfft::FftPlanner;
 
-    use super::{Direction, Screen, Shape, Stack, Window};
-    use crate::{Device, Real};
+    use super::{Direction, Screen, Shape, Stack, Window, clear};
+    use crate::{Chunk, Device, Error, Real, Samples};
 
     const SHAPE: Shape = Shape {
         cells: [154, 104],
@@ -417,9 +417,15 @@ mod tests {
             }
             stack.grid = device.upload(grid);
             stack.transform::<T>(plane);
-            let cleared = device.download::<T>(stack.grid.clone()).read(<[T]>::to_vec);
+            let cleared = device
+                .download::<T>(stack.grid.clone())
+                .read(<[T]>::to_vec)
+                .expect("a working GPU");
             transform(&mut expected, shape.cells, Direction::ToImage);
-            let actual = stack.image::<T>().read(<[T]>::to_vec);
+            let actual = stack
+                .image::<T>()
+                .read(<[T]>::to_vec)
+                .expect("a working GPU");
             let scale = (expected.len() as f64).sqrt();
             for (pixel, position) in positions(shape.image.map(|w| w.count)).enumerate() {
                 let value = expected[cell(&shape, shape.image, position)] * phasors[pixel];
@@ -444,7 +450,9 @@ mod tests {
                 stack.set_screen::<T>(screen);
             }
             stack.transform::<T>(plane);
-            let actual = (device.download::<Complex<T>>(stack.grid)).read(<[Complex<T>]>::to_vec);
+            let actual = (device.download::<Complex<T>>(stack.grid))
+                .read(<[Complex<T>]>::to_vec)
+                .expect("a working GPU");
             let mut expected = vec![Complex::ZERO; shape.cells[0] * shape.cells[1]];
             for (pixel, position) in positions(shape.image.map(|w| w.count)).enumerate() {
                 expected[cell(&shape, shape.image, position)] =
@@ -469,5 +477,43 @@ mod tests {
     #[cfg_attr(feature = "metal", ignore = "needs double precision")]
     fn transforms_match_rustfft_in_double_precision() {
         check_transforms::<f64>(1e-14);
+    }
+
+    /// Grids one visibility onto four planes. Its value takes up `size` bytes, of which only the
+    /// first are used.
+    fn grid_one(device: &Device, size: usize) -> Result<Vec<f32>, Error> {
+        let shape = Shape {
+            screened: false,
+            ..SHAPE
+        };
+        let polynomials = vec![vec![1.0; 8]; 4];
+        let stack = Stack::new::<f32>(device, &shape, Direction::ToImage, &polynomials, None);
+        let mut batch = stack.upload(Samples {
+            positions: device.staging::<[f32; 4]>(1),
+            values: None,
+            chunks: vec![Chunk {
+                start: 0,
+                origin: [0, 0],
+            }],
+        });
+        batch.values = device.client.empty(size);
+        clear::<f32>(device, &batch.values, 0, 2);
+        for plane in 0..4 {
+            stack.grid::<f32>(&batch, 0);
+            stack.transform::<f32>(plane);
+        }
+        stack.image::<f32>().read(<[f32]>::to_vec)
+    }
+
+    #[test]
+    fn failures_reach_the_result_and_no_other() {
+        let device = Device::open(0).expect("a GPU");
+        // No device has this much memory.
+        let size = 1 << 50;
+        for _ in 0..2 {
+            assert_eq!(grid_one(&device, size), Err(Error::Memory(size)));
+            let image = grid_one(&device, 8).expect("a working GPU");
+            assert!(image.iter().all(|&x| x == 0.0));
+        }
     }
 }

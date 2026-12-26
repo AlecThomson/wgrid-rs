@@ -35,7 +35,7 @@ Phase 3 goes in this order:
 2. Measure how run times scale with image size and number of visibilities.
 3. Tune what these measurements show to be slow.
 4. Compare with ducc on a full CPU node. If this misses the target, reassess before continuing.
-5. Settle how a failing GPU reports errors, then offer GPUs in C, C++ and Python.
+5. Return errors when a GPU fails, then offer GPUs in C, C++ and Python.
 
 Before the first release:
 
@@ -85,9 +85,12 @@ them and returns an opaque plan, and `grid` and `degrid` apply it. This is all t
 the other languages need no concepts of their own. Later features add fields to the records.
 
 **The C interface is written by hand.** It is small, and the C++ tests set and check every member of
-its structures. Making a plan and estimating memory are the only calls that can fail, because the
-others have nothing left to check. A GPU can still fail in the middle of a transform. This panics for
-now, and needs an error before the other languages get GPUs.
+its structures.
+
+**Every function reports what the caller cannot prevent.** Making a plan checks the problem, so that
+gridding and degridding have nothing left to check. A GPU can still fail in the middle of them, for
+example because other programs use its memory. This is an error too, so that callers can go on with
+the CPU. In Rust, arrays of the wrong length are mistakes in the calling code, and panic.
 
 **The interface covers what WSClean needs.** This was tested by replacing ducc in its gridder class,
 in regular, irregular and corrected gridding and in prediction. The results agree within the

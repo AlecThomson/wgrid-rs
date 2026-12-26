@@ -79,11 +79,12 @@ fn check<T: Narrow>(problem: &Problem, epsilon: f64) -> Result<f64, Box<dyn Erro
     let (plan, planning) = peak(|| wgridrs::plan(baselines, &geometry, options));
     let plan = plan?;
     // The plan itself is included in what the transforms may use.
-    let ((), transforms) = peak(|| {
+    let (result, transforms) = peak(|| {
         let plan = plan.clone();
-        wgridrs::grid_into(&plan, &visibilities, &mut image);
-        wgridrs::degrid_into(&plan, &image, &mut visibilities);
+        wgridrs::grid_into(&plan, &visibilities, &mut image)?;
+        wgridrs::degrid_into(&plan, &image, &mut visibilities)
     });
+    result?;
     let bound = memory.fixed + memory.per_visibility * visibilities.len();
     Ok(planning.max(transforms) as f64 / bound as f64)
 }

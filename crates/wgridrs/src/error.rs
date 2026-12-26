@@ -1,4 +1,4 @@
-/// A problem description that cannot be gridded.
+/// Why a problem cannot be gridded or degridded.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -80,9 +80,13 @@ pub enum Error {
     #[error("the GPU cannot calculate with {0}")]
     DevicePrecision(&'static str),
 
-    /// The GPU does not have enough memory for the grid.
-    #[error("the GPU cannot allocate {0} bytes at once")]
+    /// The GPU does not have enough memory.
+    #[error("the GPU cannot allocate {0} bytes")]
     DeviceMemory(usize),
+
+    /// The GPU failed while it was working.
+    #[error("the GPU failed: {0}")]
+    DeviceFailed(String),
 
     /// A row refers to a band that does not exist.
     #[error("row {row} refers to missing band {band}")]
