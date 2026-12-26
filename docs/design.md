@@ -42,7 +42,8 @@ Before the first release:
 - Build packages that support GPUs, and test them on NVIDIA and AMD: Python wheels, the C library with
   its headers, and containers. They cover NVIDIA and AMD on Linux for x86, NVIDIA on Linux for Arm, as
   ROCm does not support Arm, and Apple GPUs on macOS for Arm.
-- Publish the crates `wgridrs` and `wgridrs-gpu`.
+- Publish the crates `wgridrs` and `wgridrs-gpu` by hand once, which crates.io requires. CD publishes
+  later versions.
 
 The CPU backend takes 0.44–0.79 × the time of ducc in the benchmarks, with four threads and the
 w-term.
