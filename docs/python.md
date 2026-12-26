@@ -17,6 +17,20 @@ With pip:
 pip install "wgridrs @ git+https://github.com/AlecThomson/wgrid-rs#subdirectory=crates/wgridrs-python"
 ```
 
+This runs on the CPU. To support GPUs as well, name [their kind](conventions.md#gpus), here NVIDIA.
+With uv, add this to `pyproject.toml` before you add the package:
+
+```toml
+[tool.uv.config-settings-package]
+wgridrs = { build-args = "--features cuda" }
+```
+
+With pip:
+
+```bash
+pip install --config-settings build-args="--features cuda" "wgridrs @ git+https://github.com/AlecThomson/wgrid-rs#subdirectory=crates/wgridrs-python"
+```
+
 ## Example
 
 ```{literalinclude} ../crates/wgridrs-python/examples/image.py
@@ -99,12 +113,6 @@ Run on a GPU, here the first one:
 :start-after: Begin gpu
 :end-before: End gpu
 :dedent:
-```
-
-The package has to be built for the [kind of GPU](conventions.md#gpus), for example for NVIDIA with
-
-```bash
-pip install --config-settings build-args="--features cuda" "wgridrs @ git+https://github.com/AlecThomson/wgrid-rs#subdirectory=crates/wgridrs-python"
 ```
 
 Arrange an image as in a FITS file. The reference pixel, counted from one, is then `width / 2` along

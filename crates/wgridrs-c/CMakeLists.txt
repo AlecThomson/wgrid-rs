@@ -34,7 +34,7 @@ string(REPLACE ";" "," features "${WGRIDRS_GPU}")
 add_custom_target(
   wgridrs_cargo ALL
   COMMAND ${CARGO} build --release --locked --package wgridrs-c --target-dir ${directory}
-          --features "${features}"
+          --features=${features}
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
   BYPRODUCTS ${library}
   USES_TERMINAL)

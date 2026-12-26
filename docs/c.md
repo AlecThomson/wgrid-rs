@@ -23,7 +23,15 @@ target_link_libraries(imager PRIVATE wgridrs::wgridrs)
 Replace `main` with a commit, so that your builds are reproducible. If you have a copy of the
 repository, use `add_subdirectory(wgrid-rs/crates/wgridrs-c)` instead of `FetchContent`.
 
-The library is linked statically, unless `BUILD_SHARED_LIBS` is set.
+This runs on the CPU. To support GPUs as well, name [their kind](conventions.md#gpus) before
+`FetchContent_MakeAvailable` or `add_subdirectory`, here NVIDIA:
+
+```cmake
+set(WGRIDRS_GPU cuda)
+```
+
+The library is linked statically, unless `BUILD_SHARED_LIBS` is set. For NVIDIA and AMD, it contains
+LLVM, which makes programs larger by about 150 MB.
 
 To install the library instead, with its headers and a CMake package:
 
@@ -33,6 +41,8 @@ cmake --build build
 cmake --install build
 ```
 
+Add `-DWGRIDRS_GPU=cuda` to the first command to support GPUs from NVIDIA.
+
 Projects then find it with `find_package(wgridrs)` and do not need Rust.
 
 With another build system, build the library first:
@@ -40,6 +50,8 @@ With another build system, build the library first:
 ```bash
 cargo build --release --package wgridrs-c
 ```
+
+Here, `--features cuda` adds support for GPUs from NVIDIA.
 
 Then add `crates/wgridrs-c/include` to the include path and link to `target/release/libwgridrs.a`, or to
 the shared library next to it.
@@ -142,9 +154,6 @@ Run on a GPU, here the first one:
 :end-before: End gpu
 :dedent:
 ```
-
-The library has to be [built for the kind of GPU](conventions.md#gpus). With CMake, name it in
-`WGRIDRS_GPU`, for example with `-DWGRIDRS_GPU=cuda`. With `cargo`, add `--features cuda`.
 
 A plan or estimate that cannot be made throws `std::invalid_argument` in C++. If a GPU fails while it
 grids or degrids, that throws `std::runtime_error`. In C, `wgridrs_plan_new_f32` returns null, the
