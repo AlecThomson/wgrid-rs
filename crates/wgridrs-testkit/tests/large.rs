@@ -5,7 +5,7 @@
 //! errors of the kernels, which only the direct sums reveal.
 
 use std::error::Error;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ducc::Ducc;
 use num_complex::{Complex, Complex64};
@@ -28,6 +28,11 @@ fn observation(radius: f64, times: usize) -> Observation {
     array.observe(-0.7, times, frequencies)
 }
 
+fn random_visibilities<T: Narrow>(count: usize) -> Vec<Complex<T>> {
+    let narrow = |v: Complex64| Complex::new(T::narrow(v.re), T::narrow(v.im));
+    random_phasors(count, 2).into_iter().map(narrow).collect()
+}
+
 /// Compares both transforms.
 fn compare<T: Narrow + ducc::Precision>(
     observation: &Observation,
@@ -36,11 +41,7 @@ fn compare<T: Narrow + ducc::Precision>(
     epsilon: f64,
 ) -> TestResult {
     let baselines = observation.baselines();
-    let narrow = |v: &Complex64| Complex::new(T::narrow(v.re), T::narrow(v.im));
-    let visibilities: Vec<Complex<T>> = random_phasors(baselines.visibilities(), 2)
-        .iter()
-        .map(narrow)
-        .collect();
+    let visibilities: Vec<Complex<T>> = random_visibilities(baselines.visibilities());
     let image: Vec<T> = random_phasors(geometry.pixels(), 3)
         .iter()
         .map(|v| T::narrow(v.re))
@@ -112,13 +113,19 @@ fn agrees_on_shifted_elongated_images() -> TestResult {
     compare::<f64>(&observation, &geometry, FULL, 1e-9)
 }
 
+/// Also returns how long the function takes.
+fn timed<R, E>(function: impl FnOnce() -> Result<R, E>) -> Result<(R, Duration), E> {
+    let start = Instant::now();
+    Ok((function()?, start.elapsed()))
+}
+
 /// Compares both transforms on [`DEVICE`], and prints how long they take.
 #[expect(clippy::print_stdout, reason = "the times are part of the result")]
 fn compare_large<T: Narrow + ducc::Precision>(size: usize, epsilon: f64) -> TestResult {
     let observation = observation(4.0e3, 16);
     let baselines = observation.baselines();
     let geometry = observation.geometry(size);
-    let visibilities = vec![Complex::new(T::narrow(1.0), T::narrow(0.0)); baselines.visibilities()];
+    let visibilities: Vec<Complex<T>> = random_visibilities(baselines.visibilities());
     let ducc = Ducc {
         epsilon,
         threads: 0,
@@ -134,19 +141,12 @@ fn compare_large<T: Narrow + ducc::Precision>(size: usize, epsilon: f64) -> Test
         },
     )?;
 
-    let start = Instant::now();
-    let image = wgridrs::grid(&plan, &visibilities)?;
-    let grid = start.elapsed();
-    let expected = ducc.grid(&baselines, &geometry, FULL, &visibilities)?;
-    let ducc_grid = start.elapsed() - grid;
+    let (image, grid) = timed(|| wgridrs::grid(&plan, &visibilities))?;
+    let (expected, ducc_grid) = timed(|| ducc.grid(&baselines, &geometry, FULL, &visibilities))?;
     let grid_difference = relative_l2(&image, &expected);
     drop(image);
-
-    let start = Instant::now();
-    let predicted = wgridrs::degrid(&plan, &expected)?;
-    let degrid = start.elapsed();
-    let expected = ducc.degrid(&baselines, &geometry, FULL, &expected)?;
-    let ducc_degrid = start.elapsed() - degrid;
+    let (predicted, degrid) = timed(|| wgridrs::degrid(&plan, &expected))?;
+    let (expected, ducc_degrid) = timed(|| ducc.degrid(&baselines, &geometry, FULL, &expected))?;
     let degrid_difference = relative_l2(&predicted, &expected);
 
     println!(
