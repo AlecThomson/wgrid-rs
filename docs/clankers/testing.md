@@ -26,4 +26,4 @@ often set. Give it all cores of a node that nobody else uses.
 - CD has no cache on purpose, so that no earlier run can affect what is published.
 - If GitHub has no macOS machine, it cancels the job after about 15 minutes. Rerun only the failed jobs,
   which keeps the finished builds. Do not do this blindly if something has been published already.
-- The job `crates` fails for the first version, as the plan explains.
+- The crates were first published by hand, which crates.io requires. CD publishes later versions.
