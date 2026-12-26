@@ -1,6 +1,7 @@
 """Checks what `wgridrs.plan` adds to the functions that `test_ducc.py` covers."""
 
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import assert_type
@@ -175,6 +176,11 @@ def test_gpu() -> None:
     assert error(grid(double, VISIBILITIES), EXACT_IMAGE) < 1e-10
     assert error(degrid(double, MODEL), EXACT_VISIBILITIES) < 1e-10
     assert wgridrs.memory(IMAGE, gpu=0) != wgridrs.memory(IMAGE)
+
+
+def test_version() -> None:
+    pattern = r"\d+\.\d+\.\d+(-rc\.\d+)?(\+g[0-9a-f]+(\.dirty)?)?"
+    assert re.fullmatch(pattern, wgridrs.__version__)
 
 
 def test_errors() -> None:
