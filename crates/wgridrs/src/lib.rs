@@ -71,3 +71,9 @@ pub use image::{Image, WTerm, n_minus_one};
 pub use memory::{Memory, memory};
 pub use plan::{Options, Plan, Run, degrid, degrid_into, grid, grid_from, grid_into, plan};
 pub use real::Real;
+
+/// Version of the library, such as `0.1.0`.
+///
+/// Builds from a git checkout that are not a release add the commit, as in `0.0.0+gabc1234`, and
+/// `.dirty` if there were uncommitted changes.
+pub const VERSION: &str = env!("WGRIDRS_VERSION");

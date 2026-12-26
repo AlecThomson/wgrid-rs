@@ -1,14 +1,16 @@
 """The compiled part of the package."""
 
-from typing import final
+from typing import Final, final
 
 import numpy as np
 from numpy.typing import NDArray
 
-__all__ = ["Plan", "degrid", "grid", "memory", "plan"]
+__all__ = ["VERSION", "Plan", "degrid", "grid", "memory", "plan"]
 
 type _Real = NDArray[np.float32] | NDArray[np.float64]
 type _Complex = NDArray[np.complex64 | np.complex128]
+
+VERSION: Final[str]
 
 @final
 class Plan: ...
