@@ -4,6 +4,9 @@ cmake_minimum_required(VERSION 3.21)
 project(package LANGUAGES C CXX)
 enable_testing()
 
+# The library has to ask for C++17 itself, as some compilers default to an older version.
+set(CMAKE_CXX_STANDARD 14)
+
 find_package(wgridrs REQUIRED)
 foreach(language c cpp)
   add_executable(example_${language} ../../examples/image.${language})

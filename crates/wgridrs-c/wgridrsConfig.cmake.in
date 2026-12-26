@@ -9,6 +9,7 @@ if(NOT TARGET wgridrs::wgridrs)
     wgridrs::wgridrs
     PROPERTIES IMPORTED_LOCATION "@PACKAGE_CMAKE_INSTALL_LIBDIR@/@filename@"
                IMPORTED_NO_SONAME TRUE
+               INTERFACE_COMPILE_FEATURES cxx_std_17
                INTERFACE_INCLUDE_DIRECTORIES "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@"
                INTERFACE_LINK_LIBRARIES "@dependencies@")
 endif()

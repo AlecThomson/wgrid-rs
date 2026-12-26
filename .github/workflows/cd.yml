@@ -15,6 +15,10 @@ on:
       - .github/workflows/cd.yml
       - about.*
       - Cargo.*
+      - Dockerfile
+      - crates/wgridrs-c/build.rs
+      - crates/wgridrs-c/Cargo.toml
+      - crates/wgridrs-c/CMakeLists.txt
       - crates/wgridrs-python/Cargo.toml
       - crates/wgridrs-python/pyproject.toml
 
@@ -39,7 +43,12 @@ jobs:
         with:
           version: ${{ inputs.version }}
       - run: cargo install cargo-about --version 0.9.3 --locked --features cli
-      - run: cargo about generate --locked --fail --features cuda,hip,metal --manifest-path crates/wgridrs-python/Cargo.toml --output-file LICENSE-DEPENDENCIES.md about.hbs
+      - name: Collect the licences of the dependencies
+        run: |
+          for language in c python; do
+            mkdir -p licences/$language
+            cargo about generate --locked --fail --features cuda,hip,metal --manifest-path crates/wgridrs-$language/Cargo.toml --output-file licences/$language/LICENSE-DEPENDENCIES.md about.hbs
+          done
       - name: Add the licences of LLVM
         run: |
           version=$(cargo metadata --locked --format-version 1 --features wgridrs-python/cuda | jq --exit-status --raw-output '[.packages[] | select(.name == "tracel-llvm-bundler").version | split("-")[0]] | unique | if length == 1 then .[0] else error("several versions") end')
@@ -47,11 +56,11 @@ jobs:
             printf '# %s\n\n' "llvm/$file"
             curl --fail --silent --show-error --location "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$version/llvm/$file"
             echo
-          done > LICENSE-LLVM.txt
+          done | tee licences/c/LICENSE-LLVM.txt > licences/python/LICENSE-LLVM.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: licences
-          path: LICENSE-*
+          path: licences
           if-no-files-found: error
 
   wheels:
@@ -78,7 +87,8 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: licences
-          path: crates/wgridrs-python
+          path: licences
+      - run: cp licences/python/* crates/wgridrs-python
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           args: --release --strip --locked --out dist --manifest-path crates/wgridrs-python/Cargo.toml ${{ matrix.features && format('--features {0}', matrix.features) }}
@@ -96,6 +106,61 @@ jobs:
         with:
           name: package-${{ matrix.runner }}-${{ matrix.features }}
           path: dist
+          if-no-files-found: error
+
+  library:
+    needs: licences
+    strategy:
+      matrix:
+        include:
+          - { platform: linux-x86_64, runner: ubuntu-latest, gpu: "cuda;hip", container: "quay.io/pypa/manylinux_2_34_x86_64" }
+          - { platform: linux-aarch64, runner: ubuntu-24.04-arm, gpu: cuda, container: "quay.io/pypa/manylinux_2_34_aarch64" }
+          - { platform: macos-arm64, runner: macos-15, gpu: metal }
+    runs-on: ${{ matrix.runner }}
+    # The oldest system with the glibc that LLVM needs.
+    container: ${{ matrix.container }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      PACKAGE: wgridrs-${{ matrix.platform }}
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install rustup
+        if: matrix.container
+        run: |
+          curl --proto '=https' --fail --silent --show-error https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/set-version
+        with:
+          version: ${{ inputs.version }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: licences
+          path: licences
+      - run: cmake -S crates/wgridrs-c -B build -DBUILD_SHARED_LIBS=ON "-DWGRIDRS_GPU=${{ matrix.gpu }}" -DCMAKE_INSTALL_LIBDIR=lib
+      - run: cmake --build build
+      - name: Pack it
+        run: |
+          cmake --install build --prefix "$PACKAGE"
+          mkdir -p "$PACKAGE/share/licenses/wgridrs"
+          cp LICENSE THIRD-PARTY.md licences/c/* "$PACKAGE/share/licenses/wgridrs"
+          tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
+          rm -r build "$PACKAGE"
+      - name: Test it elsewhere
+        run: |
+          mkdir elsewhere
+          tar -xzf "$PACKAGE.tar.gz" -C elsewhere
+          cmake -S crates/wgridrs-c/tests/package -B test "-DCMAKE_PREFIX_PATH=$PWD/elsewhere/$PACKAGE"
+          cmake --build test
+          ctest --test-dir test --output-on-failure
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: library-${{ matrix.platform }}
+          path: ${{ env.PACKAGE }}.tar.gz
           if-no-files-found: error
 
   source:
@@ -120,9 +185,58 @@ jobs:
           path: dist
           if-no-files-found: error
 
+  container:
+    needs: [wheels, library]
+    strategy:
+      matrix:
+        include:
+          - { base: "python:3.14-slim", platforms: "linux/amd64,linux/arm64" }
+          - { base: "rocm/dev-ubuntu-24.04:6.4.3", platforms: linux/amd64, suffix: -rocm }
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/alecthomson/wgrid-rs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{package,library}-*"
+          path: packages
+          merge-multiple: true
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: packages
+          file: Dockerfile
+          build-args: BASE=${{ matrix.base }}
+          tags: test
+          load: true
+      - name: Run an example in it
+        run: docker run --rm --volume "$PWD/crates/wgridrs-python/examples:/examples:ro" test python3 /examples/image.py
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: packages
+          file: Dockerfile
+          build-args: BASE=${{ matrix.base }}
+          platforms: ${{ matrix.platforms }}
+          tags: ${{ env.IMAGE }}:${{ inputs.version || 'test' }}${{ matrix.suffix }}
+          push: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+
   pypi:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [wheels, source]
+    # Last, as PyPI does not allow a version to be replaced.
+    needs: [wheels, source, container]
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -149,6 +263,11 @@ jobs:
       - uses: ./.github/actions/set-version
         with:
           version: ${{ inputs.version }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: library-*
+          path: libraries
+          merge-multiple: true
       - name: Tag the version and create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -159,4 +278,4 @@ jobs:
           git commit --all --message "Release $TAG"
           git tag "$TAG"
           git push origin "$TAG"
-          gh release create "$TAG" --verify-tag --generate-notes ${{ contains(inputs.version, '-') && '--prerelease' || '' }}
+          gh release create "$TAG" --verify-tag --generate-notes ${{ contains(inputs.version, '-') && '--prerelease' || '' }} libraries/*
