@@ -19,8 +19,14 @@ of the wgridder in [ducc](https://gitlab.mpcdf.mpg.de/mtr/ducc)
 [Ye et al. 2021](https://arxiv.org/abs/2101.11172)).
 
 The gridder works on CPUs and GPUs, from Rust, C, C++ and Python. The GPU backend is new and still being
-tuned.
-The interface may change until the first release. See its [features and performance].
+tuned. See its [features and performance].
+
+| | Install |
+|---|---|
+| [Python] | `pip install wgridrs` |
+| [Rust] | `cargo add wgridrs` |
+| [C and C++] | Download the [latest release] |
+| [Containers] | `ghcr.io/alecthomson/wgrid-rs` |
 
 ## Documentation
 
@@ -35,7 +41,9 @@ GPL-3.0-or-later. See [THIRD-PARTY.md] for the licences of other code.
 [c and c++]: https://wgrid-rs.readthedocs.io/en/latest/c.html
 [contributing]: https://wgrid-rs.readthedocs.io/en/latest/contributing.html
 [conventions and options]: https://wgrid-rs.readthedocs.io/en/latest/conventions.html
+[containers]: https://wgrid-rs.readthedocs.io/en/latest/containers.html
 [features and performance]: https://wgrid-rs.readthedocs.io/en/latest/features.html
+[latest release]: https://github.com/AlecThomson/wgrid-rs/releases/latest
 [python]: https://wgrid-rs.readthedocs.io/en/latest/python.html
 [rust]: https://wgrid-rs.readthedocs.io/en/latest/rust.html
 [third-party.md]: https://github.com/AlecThomson/wgrid-rs/blob/main/THIRD-PARTY.md

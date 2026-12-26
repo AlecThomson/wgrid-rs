@@ -1,18 +1,40 @@
 # Use from C and C++
 
-`wgridrs.h` is the interface for C, and `wgridrs.hpp` wraps it for C++17. Building the library needs
-[Rust](https://rustup.rs) 1.97. Programs that use it do not.
+`wgridrs.h` is the interface for C, and `wgridrs.hpp` wraps it for C++17.
 
-## Add it to a project
+## Install it
 
-With CMake 3.21, which runs `cargo` for you:
+Download the library for your system from the [latest release](https://github.com/AlecThomson/wgrid-rs/releases/latest) and unpack it, here
+to `/opt`:
+
+```bash
+curl -L https://github.com/AlecThomson/wgrid-rs/releases/latest/download/wgridrs-linux-x86_64.tar.gz | sudo tar -xz -C /opt
+```
+
+| System | File | GPUs |
+|---|---|---|
+| Linux on x86, with glibc 2.34 | `wgridrs-linux-x86_64.tar.gz` | NVIDIA, AMD |
+| Linux on Arm, with glibc 2.34 | `wgridrs-linux-aarch64.tar.gz` | NVIDIA |
+| macOS on Arm | `wgridrs-macos-arm64.tar.gz` | Apple |
+
+CMake then finds it, if `CMAKE_PREFIX_PATH` contains `/opt/wgridrs-linux-x86_64`:
+
+```cmake
+find_package(wgridrs REQUIRED)
+target_link_libraries(imager PRIVATE wgridrs::wgridrs)
+```
+
+## Build it
+
+On other systems, or for other GPUs, build the library. This needs [Rust](https://rustup.rs) 1.97.
+CMake 3.21 can do it as part of your project:
 
 ```cmake
 include(FetchContent)
 FetchContent_Declare(
   wgridrs
   GIT_REPOSITORY https://github.com/AlecThomson/wgrid-rs.git
-  GIT_TAG main
+  GIT_TAG v0.1.0
   GIT_SUBMODULES ""
   SOURCE_SUBDIR crates/wgridrs-c)
 FetchContent_MakeAvailable(wgridrs)
@@ -20,8 +42,8 @@ FetchContent_MakeAvailable(wgridrs)
 target_link_libraries(imager PRIVATE wgridrs::wgridrs)
 ```
 
-Replace `main` with a commit, so that your builds are reproducible. If you have a copy of the
-repository, use `add_subdirectory(wgrid-rs/crates/wgridrs-c)` instead of `FetchContent`.
+If you have a copy of the repository, use `add_subdirectory(wgrid-rs/crates/wgridrs-c)` instead of
+`FetchContent`.
 
 This runs on the CPU. To support GPUs as well, name [their kind](conventions.md#gpus) before
 `FetchContent_MakeAvailable` or `add_subdirectory`, here NVIDIA:
@@ -33,7 +55,7 @@ set(WGRIDRS_GPU cuda)
 The library is linked statically, unless `BUILD_SHARED_LIBS` is set. For NVIDIA and AMD, it contains
 LLVM, which makes programs larger by about 150 MB.
 
-To install the library instead, with its headers and a CMake package:
+To install the library that you build, for `find_package`:
 
 ```bash
 cmake -S crates/wgridrs-c -B build -DCMAKE_INSTALL_PREFIX=/usr/local
@@ -42,8 +64,6 @@ cmake --install build
 ```
 
 Add `-DWGRIDRS_GPU=cuda` to the first command to support GPUs from NVIDIA.
-
-Projects then find it with `find_package(wgridrs)` and do not need Rust.
 
 With another build system, build the library first:
 
