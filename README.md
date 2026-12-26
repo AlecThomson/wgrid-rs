@@ -19,7 +19,7 @@ of the wgridder in [ducc](https://gitlab.mpcdf.mpg.de/mtr/ducc)
 
 The gridder works on CPUs and GPUs, from Rust, C, C++ and Python. The GPU backend is new and still being
 tuned.
-The interface may change until the first release. See the [design] for the plan.
+The interface may change until the first release. See its [features and performance].
 
 ```python
 import wgridrs
@@ -115,7 +115,7 @@ GPL-3.0-or-later. See [THIRD-PARTY.md] for the licences of other code.
 
 [c and c++]: https://wgrid-rs.readthedocs.io/en/latest/c.html
 [conventions and options]: https://wgrid-rs.readthedocs.io/en/latest/conventions.html
-[design]: https://wgrid-rs.readthedocs.io/en/latest/design.html
+[features and performance]: https://wgrid-rs.readthedocs.io/en/latest/features.html
 [python]: https://wgrid-rs.readthedocs.io/en/latest/python.html
 [rust]: https://wgrid-rs.readthedocs.io/en/latest/rust.html
 [third-party.md]: https://github.com/AlecThomson/wgrid-rs/blob/main/THIRD-PARTY.md
