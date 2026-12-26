@@ -54,7 +54,7 @@ Before the first release:
 The CPU backend takes 0.44–0.79 × the time of ducc in the benchmarks, with four threads and the
 w-term.
 
-The [comparison on a GPU](../features.md#on-a-gpu) used an NVIDIA H100 and a node with 72 cores. Small
+The [comparison on a GPU](../features.md#performance) used an NVIDIA H100 and a node with 72 cores. Small
 images miss the target of 3, which is accepted for the first release, as they take less than 0.1 s.
 
 After the first release:
