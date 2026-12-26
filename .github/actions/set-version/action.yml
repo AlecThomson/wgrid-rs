@@ -18,5 +18,6 @@ runs:
           echo "::error::The version has to look like 0.1.0 or 0.1.0-rc.1"
           exit 1
         fi
-        perl -pi -e 's/^version = .*/version = "$ENV{VERSION}"/' Cargo.toml
+        sed -i.old "s/^version = .*/version = \"$VERSION\"/" Cargo.toml
+        rm Cargo.toml.old
         cargo update --workspace
