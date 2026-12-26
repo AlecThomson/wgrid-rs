@@ -18,11 +18,28 @@ pub fn grid(
     w_term: WTerm,
     visibilities: &[Complex64],
 ) -> Vec<f64> {
+    let pixels: Vec<usize> = (0..geometry.pixels()).collect();
+    grid_pixels(baselines, geometry, w_term, visibilities, &pixels)
+}
+
+/// Like [`grid`], but only computes the pixels with these indices.
+///
+/// # Panics
+///
+/// Panics if the number of visibilities does not match `baselines`.
+#[must_use]
+pub fn grid_pixels(
+    baselines: &Baselines<'_>,
+    geometry: &Image,
+    w_term: WTerm,
+    visibilities: &[Complex64],
+    pixels: &[usize],
+) -> Vec<f64> {
     assert_eq!(visibilities.len(), baselines.visibilities());
     let rows = rows(baselines);
-    (0..geometry.pixels())
-        .into_par_iter()
-        .map(|index| {
+    pixels
+        .par_iter()
+        .map(|&index| {
             let pixel = Pixel::new(geometry, w_term, index);
             let sum: f64 = rows
                 .iter()
@@ -47,10 +64,21 @@ pub fn degrid(
     image: &[f64],
 ) -> Vec<Complex64> {
     assert_eq!(image.len(), geometry.pixels());
-    let pixels: Vec<(Pixel, f64)> = image
+    let pixels: Vec<(usize, f64)> = image.iter().copied().enumerate().collect();
+    degrid_pixels(baselines, geometry, w_term, &pixels)
+}
+
+/// Like [`degrid`], but for an image that is zero except in these pixels, given by index and value.
+#[must_use]
+pub fn degrid_pixels(
+    baselines: &Baselines<'_>,
+    geometry: &Image,
+    w_term: WTerm,
+    pixels: &[(usize, f64)],
+) -> Vec<Complex64> {
+    let pixels: Vec<(Pixel, f64)> = pixels
         .iter()
-        .enumerate()
-        .map(|(index, value)| {
+        .map(|&(index, value)| {
             let pixel = Pixel::new(geometry, w_term, index);
             (pixel, value * pixel.weight)
         })

@@ -1,16 +1,19 @@
-//! Checks the gridder against ducc on problems that are too large for direct sums.
+//! Checks the gridder on problems that are too large for direct sums over all pixels.
 //!
-//! Both often choose the same kernel, and then agree much better than requested. These tests are
-//! sensitive to mistakes in handling many visibilities, tiles and w-planes, but not to
-//! errors of the kernels, which only the direct sums reveal.
+//! Most of these tests compare with ducc. Both often choose the same kernel, and then agree much better
+//! than requested. This is sensitive to mistakes in handling many visibilities, tiles and w-planes, but
+//! not to errors of the kernels, which only the direct sums reveal.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::time::{Duration, Instant};
 
 use ducc::Ducc;
 use num_complex::{Complex, Complex64};
 use wgridrs::{Image, Options, WTerm};
-use wgridrs_testkit::{Array, DEVICE, DOUBLE, Narrow, Observation, random_phasors, relative_l2};
+use wgridrs_testkit::{
+    Array, DEVICE, DOUBLE, Narrow, Observation, direct, random_phasors, relative_l2,
+};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -119,18 +122,18 @@ fn timed<R, E>(function: impl FnOnce() -> Result<R, E>) -> Result<(R, Duration),
     Ok((function()?, start.elapsed()))
 }
 
-/// Compares both transforms on [`DEVICE`], and prints how long they take.
+/// Compares both transforms on [`DEVICE`] with direct sums over a few pixels, and prints how long they
+/// take.
 #[expect(clippy::print_stdout, reason = "the times are part of the result")]
-fn compare_large<T: Narrow + ducc::Precision>(size: usize, epsilon: f64) -> TestResult {
+fn compare_large<T: Narrow>(size: usize, epsilon: f64) -> TestResult {
     // The number of w-planes grows with the area of the image, and shrinks with the array.
     let observation = observation(4.0e3 * (size as f64 / 8192.0).powi(2), 16);
     let baselines = observation.baselines();
     let geometry = observation.geometry(size);
-    let visibilities: Vec<Complex<T>> = random_visibilities(baselines.visibilities());
-    let ducc = Ducc {
-        epsilon,
-        threads: 0,
-    };
+    let visibilities = random_phasors(baselines.visibilities(), 2);
+    let mut rng = fastrand::Rng::with_seed(3);
+    let pixels: BTreeSet<usize> = (0..500).map(|_| rng.usize(..geometry.pixels())).collect();
+    let pixels = Vec::from_iter(pixels);
     let plan = wgridrs::plan(
         baselines.clone(),
         &geometry,
@@ -142,27 +145,35 @@ fn compare_large<T: Narrow + ducc::Precision>(size: usize, epsilon: f64) -> Test
         },
     )?;
 
-    let (image, grid) = timed(|| wgridrs::grid(&plan, &visibilities))?;
-    let (expected, ducc_grid) = timed(|| ducc.grid(&baselines, &geometry, FULL, &visibilities))?;
-    let grid_difference = relative_l2(&image, &expected);
-    drop(image);
-    let (predicted, degrid) = timed(|| wgridrs::degrid(&plan, &expected))?;
-    let (expected, ducc_degrid) = timed(|| ducc.degrid(&baselines, &geometry, FULL, &expected))?;
-    let degrid_difference = relative_l2(&predicted, &expected);
+    let narrow = |v: &Complex64| Complex::new(T::narrow(v.re), T::narrow(v.im));
+    let input: Vec<Complex<T>> = visibilities.iter().map(narrow).collect();
+    let (mut image, grid) = timed(|| wgridrs::grid(&plan, &input))?;
+    let actual: Vec<T> = pixels.iter().map(|&pixel| image[pixel]).collect();
+    let expected = direct::grid_pixels(&baselines, &geometry, FULL, &visibilities, &pixels);
+    let grid_error = relative_l2(&actual, &expected);
+
+    image.fill(T::ZERO);
+    for &pixel in &pixels {
+        image[pixel] = T::narrow(1.0);
+    }
+    let (predicted, degrid) = timed(|| wgridrs::degrid(&plan, &image))?;
+    let sources: Vec<(usize, f64)> = pixels.iter().map(|&pixel| (pixel, 1.0)).collect();
+    let expected = direct::degrid_pixels(&baselines, &geometry, FULL, &sources);
+    let degrid_error = relative_l2(&predicted, &expected);
 
     println!(
-        "{size}² at {epsilon:e}: grid {grid:.2?}, ducc {ducc_grid:.2?}, difference {grid_difference:.1e}; \
-         degrid {degrid:.2?}, ducc {ducc_degrid:.2?}, difference {degrid_difference:.1e}"
+        "{size}² at {epsilon:e}: grid {grid:.2?}, error {grid_error:.1e}; \
+         degrid {degrid:.2?}, error {degrid_error:.1e}"
     );
-    assert!(grid_difference < epsilon && degrid_difference < epsilon);
+    assert!(grid_error < epsilon && degrid_error < epsilon);
     Ok(())
 }
 
 #[test]
-#[ignore = "takes minutes, and up to 100 GB of memory"]
-fn agrees_on_large_images() -> TestResult {
-    // The grid for the last is almost as large as it can be on a GPU.
-    for size in [8192, 16_384, 30_000] {
+#[ignore = "needs a GPU with 80 GB of memory"]
+fn handles_large_images() -> TestResult {
+    // Kernels for GPUs need 64 bits to count the cells of the last grid.
+    for size in [8192, 16_384, 35_000] {
         compare_large::<f32>(size, 1e-4)?;
     }
     if DOUBLE {

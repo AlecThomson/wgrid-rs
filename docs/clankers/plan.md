@@ -66,8 +66,6 @@ On the H100, gridding gained more than degridding:
 
 After the first release:
 
-- Allow larger images on GPUs than about 30 000² pixels, by letting kernels count with 64 bits, see
-  [decisions](decisions.md). Two grids for 32 768² pixels take 39 GB in single precision.
 - Make small images faster. This matters for facets, which SKA-Low may need. Degridding to 1024² pixels
   takes about 11 ms however few visibilities there are, and 2 ms more per 10⁶ visibilities. Try fewer
   threads for small images first, then gridding several facets together.
