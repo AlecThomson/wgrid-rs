@@ -34,7 +34,7 @@ include(FetchContent)
 FetchContent_Declare(
   wgridrs
   GIT_REPOSITORY https://github.com/AlecThomson/wgrid-rs.git
-  GIT_TAG v0.1.0
+  GIT_TAG v0.1.1
   GIT_SUBMODULES ""
   SOURCE_SUBDIR crates/wgridrs-c)
 FetchContent_MakeAvailable(wgridrs)

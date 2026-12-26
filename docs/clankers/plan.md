@@ -19,8 +19,8 @@ loop over w-planes: gridding, FFT and w-screen.
 ## State
 
 - Phases 0 to 3 are done.
-- Phase 4 works, but has not run on a real GPU yet. See [WSClean](wsclean.md).
-- Phase 5: `0.1.0-rc.1` is on PyPI, crates.io, GitHub and ghcr.io. The backend is not chosen
+- Phase 4 works on an H100, but has not run on real data yet. See [WSClean](wsclean.md).
+- Phase 5: `0.1.1` is on PyPI, crates.io, GitHub and ghcr.io. The backend is not chosen
   automatically.
 
 ## Phases
