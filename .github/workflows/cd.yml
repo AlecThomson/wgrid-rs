@@ -36,18 +36,32 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: test "$TAG" = "v$(cargo metadata --no-deps --format-version 1 | jq --raw-output '.packages[] | select(.name == "wgridrs-python").version')"
       - run: cargo install cargo-about --version 0.9.3 --locked --features cli
-      - run: cargo about generate --locked --fail --manifest-path crates/wgridrs-python/Cargo.toml --output-file LICENSE-DEPENDENCIES.md about.hbs
+      - run: cargo about generate --locked --fail --features cuda,hip,metal --manifest-path crates/wgridrs-python/Cargo.toml --output-file LICENSE-DEPENDENCIES.md about.hbs
+      - name: Add the licences of LLVM
+        run: |
+          version=$(cargo metadata --locked --format-version 1 --features wgridrs-python/cuda | jq --exit-status --raw-output '[.packages[] | select(.name == "tracel-llvm-bundler").version | split("-")[0]] | unique | if length == 1 then .[0] else error("several versions") end')
+          for file in LICENSE.TXT lib/Support/COPYRIGHT.regex lib/Support/BLAKE3/LICENSE; do
+            printf '# %s\n\n' "llvm/$file"
+            curl --fail --silent --show-error --location "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$version/llvm/$file"
+            echo
+          done > LICENSE-LLVM.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: licences
-          path: LICENSE-DEPENDENCIES.md
+          path: LICENSE-*
           if-no-files-found: error
 
   wheels:
     needs: licences
     strategy:
       matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-15]
+        # LLVM, for `cuda` and `hip`, needs glibc 2.34. Older systems get the wheels without them.
+        include:
+          - { runner: ubuntu-latest, features: "cuda,hip", manylinux: "2_34" }
+          - { runner: ubuntu-latest, manylinux: auto }
+          - { runner: ubuntu-24.04-arm, features: cuda, manylinux: "2_34" }
+          - { runner: ubuntu-24.04-arm, manylinux: auto }
+          - { runner: macos-15, features: metal }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,14 +75,20 @@ jobs:
           path: crates/wgridrs-python
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
-          args: --release --locked --out dist --manifest-path crates/wgridrs-python/Cargo.toml
-          manylinux: auto
+          args: --release --strip --locked --out dist --manifest-path crates/wgridrs-python/Cargo.toml ${{ matrix.features && format('--features {0}', matrix.features) }}
+          manylinux: ${{ matrix.manylinux }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Test the wheel
         run: uv run --isolated --no-project --with dist/*.whl --with pytest --with pytest-xdist pytest --numprocesses auto crates/wgridrs-python/tests
+      - name: Test the wheel on a GPU
+        if: matrix.features == 'metal'
+        # Apple GPUs only support single precision, which this test uses.
+        run: uv run --isolated --no-project --with dist/*.whl --with pytest pytest crates/wgridrs-python/tests/test_guide.py -k test_gpu
+        env:
+          TEST_GPU: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: package-${{ matrix.runner }}
+          name: package-${{ matrix.runner }}-${{ matrix.features }}
           path: dist
           if-no-files-found: error
 
