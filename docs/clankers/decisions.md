@@ -93,6 +93,11 @@ therefore forbids `unsafe`.
 total. Support for GPUs brings this to about 200. Nearly all of the rest come with CubeCL, whose optional
 features are off, so only replacing CubeCL would avoid them.
 
+**Compiled kernels are not kept on disk.** This would save an estimated 2 s per process on an H100. The feature
+`persistence` of CubeCL does it with a database, which brings the crates for CUDA from 219 to 398 and
+writes to the home folder of users, where quotas can be small. Its support for several processes that share
+the database is experimental. Reconsider this if many short runs matter, such as one process per facet.
+
 **`rustfft` for the CPU.** On grids of 3080² and 6160² it was 3–44 % faster than ducc's FFT in
 single precision, and between 15 % faster and 20 % slower in double precision.
 

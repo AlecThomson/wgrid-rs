@@ -19,7 +19,7 @@ loop over w-planes: gridding, FFT and w-screen.
 ## State
 
 - Phases 0 to 3 are done.
-- Phase 4 works on an H100, but has not run on real data yet. See [WSClean](wsclean.md).
+- Phase 4 works on an H100 with real data, but is not in WSClean yet. See [WSClean](wsclean.md).
 - Phase 5: `0.1.1` is on PyPI, crates.io, GitHub and ghcr.io. The backend is not chosen
   automatically.
 
@@ -74,8 +74,5 @@ After the first release:
 - Make small images faster. This matters for facets, which SKA-Low may need. Degridding to 1024² pixels
   takes about 11 ms however few visibilities there are, and 2 ms more per 10⁶ visibilities. Try fewer
   threads for small images first, then gridding several facets together.
-- Keep compiled kernels on disk. The first image of a process takes about a second longer on an H100,
-  mostly to compile kernels. The feature `persistence` of CubeCL stores them, but adds a database to the
-  dependencies. `RuntimeConfig::try_set` turns it on without overriding what an application has set.
 - Place memory where the threads use it. On two AMD EPYC 7543 with eight NUMA nodes, gridding 4.1 × 10⁶
   visibilities to 2048² pixels took 342 ms, and 97 ms with `numactl --interleave=all`.

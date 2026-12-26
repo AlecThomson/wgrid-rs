@@ -36,12 +36,31 @@ unless noted. The GPU was a Vulkan driver that runs on the CPU:
 Do not compare cleaned images at an accuracy of 10⁻⁴. Tiny differences change the order in which peaks
 are subtracted: ducc alone differs by 10⁻² between accuracies of 10⁻⁴ and 10⁻⁵.
 
-On an H100, images agree as well as here. The data has only 427 000 visibilities, so starting the GPU, which
-takes about a second, outweighs the gain for most cases. On 16 threads, all of WSClean took 5.9 s
-with ducc and 4.8 s with the GPU for an image of 8000² pixels, but with facets it was 3 times slower with
-the GPU, and with several bands 5 times.
+On an H100, images agree as well as here. This data has only 427 000 visibilities, so starting the GPU, which
+takes about a second, outweighs the gain for most cases.
 
-Beam corrections, which need EveryBeam, and large data are untested.
+## Real data
 
-By default, WSClean grids at the lowest resolution that the baselines allow, 1296² instead of 2000² in
-one test. This makes the images smaller and the gain from a GPU too.
+One beam of RACS, 3.4 GB, on 16 threads and one H100. The images have 8192² pixels of 2.5″ in 8 channels,
+with an accuracy of 10⁻⁴. They differ from those with ducc by about 10⁻⁵ of the noise.
+
+By default, WSClean grids each channel at the lowest resolution that the baselines allow, here 4320² to
+5600², and enlarges the images on the CPU. `-no-min-grid-resolution` turns this off.
+`-parallel-gridding 4` works on 4 channels at once, which share the GPU.
+
+Seconds for a dirty image, for all of WSClean:
+
+| Options | ducc | H100 |
+|---|---|---|
+| None | 49.8 | 42.1 |
+| `-no-min-grid-resolution` | 66.4 | 27.7 |
+| `-parallel-gridding 4` | 29.2 | 20.9 |
+| Both | 51.2 | 17.4 |
+
+So use both options with a GPU, but only the second with ducc.
+
+Without these options, cleaning in two rounds took 393.6 s with ducc and 361.0 s with the H100. Of this,
+gridding took 73.3 s and 19.5 s. The rest is WSClean's own work. About 8 s of the 19.5 s went into compiling
+kernels for each new grid size, which has since been reduced.
+
+Beam corrections, which need EveryBeam, are untested.
