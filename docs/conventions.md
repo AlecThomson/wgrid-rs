@@ -93,3 +93,17 @@ precision, or is too small for the grid. If it fails later, for example because 
 The largest arrays are usually complex grids, larger than the image by the oversampling factor in each
 direction. `wgridrs` chooses that factor to minimise the run time. Lower the upper limit of 2.6 to save
 memory.
+
+## Version
+
+The library reports its version, so that you can record what made an image:
+
+| Language | Version |
+|---|---|
+| Rust | `wgridrs::VERSION` |
+| C | `wgridrs_version()` |
+| C++ | `wgridrs::version()` |
+| Python | `wgridrs.__version__` |
+
+For a release, it is for example `0.1.0`. Other builds from a git checkout add the commit, as in
+`0.0.0+gabc1234`, and `.dirty` if there were uncommitted changes.

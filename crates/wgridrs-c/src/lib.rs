@@ -8,6 +8,7 @@
 use std::cell::RefCell;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::fmt::Display;
+use std::sync::LazyLock;
 
 use num_complex::Complex;
 use rayon::{ThreadPool, ThreadPoolBuildError, ThreadPoolBuilder};
@@ -337,6 +338,14 @@ pub const extern "C" fn wgridrs_options_default() -> Options {
         threads: 0,
         gpu: -1,
     }
+}
+
+/// The version of the library.
+#[unsafe(no_mangle)]
+pub extern "C" fn wgridrs_version() -> *const c_char {
+    static VERSION: LazyLock<CString> =
+        LazyLock::new(|| CString::new(wgridrs::VERSION).unwrap_or_default());
+    VERSION.as_ptr()
 }
 
 /// The reason of the last failure on this thread.

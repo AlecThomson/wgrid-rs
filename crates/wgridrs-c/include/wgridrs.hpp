@@ -138,6 +138,9 @@ struct Plan {
   std::size_t pixels;
 };
 
+// Version of the library. See wgridrs_version.
+inline const char *version() { return wgridrs_version(); }
+
 // Estimates the memory of a Plan<T> and its transforms. See wgridrs_memory_f32. Throws
 // std::invalid_argument if the plan could not be made.
 template <typename T>
