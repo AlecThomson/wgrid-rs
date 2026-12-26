@@ -12,6 +12,6 @@ for gridder in wgridder "wgridrs -wgridrs-gpu 0"; do
     name=run/$case-${gridder%% *}
     # shellcheck disable=SC2086
     bin/micromamba run -n wsclean build/wsclean -name "$name" -gridder $gridder \
-        -j "${THREADS:-$(nproc)}" -temp-dir run -no-update-model-required "$@" > "$name.log" 2>&1 ||
+        -j "${THREADS:-$(nproc)}" -temp-dir run -no-update-model-required -log-time "$@" > "$name.log" 2>&1 ||
         { echo "$name failed"; tail -n 5 "$name.log"; }
 done
