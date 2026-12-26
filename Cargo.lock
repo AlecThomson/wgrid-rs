@@ -3859,7 +3859,7 @@ checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "ska-sdp-func"
-version = "1.2.2+165.gc86c76f"
+version = "1.2.2"
 dependencies = [
  "cc",
  "num-complex",

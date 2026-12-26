@@ -1,5 +1,6 @@
 //! Compiles the parts of ska-sdp-func that the w-towers gridder needs, together with a C shim.
 
+use std::fs;
 use std::path::Path;
 
 const SOURCES: &[&str] = &[
@@ -27,6 +28,7 @@ fn main() {
     );
     println!("cargo::rerun-if-changed=shim.cc");
     println!("cargo::rerun-if-changed=vendor/src/ska-sdp-func");
+    check_version();
 
     cc::Build::new()
         .cpp(true)
@@ -40,4 +42,21 @@ fn main() {
         .files(SOURCES.iter().map(|source| root.join(source)))
         .file("shim.cc")
         .compile("ska_sdp_func");
+}
+
+/// Checks that this crate has the version of the submodule.
+fn check_version() {
+    let path = "vendor/CMakeLists.txt";
+    println!("cargo::rerun-if-changed={path}");
+    let project = fs::read_to_string(path).expect("ska-sdp-func has this file");
+    for version in [
+        concat!("VERSION_MAJOR ", env!("CARGO_PKG_VERSION_MAJOR"), ")"),
+        concat!("VERSION_MINOR ", env!("CARGO_PKG_VERSION_MINOR"), ")"),
+        concat!("VERSION_PATCH ", env!("CARGO_PKG_VERSION_PATCH"), ")"),
+    ] {
+        assert!(
+            project.contains(version),
+            "the version in Cargo.toml differs from that in {path}"
+        );
+    }
 }
