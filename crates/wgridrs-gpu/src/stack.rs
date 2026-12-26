@@ -44,6 +44,11 @@ impl Shape {
     const fn pixels(&self) -> usize {
         self.image[0].count * self.image[1].count
     }
+
+    /// How kernels count cells.
+    pub(crate) const fn addresses(&self) -> AddressType {
+        addresses(2 * self.cells[0] * self.cells[1])
+    }
 }
 
 /// Phase of the w-screen for gridding, in turns from [`Real::turns`].
@@ -94,15 +99,19 @@ impl Stack {
     ///
     /// # Errors
     ///
-    /// Fails if the grid has too many cells, if the largest buffer does not fit, or if the device
-    /// lacks the precision.
-    pub fn check<T: Real>(device: &Device, cells: [usize; 2], support: usize) -> Result<(), Error> {
-        let numbers = 2 * cells[0] * cells[1];
-        if numbers > MAX_NUMBERS {
-            return Err(Error::Cells);
-        }
+    /// Fails if it does not fit, or if the device lacks the precision.
+    pub fn check<T: Real>(
+        device: &Device,
+        cells: [usize; 2],
+        pixels: [usize; 2],
+        support: usize,
+    ) -> Result<(), Error> {
+        let grid = 2 * cells[0] * cells[1] * size_of::<T>();
+        let image = pixels[0] * pixels[1] * size_of::<T>();
         device.check::<T>(
-            numbers * size_of::<T>(),
+            grid,
+            // The w-screen takes up as much as two images.
+            2 * grid + 3 * image,
             Coefficients::shared_memory::<T>(support),
         )
     }
@@ -126,8 +135,8 @@ impl Stack {
     ) -> Self {
         let pixels = shape.pixels();
         let cells = shape.cells[0] * shape.cells[1];
-        let grid = device.client.empty(cells * 2 * size_of::<T>());
-        let scratch = device.client.empty(cells * 2 * size_of::<T>());
+        let grid = device.allocate(cells * 2 * size_of::<T>());
+        let scratch = device.allocate(cells * 2 * size_of::<T>());
         let image = image.map_or_else(
             || {
                 let buffer = device.client.empty(pixels * size_of::<T>());
@@ -282,6 +291,7 @@ fn clear<T: Real>(device: &Device, buffer: &Handle, first: usize, count: usize) 
             &device.client,
             workgroups(groups),
             CubeDim::new_1d(to_u32(UNITS)),
+            addresses(first + count),
             BufferArg::from_raw_parts(buffer.clone(), first + count),
             first,
             first + count,
@@ -292,11 +302,17 @@ fn clear<T: Real>(device: &Device, buffer: &Handle, first: usize, count: usize) 
 /// Number of elements that a unit sets to zero.
 const RUN: usize = 16;
 
-/// Limit to the real and imaginary parts of a grid. Kernels count them with 32 bits, and [`fill`]
-/// counts past the end by less than a workgroup sets to zero.
-const MAX_NUMBERS: usize = u32::MAX as usize - UNITS * RUN;
+/// How kernels count this many numbers. They only use 64 bits if necessary.
+const fn addresses(numbers: usize) -> AddressType {
+    // [`fill`] counts past the end by less than a workgroup sets to zero.
+    if numbers > u32::MAX as usize - UNITS * RUN {
+        AddressType::U64
+    } else {
+        AddressType::U32
+    }
+}
 
-#[cube(launch_unchecked)]
+#[cube(launch_unchecked, address_type = "dynamic")]
 fn fill<F: Float>(buffer: &mut [F], first: usize, end: usize) {
     let start = first + group() * UNITS * RUN + UNIT_POS as usize;
     #[unroll]
@@ -489,13 +505,16 @@ mod tests {
     }
 
     #[test]
-    fn check_limits_the_number_of_cells() {
+    fn check_counts_the_image() {
         let device = Device::open(0).expect("a GPU");
-        // Has more real and imaginary parts than fit into 32 bits.
+        // The grid is small, but no device has this much memory for the image and its w-screen.
+        let (cells, pixels) = ([64; 2], [1 << 20; 2]);
+        let bytes = 4 * (2 * 2 * 64 * 64 + 3 * (1 << 40));
         assert_eq!(
-            Stack::check::<f32>(&device, [53_248; 2], 4),
-            Err(Error::Cells)
+            Stack::check::<f32>(&device, cells, pixels, 4),
+            Err(Error::Memory(bytes))
         );
+        assert_eq!(Stack::check::<f32>(&device, cells, cells, 4), Ok(()));
     }
 
     /// Grids one visibility onto four planes. Its value takes up `size` bytes, of which only the

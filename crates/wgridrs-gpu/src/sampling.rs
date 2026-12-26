@@ -162,6 +162,7 @@ impl Coefficients {
                 &device.client,
                 workgroups(batch.chunks),
                 CubeDim::new_1d(to_u32(self.kernel.units())),
+                shape.addresses(),
                 BufferArg::from_raw_parts(batch.starts.clone(), batch.chunks + 1),
                 BufferArg::from_raw_parts(batch.origins.clone(), batch.chunks),
                 BufferArg::from_raw_parts(batch.positions.clone(), batch.count),
@@ -195,6 +196,7 @@ impl Coefficients {
                 &device.client,
                 workgroups(batch.chunks),
                 CubeDim::new_1d(to_u32(UNITS)),
+                shape.addresses(),
                 BufferArg::from_raw_parts(batch.starts.clone(), batch.chunks + 1),
                 BufferArg::from_raw_parts(batch.origins.clone(), batch.chunks),
                 BufferArg::from_raw_parts(batch.positions.clone(), batch.count),
@@ -276,7 +278,7 @@ fn evaluate<F: Float>(
     clippy::too_many_arguments,
     reason = "a kernel gets its data as separate arguments"
 )]
-#[cube(launch_unchecked)]
+#[cube(launch_unchecked, address_type = "dynamic")]
 fn collect<F: Float, A: Accumulate>(
     starts: &[u32],
     origins: &[Vector<u32, Const<2>>],
@@ -362,7 +364,7 @@ fn collect<F: Float, A: Accumulate>(
     clippy::too_many_arguments,
     reason = "a kernel gets its data as separate arguments"
 )]
-#[cube(launch_unchecked)]
+#[cube(launch_unchecked, address_type = "dynamic")]
 fn interpolate<F: Float>(
     starts: &[u32],
     origins: &[Vector<u32, Const<2>>],

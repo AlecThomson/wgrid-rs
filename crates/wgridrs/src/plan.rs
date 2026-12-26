@@ -183,7 +183,7 @@ pub fn plan<'a, T: Real>(
         if choice.planes > MAX_CELLS || choice.cells.iter().any(|&cells| cells as f64 > MAX_CELLS) {
             return Err(Error::TooLarge("grid cells or w-planes"));
         }
-        backend.check::<T>(choice.cells, choice.kernel.support)
+        backend.check::<T>(choice.cells, geometry.size, choice.kernel.support)
     })?;
     let reach = (0..2).any(|i| {
         let coordinate = extent.uv[i] + extent.w[1] * curvature.tilt()[i].abs();

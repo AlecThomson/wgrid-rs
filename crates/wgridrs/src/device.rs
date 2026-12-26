@@ -45,7 +45,7 @@ impl Backend {
         }
     }
 
-    /// Checks that the device can hold a grid of this size.
+    /// Checks that the device can hold a grid and an image of these sizes.
     #[cfg_attr(
         not(feature = "gpu"),
         expect(
@@ -55,12 +55,17 @@ impl Backend {
             reason = "the CPU has no limits"
         )
     )]
-    pub(crate) fn check<T: Real>(&self, cells: [usize; 2], support: usize) -> Result<(), Error> {
+    pub(crate) fn check<T: Real>(
+        &self,
+        cells: [usize; 2],
+        pixels: [usize; 2],
+        support: usize,
+    ) -> Result<(), Error> {
         match self {
             Self::Cpu => Ok(()),
             #[cfg(feature = "gpu")]
             Self::Gpu(device) => Ok(wgridrs_gpu::Stack::check::<T::Number>(
-                device, cells, support,
+                device, cells, pixels, support,
             )?),
         }
     }
@@ -89,7 +94,6 @@ impl From<wgridrs_gpu::Error> for Error {
         match error {
             wgridrs_gpu::Error::Missing(index) => Self::NoDevice(index),
             wgridrs_gpu::Error::Precision(name) => Self::DevicePrecision(name),
-            wgridrs_gpu::Error::Cells => Self::TooLarge("grid cells"),
             wgridrs_gpu::Error::Memory(bytes) => Self::DeviceMemory(bytes),
             wgridrs_gpu::Error::Failed(reason) => Self::DeviceFailed(reason),
         }

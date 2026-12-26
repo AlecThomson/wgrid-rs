@@ -25,9 +25,13 @@ around without rounding, so single precision suffices for any number of planes. 
 double precision, it also computes that phase and corrects the image. Apple's GPUs do not, so there
 the host does both.
 
-**Kernels for GPUs count with 32 bits.** This is the default of CubeCL. It limits a grid to 2³¹ cells,
-beyond which the counts of real and imaginary parts would overflow without an error. A plan therefore
-rejects such grids. CubeCL can count with 64 bits, if larger grids are needed.
+**Kernels for GPUs count with 32 bits if they can.** This is the default of CubeCL. For grids of more than
+2³¹ cells, the counts of real and imaginary parts would overflow without an error, so kernels are then
+compiled to count with 64 bits.
+
+**Large grids are allocated outside of CubeCL's pages.** For NVIDIA and AMD GPUs, it limits a page to a quarter
+of the memory. A dedicated allocation has no such limit, so each of the two grids can take up to half.
+The transforms support few sizes near their limit of 65 536 cells: the one below is 53 248.
 
 **Kernels for GPUs have their own crate.** They run without bounds checks, which needs `unsafe`.
 `wgridrs` forbids it, and passes plain arrays to `wgridrs-gpu`.

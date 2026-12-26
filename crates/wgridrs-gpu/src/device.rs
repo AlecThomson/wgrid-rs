@@ -25,8 +25,6 @@ pub enum Error {
     Missing(usize),
     /// The device cannot calculate with this type, or not add to it atomically.
     Precision(&'static str),
-    /// A grid has more cells than the kernels can count.
-    Cells,
     /// A buffer or a workgroup needs this many bytes, and the device does not have them.
     Memory(usize),
     /// Something else went wrong while the device was working.
@@ -148,17 +146,29 @@ impl Device {
         })
     }
 
-    /// Checks that the device supports a precision, and memory of a size in bytes for a buffer and
-    /// for a workgroup.
-    pub(crate) fn check<T: Real>(&self, buffer: usize, shared: usize) -> Result<(), Error> {
+    /// Checks that the device supports a precision, and sizes in bytes: of the largest buffer, of all
+    /// that are needed together, and of the memory that a workgroup shares.
+    pub(crate) fn check<T: Real>(
+        &self,
+        largest: usize,
+        total: usize,
+        shared: usize,
+    ) -> Result<(), Error> {
         let properties = self.client.properties();
         let accumulates = self.adds_atomically::<T>()
             || self.has_atomic::<T::Turns>(AtomicUsage::LoadStore | AtomicUsage::CompareExchange);
         if !accumulates || !self.supports::<T>() || !self.supports::<T::Turns>() {
             return Err(Error::Precision(T::NAME));
         }
-        if buffer as u64 > properties.memory.max_page_size {
-            return Err(Error::Memory(buffer));
+        // For these, pages are smaller than what the driver can allocate, see [`Self::allocate`].
+        let is_limited = !matches!(self.client.name(), "cuda" | "hip");
+        if is_limited && largest as u64 > properties.memory.max_page_size {
+            return Err(Error::Memory(largest));
+        }
+        // Leaves a tenth for the visibilities and the driver.
+        let available = properties.memory.max_memory().map(|max| max / 10 * 9);
+        if available.is_some_and(|available| total as u64 > available) {
+            return Err(Error::Memory(total));
         }
         if shared > properties.hardware.max_shared_memory_size {
             return Err(Error::Memory(shared));
@@ -204,6 +214,17 @@ impl Device {
         let mut bytes = unsafe { Bytes::from_controller(Box::new(Blank), size) };
         self.client.staging(std::iter::once(&mut bytes), false);
         (bytes.property() != AllocationProperty::Other).then_some(bytes)
+    }
+
+    /// Memory on the device. Its content is unspecified.
+    pub(crate) fn allocate(&self, size: usize) -> Handle {
+        if size as u64 > self.client.properties().memory.max_page_size {
+            // `CubeCL` limits its pages to a quarter of the memory. This is not part of one.
+            self.client
+                .memory_dedicated_allocation((), |()| self.client.empty(size))
+        } else {
+            self.client.empty(size)
+        }
     }
 
     /// Moves data to the device.

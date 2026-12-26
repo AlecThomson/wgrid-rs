@@ -92,8 +92,10 @@ The CPU still finds the place of every visibility. A plan fails if the GPU is mi
 precision, or is too small for the grid. If it fails later, for example because its memory is full,
 `grid` and `degrid` return an error. Other work on the GPU is not affected.
 
-A grid on a GPU can have about 46 000² cells at most. In single precision and at the default accuracy, this
-limits images to about 30 000² pixels. There is no such limit on the CPU.
+The size of an image is limited by the memory of the GPU. In single precision and at the default accuracy,
+35 000² pixels need about 60 GB. The largest possible images have about 43 000² pixels, which need about
+90 GB. Double precision takes twice as much. A tenth of the memory has to stay free. There is no such limit
+on the CPU.
 
 The tests have passed on an NVIDIA H100, an AMD MI300X and Apple GPUs. The packages have not been tried
 on an AMD GPU yet.

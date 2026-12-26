@@ -226,6 +226,7 @@ impl Fft {
                     &device.client,
                     CubeCount::Static(to_u32(groups[0]), to_u32(groups[1]), 1),
                     CubeDim::new_1d(to_u32(pass.lines * pass.radices[0].max(pass.radices[1]))),
+                    self.shape.addresses(),
                     BufferArg::from_raw_parts(from.clone(), cells),
                     BufferArg::from_raw_parts(roots.clone(), size),
                     BufferArg::from_raw_parts(screen[0].clone(), turns),
@@ -271,7 +272,7 @@ fn factors(size: usize) -> Option<[[usize; 2]; 2]> {
     clippy::too_many_arguments,
     reason = "a kernel gets its data as separate arguments"
 )]
-#[cube(launch_unchecked)]
+#[cube(launch_unchecked, address_type = "dynamic")]
 fn transform<F: Float, I: Int>(
     input: &[Pair<F>],
     roots: &[Pair<F>],
