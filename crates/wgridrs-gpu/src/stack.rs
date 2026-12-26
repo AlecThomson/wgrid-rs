@@ -96,10 +96,12 @@ impl Stack {
     ///
     /// Fails if the largest buffer does not fit, or if the device lacks the precision.
     pub fn check<T: Real>(device: &Device, cells: [usize; 2], support: usize) -> Result<(), Error> {
-        device.check::<T>(
-            cells[0] * cells[1] * 2 * size_of::<T>(),
-            Coefficients::shared_memory::<T>(support),
-        )
+        let numbers = 2 * cells[0] * cells[1];
+        let bytes = numbers * size_of::<T>();
+        if numbers > MAX_NUMBERS {
+            return Err(Error::Memory(bytes));
+        }
+        device.check::<T>(bytes, Coefficients::shared_memory::<T>(support))
     }
 
     /// Allocates a stack.
@@ -286,6 +288,10 @@ fn clear<T: Real>(device: &Device, buffer: &Handle, first: usize, count: usize) 
 
 /// Number of elements that a unit sets to zero.
 const RUN: usize = 16;
+
+/// Limit to the real and imaginary parts of a grid. Kernels count them with 32 bits, and [`fill`]
+/// counts past the end by less than a workgroup sets to zero.
+const MAX_NUMBERS: usize = u32::MAX as usize - UNITS * RUN;
 
 #[cube(launch_unchecked)]
 fn fill<F: Float>(buffer: &mut [F], first: usize, end: usize) {
