@@ -29,11 +29,12 @@ def seconds(name: str) -> tuple[float, list[float], float]:
     for line in Path(f"run/{name}.log").read_text().splitlines():
         if not re.match(r"\d{4}-\w{3}-\d\d ", line):
             continue
-        time = datetime.strptime(line[:26], "%Y-%b-%d %H:%M:%S.%f").astimezone()
+        day, clock, text = line.split(" ", 2)
+        time = datetime.strptime(f"{day} {clock}", "%Y-%b-%d %H:%M:%S.%f").astimezone()
         times.append(time)
         # Lines of other threads can come in between.
         next_step = re.match(
-            r"(Loading data in|Gridding \d|Predicting \d|Gridded|Writing)", line[27:]
+            r"(Loading data in|Gridding \d|Predicting \d|Gridded|Writing)", text
         )
         if not next_step:
             continue
