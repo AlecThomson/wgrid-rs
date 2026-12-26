@@ -11,14 +11,14 @@ Claude-Session: https://claude.ai/code/session_015Ph2dNBFPhvJMUmKcj3iBh
 ---
  CMakeLists.txt                  |  10 ++
  doc/source/wgridding.rst        |  14 +++
- main/commandline.cpp            |  17 +++-
+ main/commandline.cpp            |  17 ++-
  main/settings.cpp               |   8 ++
  main/settings.h                 |   4 +
- tests/python/gridder_checks.py  |  18 ++++
- wgridder/wgriddingmsgridder.cpp |  24 +++--
- wgridder/wgridrsgridder.cpp     | 164 ++++++++++++++++++++++++++++++++
- wgridder/wgridrsgridder.h       |  85 +++++++++++++++++
- 9 files changed, 337 insertions(+), 7 deletions(-)
+ tests/python/gridder_checks.py  |  18 +++
+ wgridder/wgriddingmsgridder.cpp |  24 +++-
+ wgridder/wgridrsgridder.cpp     | 193 ++++++++++++++++++++++++++++++++
+ wgridder/wgridrsgridder.h       |  87 ++++++++++++++
+ 9 files changed, 368 insertions(+), 7 deletions(-)
  create mode 100644 wgridder/wgridrsgridder.cpp
  create mode 100644 wgridder/wgridrsgridder.h
 
@@ -265,11 +265,14 @@ index a3e5c1f..1888879 100644
  
 diff --git a/wgridder/wgridrsgridder.cpp b/wgridder/wgridrsgridder.cpp
 new file mode 100644
-index 0000000..def355c
+index 0000000..1ead822
 --- /dev/null
 +++ b/wgridder/wgridrsgridder.cpp
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,193 @@
 +#include "wgridrsgridder.h"
++
++#include <algorithm>
++#include <memory>
 +
 +#include "visibilitycallback.h"
 +
@@ -279,6 +282,22 @@ index 0000000..def355c
 +wgridrs::Baselines RegularBaselines(size_t n_rows, size_t n_channels, const double *uvws,
 +                                    const double *frequencies) {
 +  return {std::span(uvws, n_rows * 3), std::span(frequencies, n_channels)};
++}
++
++/**
++ * Finds the visibilities that are not zero in any polarization. Visibilities
++ * that are flagged or that do not fit on the uv grid of the image are zero, and
++ * may need many more w-planes than the others.
++ */
++std::unique_ptr<bool[]> MakeMask(const std::complex<float> *visibilities, size_t n_visibilities,
++                                 size_t n_polarizations) {
++  std::unique_ptr<bool[]> mask = std::make_unique<bool[]>(n_visibilities);
++  for (size_t i = 0; i != n_visibilities; ++i) {
++    const std::complex<float> *visibility = visibilities + i * n_polarizations;
++    mask[i] = std::any_of(visibility, visibility + n_polarizations,
++                          [](std::complex<float> value) { return value != 0.0f; });
++  }
++  return mask;
 +}
 +
 +}  // namespace
@@ -308,13 +327,16 @@ index 0000000..def355c
 +
 +template <typename NumT>
 +size_t WgridrsGridder<NumT>::PerVisibilityMemoryUsage() const {
-+  return wgridrs::memory<NumT>(geometry_, options_).per_visibility;
++  return wgridrs::memory<NumT>(geometry_, options_).per_visibility + sizeof(bool);
 +}
 +
 +template <typename NumT>
-+wgridrs::Plan<NumT> WgridrsGridder<NumT>::MakePlan(wgridrs::Baselines baselines) const {
++wgridrs::Plan<NumT> WgridrsGridder<NumT>::MakePlan(wgridrs::Baselines baselines,
++                                                   const bool *mask) const {
 +  baselines.flip[1] = true;
-+  return wgridrs::plan<NumT>(baselines, geometry_, options_);
++  wgridrs::Options options = options_;
++  options.mask = mask;
++  return wgridrs::plan<NumT>(baselines, geometry_, options);
 +}
 +
 +template <typename NumT>
@@ -324,22 +346,27 @@ index 0000000..def355c
 +
 +template <typename NumT>
 +void WgridrsGridder<NumT>::AddVisibilities(const wgridrs::Baselines &baselines,
-+                                           const std::complex<float> *visibilities) {
++                                           const std::complex<float> *visibilities,
++                                           size_t n_visibilities) {
++  const std::unique_ptr<bool[]> mask = MakeMask(visibilities, n_visibilities, 1);
 +  std::vector<NumT> image(image_.size());
-+  wgridrs::grid(MakePlan(baselines), visibilities, image.data());
++  wgridrs::grid(MakePlan(baselines, mask.get()), visibilities, image.data());
 +  for (size_t i = 0; i != image.size(); ++i) image_[i] += image[i];
 +}
 +
 +template <typename NumT>
 +void WgridrsGridder<NumT>::AddCorrectedVisibilities(const wgridrs::Baselines &baselines,
 +                                                    GainMode mode, size_t n_polarizations,
-+                                                    const VisibilityCallbackData &data) {
++                                                    const VisibilityCallbackData &data,
++                                                    size_t n_visibilities) {
 +  VisibilityCallbackFunction *callback = SelectVisibilityCallback(mode, n_polarizations, data);
 +  const auto read = [&](const wgridrs::Run &run, std::complex<NumT> *visibilities) {
 +    for (size_t i = 0; i != run.count; ++i) visibilities[i] = callback(run.index + i, data);
 +  };
++  // The corrections are linear, so what is zero stays zero.
++  const std::unique_ptr<bool[]> mask = MakeMask(data.visibilities, n_visibilities, n_polarizations);
 +  std::vector<NumT> image(image_.size());
-+  wgridrs::grid_from(MakePlan(baselines), read, image.data());
++  wgridrs::grid_from(MakePlan(baselines, mask.get()), read, image.data());
 +  for (size_t i = 0; i != image.size(); ++i) image_[i] += image[i];
 +}
 +
@@ -347,7 +374,8 @@ index 0000000..def355c
 +void WgridrsGridder<NumT>::AddInversionData(size_t n_rows, size_t n_channels, const double *uvws,
 +                                            const double *frequencies,
 +                                            const std::complex<float> *visibilities) {
-+  AddVisibilities(RegularBaselines(n_rows, n_channels, uvws, frequencies), visibilities);
++  AddVisibilities(RegularBaselines(n_rows, n_channels, uvws, frequencies), visibilities,
++                  n_rows * n_channels);
 +}
 +
 +template <typename NumT>
@@ -355,7 +383,8 @@ index 0000000..def355c
 +    std::span<const size_t> band_ids, std::span<const size_t> n_channels_per_band,
 +    std::span<const double> frequencies, std::span<const double> uvws,
 +    std::span<const std::complex<float>> visibilities) {
-+  AddVisibilities({uvws, frequencies, band_ids, n_channels_per_band}, visibilities.data());
++  AddVisibilities({uvws, frequencies, band_ids, n_channels_per_band}, visibilities.data(),
++                  visibilities.size());
 +}
 +
 +template <typename NumT>
@@ -365,7 +394,7 @@ index 0000000..def355c
 +                                                                  const double *frequencies,
 +                                                                  VisibilityCallbackData &data) {
 +  AddCorrectedVisibilities(RegularBaselines(n_rows, data.n_channels, uvws, frequencies), mode,
-+                           n_polarizations, data);
++                           n_polarizations, data, n_rows * data.n_channels);
 +}
 +
 +template <typename NumT>
@@ -378,7 +407,7 @@ index 0000000..def355c
 +  data.n_channels_per_band = n_channels_per_band;
 +  data.row_lookup = &row_lookup;
 +  AddCorrectedVisibilities({uvws, frequencies, data_desc_ids, n_channels_per_band}, mode,
-+                           n_polarizations, data);
++                           n_polarizations, data, row_lookup.RowOffset(row_lookup.NRows()));
 +}
 +
 +template <typename NumT>
@@ -435,10 +464,10 @@ index 0000000..def355c
 +}  // namespace wsclean
 diff --git a/wgridder/wgridrsgridder.h b/wgridder/wgridrsgridder.h
 new file mode 100644
-index 0000000..0ad50e1
+index 0000000..daa9731
 --- /dev/null
 +++ b/wgridder/wgridrsgridder.h
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,87 @@
 +#ifndef WSCLEAN_WGRIDDER_WGRIDRS_GRIDDER_H_
 +#define WSCLEAN_WGRIDDER_WGRIDRS_GRIDDER_H_
 +
@@ -504,11 +533,13 @@ index 0000000..0ad50e1
 +                                    std::span<std::complex<float>> visibilities) const override;
 +
 + private:
-+  wgridrs::Plan<NumT> MakePlan(wgridrs::Baselines baselines) const;
-+  void AddVisibilities(const wgridrs::Baselines &baselines,
-+                       const std::complex<float> *visibilities);
++  /// If @p mask is set, it must outlive the plan.
++  wgridrs::Plan<NumT> MakePlan(wgridrs::Baselines baselines, const bool *mask = nullptr) const;
++  void AddVisibilities(const wgridrs::Baselines &baselines, const std::complex<float> *visibilities,
++                       size_t n_visibilities);
 +  void AddCorrectedVisibilities(const wgridrs::Baselines &baselines, GainMode mode,
-+                                size_t n_polarizations, const VisibilityCallbackData &data);
++                                size_t n_polarizations, const VisibilityCallbackData &data,
++                                size_t n_visibilities);
 +  /// Calls function(trimmed_index, untrimmed_index) for every trimmed pixel.
 +  template <typename Function>
 +  void ForEachPixel(Function function) const;
@@ -524,3 +555,6 @@ index 0000000..0ad50e1
 +}  // namespace wsclean
 +
 +#endif  // WSCLEAN_WGRIDDER_WGRIDRS_GRIDDER_H_
+-- 
+2.43.0
+
