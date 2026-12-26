@@ -25,6 +25,8 @@ pub enum Error {
     Missing(usize),
     /// The device cannot calculate with this type, or not add to it atomically.
     Precision(&'static str),
+    /// A grid has more cells than the kernels can count.
+    Cells,
     /// A buffer or a workgroup needs this many bytes, and the device does not have them.
     Memory(usize),
     /// Something else went wrong while the device was working.

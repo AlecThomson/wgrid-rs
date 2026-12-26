@@ -14,7 +14,7 @@ only builds. These were tested by hand:
 The Rust tests on a GPU need its kind as a feature, as the README describes. Those of the Python package
 use a GPU if `TEST_GPU` is set.
 
-The following compares images of up to 32 768² pixels with ducc. It takes minutes and up to 100 GB of memory:
+The following compares images of up to 30 000² pixels with ducc. It takes minutes and up to 100 GB of memory:
 
 ```bash
 cargo test --release --package wgridrs-testkit --features cuda --test large -- --ignored --nocapture

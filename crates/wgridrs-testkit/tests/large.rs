@@ -161,7 +161,8 @@ fn compare_large<T: Narrow + ducc::Precision>(size: usize, epsilon: f64) -> Test
 #[test]
 #[ignore = "takes minutes, and up to 100 GB of memory"]
 fn agrees_on_large_images() -> TestResult {
-    for size in [8192, 16_384, 32_768] {
+    // The grid for the last is almost as large as it can be on a GPU.
+    for size in [8192, 16_384, 30_000] {
         compare_large::<f32>(size, 1e-4)?;
     }
     if DOUBLE {
