@@ -1,12 +1,17 @@
-# To release, set the version in Cargo.toml, and publish a GitHub release whose tag is `v` and this version.
+# To release, open this workflow in the Actions tab, choose "Run workflow" and enter the version. The
+# tag then has this version in Cargo.toml, while `main` stays at 0.0.0.
 name: CD
 
 on:
-  release:
-    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, such as 0.1.0 or 0.1.0-rc.1
+        required: true
   # Builds the packages without publishing them.
   pull_request:
     paths:
+      - .github/actions/set-version/action.yml
       - .github/workflows/cd.yml
       - about.*
       - Cargo.*
@@ -30,11 +35,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check that the tag is the version
-        if: github.event_name == 'release'
-        env:
-          TAG: ${{ github.event.release.tag_name }}
-        run: test "$TAG" = "v$(cargo metadata --no-deps --format-version 1 | jq --raw-output '.packages[] | select(.name == "wgridrs-python").version')"
+      - uses: ./.github/actions/set-version
+        with:
+          version: ${{ inputs.version }}
       - run: cargo install cargo-about --version 0.9.3 --locked --features cli
       - run: cargo about generate --locked --fail --features cuda,hip,metal --manifest-path crates/wgridrs-python/Cargo.toml --output-file LICENSE-DEPENDENCIES.md about.hbs
       - name: Add the licences of LLVM
@@ -69,6 +72,9 @@ jobs:
           persist-credentials: false
           # The tests include those of ducc.
           submodules: true
+      - uses: ./.github/actions/set-version
+        with:
+          version: ${{ inputs.version }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: licences
@@ -98,6 +104,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/set-version
+        with:
+          version: ${{ inputs.version }}
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           command: sdist
@@ -112,7 +121,7 @@ jobs:
           if-no-files-found: error
 
   pypi:
-    if: github.event_name == 'release'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: [wheels, source]
     runs-on: ubuntu-latest
     environment:
@@ -128,3 +137,26 @@ jobs:
           path: dist
           merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  release:
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      # Pushes the tag and creates the release.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/set-version
+        with:
+          version: ${{ inputs.version }}
+      - name: Tag the version and create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ inputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --all --message "Release $TAG"
+          git tag "$TAG"
+          git push origin "$TAG"
+          gh release create "$TAG" --verify-tag --generate-notes ${{ contains(inputs.version, '-') && '--prerelease' || '' }}
