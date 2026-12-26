@@ -1,20 +1,20 @@
 # WSClean
 
-The change to WSClean is on the branch `wsclean`, in `wsclean/`, as patches for its commit `860601a`. It
-is not to be merged here. Once it is tested on real data, it moves to a fork of WSClean, to be proposed
-to its developers. The branch can then be deleted.
+The change to WSClean is on the branch [`wgridrs`](https://github.com/AlecThomson/wsclean/tree/wgridrs) of a copy on
+GitHub, to be proposed to its developers. It has two commits on top of `860601a`:
 
-- The first patch moves the corrections of visibilities out of the ducc wrapper, so that both gridders
+- The first moves the corrections of visibilities out of the ducc wrapper, so that both gridders
   can use them. It does not change the images.
 - The second adds `-gridder wgridrs` and `-wgridrs-gpu <index>`, if WSClean is built with
   `-DENABLE_WGRIDRS=ON`.
 
-WSClean sets visibilities to zero that are flagged, or that do not fit on the grid of the image. The patch
+WSClean sets visibilities to zero that are flagged, or that do not fit on the grid of the image. The gridder
 leaves them out with a mask, as ducc does by itself. Without it, an image of 8000² pixels needed about 16
 times as many w-planes, and gridding took 23 s instead of 3.3 s.
 
-`setup.sh` and `test.sh` on that branch build WSClean and compare the gridders. Both have to run in the
-same container.
+On the branch `wsclean` of this repository, `setup.sh` and `test.sh` in `wsclean/` build WSClean and compare the
+gridders. Both have to run in the same container. That branch is not to be merged, and can be deleted once
+WSClean is done.
 
 ## Results
 
