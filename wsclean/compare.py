@@ -1,33 +1,52 @@
-"""Compares the images and gridding times that test.sh produced.
+"""Compares the images and times of the cases that run.sh produced: compare.py <case> ...
 
-The images of "clean" differ more than the others, because tiny differences change the order in which peaks
-are subtracted. With ducc alone, a change of its accuracy from 1e-4 to 1e-5 gives 1e-2.
+Cleaned images differ more than others, because tiny differences change the order in which peaks are
+subtracted. With ducc alone, a change of its accuracy from 1e-4 to 1e-5 gives 1e-2.
 """
 
 import re
+import sys
 from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
 
-print("| Case | Difference | ducc / s | wgridrs / s | Speed-up |")
-print("|---|---|---|---|---|")
-for case in ["dirty", "double", "clean", "clean-double", "large", "facets", "bands"]:
-    images, times = [], []
-    for gridder in ["wgridder", "wgridrs"]:
-        path = Path(f"run/{case}-{gridder}-image.fits")
-        if not path.exists():
-            break
-        images.append(np.nan_to_num(fits.getdata(path).astype(float)))
-        log = Path(f"run/{case}-{gridder}.log").read_text()
-        # The total run time of the jobs that grid and degrid, including the PSF.
-        jobs = re.findall(
-            r"^  (?:psf|invert|predict) +\d+ +[\d.]+ +([\d.]+)", log, re.MULTILINE
+
+def load(name: str) -> np.ndarray:
+    """Reads the image, or that of all channels together if there are several."""
+    path = Path(f"run/{name}-MFS-image.fits")
+    if not path.exists():
+        path = Path(f"run/{name}-image.fits")
+    return np.nan_to_num(fits.getdata(path).astype(float))
+
+
+def times(name: str) -> tuple[float, float]:
+    """Returns the seconds spent on gridding and degridding, including the PSF, and in total."""
+    log = Path(f"run/{name}.log").read_text()
+    jobs = re.findall(
+        r"^  (?:psf|invert|predict) +\d+ +[\d.]+ +([\d.]+)", log, re.MULTILINE
+    )
+    total = re.search(r"whole run \(wall time ([\d.]+) s\)", log)
+    return sum(map(float, jobs)), float(total[1])
+
+
+print(
+    "| Case | Difference / image | Difference / noise | Gridding: ducc | wgridrs | Total: ducc | wgridrs |"
+)
+print("|---|---|---|---|---|---|---|")
+for case in sys.argv[1:]:
+    try:
+        ducc, wgridrs = (
+            load(f"{case}-{gridder}") for gridder in ["wgridder", "wgridrs"]
         )
-        times.append(sum(map(float, jobs)))
-    else:
-        difference = np.std(images[0] - images[1]) / np.std(images[0])
-        ducc, wgridrs = times
-        print(
-            f"| {case} | {difference:.1e} | {ducc:.2f} | {wgridrs:.2f} | {ducc / wgridrs:.1f} |"
-        )
+    except FileNotFoundError:
+        continue
+    difference = np.std(ducc - wgridrs)
+    # The median is not affected by sources.
+    noise = 1.4826 * np.median(np.abs(ducc - np.median(ducc)))
+    seconds = zip(times(f"{case}-wgridder"), times(f"{case}-wgridrs"))
+    print(
+        f"| {case} | {difference / np.std(ducc):.1e} | {difference / noise:.1e} |",
+        " | ".join(f"{time:.1f} s" for pair in seconds for time in pair),
+        "|",
+    )
