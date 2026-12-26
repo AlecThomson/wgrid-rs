@@ -73,4 +73,7 @@ The same dirty image in 4 × 4 facets, with `-parallel-gridding 4`:
 Without the option, each facet and channel can have another grid size, and kernels are compiled for many of
 them. With it, only the first two calls compile, which takes 2.4 s.
 
+These times are from before `0.1.2`. With it, the best cases for the H100 took 17.2 s without facets and 26.1 s
+with them.
+
 Beam corrections, which need EveryBeam, are untested.
