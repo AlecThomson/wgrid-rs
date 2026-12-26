@@ -197,7 +197,7 @@ impl Stack {
             },
             |values| {
                 assert_eq!(values.len(), count, "number of values");
-                self.device.upload(values)
+                values.send(&self.device)
             },
         );
         Batch {
@@ -205,7 +205,7 @@ impl Stack {
             chunks: chunks.len(),
             starts: self.device.upload(starts),
             origins: self.device.upload(origins),
-            positions: self.device.upload(samples.positions),
+            positions: samples.positions.send(&self.device),
             values,
         }
     }

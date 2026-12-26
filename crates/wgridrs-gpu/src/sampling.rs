@@ -14,7 +14,7 @@ use cubecl::prelude::*;
 use cubecl::server::Handle;
 
 use crate::arithmetic::{Pair, wrap};
-use crate::device::{Device, Real, UNITS, group, to_u32, workgroups};
+use crate::device::{Device, Real, Staging, UNITS, group, to_u32, workgroups};
 use crate::stack::{Batch, Shape};
 use num_complex::Complex;
 
@@ -38,13 +38,13 @@ pub struct Chunk {
 }
 
 /// Visibilities that share their first w-plane.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Samples<T> {
     /// Coordinates at which to evaluate the kernel's polynomials along rows, columns and w. The
     /// last entry is the first cell under the kernel, counted along the rows of the tile.
-    pub positions: Vec<[T; 4]>,
+    pub positions: Staging<[T; 4]>,
     /// Zero if absent.
-    pub values: Option<Vec<Complex<T>>>,
+    pub values: Option<Staging<Complex<T>>>,
     /// These cover all visibilities.
     pub chunks: Vec<Chunk>,
 }

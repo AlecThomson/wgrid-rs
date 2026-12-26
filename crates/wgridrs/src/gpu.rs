@@ -287,8 +287,8 @@ impl<'p, T: Real> Engine<'p, T> {
     /// Copies visibilities to the device. Without a source, they are zero.
     fn load(&self, stack: &Stack, entries: Entries<'_>, source: Option<&Source<'_, T>>) -> Batch {
         let total = count(entries);
-        let mut positions = vec![[T::ZERO; 4]; total];
-        let mut values = vec![Complex::ZERO; if source.is_some() { total } else { 0 }];
+        let mut positions = self.device.staging::<[T::Number; 4]>(total);
+        let mut values = source.map(|_| self.device.staging::<Complex<T::Number>>(total));
         let mut chunks = Vec::new();
         let mut start = 0;
         for block in entries.chunk_by(|a, b| a.0.tile == b.0.tile) {
@@ -305,7 +305,10 @@ impl<'p, T: Real> Engine<'p, T> {
             start = end;
         }
         let mut jobs = Vec::new();
-        let (mut rest_positions, mut rest_values) = (&mut positions[..], &mut values[..]);
+        let mut rest_positions = bytemuck::cast_slice_mut(positions.as_mut_slice());
+        let mut rest_values = values.as_mut().map_or_else(Default::default, |values| {
+            bytemuck::cast_slice_mut(values.as_mut_slice())
+        });
         for part in split(entries, JOB) {
             let count = count(part);
             jobs.push((
@@ -319,8 +322,8 @@ impl<'p, T: Real> Engine<'p, T> {
                 self.prepare(entries, source, positions, values);
             });
         stack.upload::<T::Number>(Samples {
-            positions: bytemuck::cast_vec(positions),
-            values: source.is_some().then(|| bytemuck::cast_vec(values)),
+            positions,
+            values,
             chunks,
         })
     }
@@ -333,6 +336,7 @@ impl<'p, T: Real> Engine<'p, T> {
         values: &mut [Complex<T>],
     ) {
         let level = Level::new();
+        values.fill(Complex::ZERO);
         let mut start = 0;
         for (_, span) in entries {
             let end = start + span.count as usize;

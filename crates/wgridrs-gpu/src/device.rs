@@ -2,11 +2,13 @@
 
 use std::fmt;
 use std::marker::PhantomData;
+use std::mem::MaybeUninit;
 use std::pin::Pin;
 use std::sync::LazyLock;
 
 use bytemuck::Pod;
-use cubecl::bytes::Bytes;
+use bytemuck::allocation::zeroed_vec;
+use cubecl::bytes::{AccessError, AccessPolicy, AllocationController, AllocationProperty, Bytes};
 use cubecl::client::Client;
 use cubecl::features::{AtomicUsage, EnumSet};
 use cubecl::future::reader::read_sync;
@@ -163,6 +165,27 @@ impl Device {
             .supports_type(E::elem_type_native())
     }
 
+    /// Memory to prepare `count` elements for the device in. Its content is unspecified.
+    #[must_use]
+    pub fn staging<E: Pod + Send + Sync>(&self, count: usize) -> Staging<E> {
+        let pinned = self.pinned(count * size_of::<E>());
+        Staging {
+            bytes: pinned.unwrap_or_else(|| Bytes::from_elems(zeroed_vec::<E>(count))),
+            element: PhantomData,
+        }
+    }
+
+    /// Host memory that the device can read, unless it is too small or there is none.
+    fn pinned(&self, size: usize) -> Option<Bytes> {
+        if size < MIN_PINNED {
+            return None;
+        }
+        // SAFETY: Nothing can read these bytes, because `Blank` refuses access to them.
+        let mut bytes = unsafe { Bytes::from_controller(Box::new(Blank), size) };
+        self.client.staging(std::iter::once(&mut bytes), false);
+        (bytes.property() != AllocationProperty::Other).then_some(bytes)
+    }
+
     /// Moves data to the device.
     pub(crate) fn upload<E: Pod + Send + Sync>(&self, data: Vec<E>) -> Handle {
         self.client.create(Bytes::from_elems(data))
@@ -175,6 +198,68 @@ impl Device {
             element: PhantomData,
         }
     }
+}
+
+/// Smallest size in bytes of pinned memory. To get it, the host has to wait until all commands so
+/// far are encoded.
+const MIN_PINNED: usize = 1 << 20;
+
+/// Host memory for data on their way to the device.
+///
+/// It is pinned if possible, so that the device can read it. Other memory is copied first, by a
+/// single thread.
+pub struct Staging<E> {
+    bytes: Bytes,
+    element: PhantomData<E>,
+}
+
+impl<E> fmt::Debug for Staging<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Staging").finish_non_exhaustive()
+    }
+}
+
+impl<E: Pod> Staging<E> {
+    /// The elements.
+    pub fn as_mut_slice(&mut self) -> &mut [E] {
+        bytemuck::cast_slice_mut(&mut self.bytes)
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.bytes.len() / size_of::<E>()
+    }
+
+    pub(crate) fn send(self, device: &Device) -> Handle {
+        device.client.create(self.bytes)
+    }
+}
+
+/// Stands for bytes without content.
+///
+/// Pinned memory is only available as a copy of other bytes. This makes that copy do nothing.
+struct Blank;
+
+impl AllocationController for Blank {
+    fn alloc_align(&self) -> usize {
+        1
+    }
+
+    fn property(&self) -> AllocationProperty {
+        AllocationProperty::Other
+    }
+
+    unsafe fn memory_mut(
+        &mut self,
+        _policy: AccessPolicy,
+    ) -> Result<&mut [MaybeUninit<u8>], AccessError> {
+        Err(AccessError::WouldCopy)
+    }
+
+    fn memory(&self, _policy: AccessPolicy) -> Result<&[MaybeUninit<u8>], AccessError> {
+        Err(AccessError::WouldCopy)
+    }
+
+    unsafe fn copy_into(&self, _buffer: &mut [u8]) {}
 }
 
 type Read<'d> = dyn Future<Output = Result<Vec<Bytes>, ServerError>> + Send + 'd;
