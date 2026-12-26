@@ -8,7 +8,7 @@ only builds. These were tested by hand:
 | | NVIDIA H100 | AMD MI300X |
 |---|---|---|
 | Tests of the gridder | Passed | Passed, before visibilities were prepared in memory that the GPU can read and before errors were returned |
-| Images of up to 30 000² pixels | Passed | Not tested |
+| Images of up to 35 000² pixels | Passed | Not tested |
 | Python wheel | Passed | Not tested |
 | C library | Passed, in WSClean | Not tested |
 
