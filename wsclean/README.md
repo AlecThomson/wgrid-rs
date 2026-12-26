@@ -1,13 +1,10 @@
 # WSClean with wgridrs
 
-These patches add wgridrs to [WSClean](https://gitlab.com/aroffringa/wsclean) as an optional gridder.
-They apply to its commit `860601a`:
+The branch `wgridrs` of [this copy of WSClean](https://github.com/AlecThomson/wsclean/tree/wgridrs) adds wgridrs as an
+optional gridder:
 
 ```bash
-git clone https://gitlab.com/aroffringa/wsclean.git
-cd wsclean
-git switch --create wgridrs 860601a
-git am /path/to/wgrid-rs/wsclean/*.patch
+git clone --branch wgridrs https://github.com/AlecThomson/wsclean.git
 ```
 
 Build WSClean as usual, with `-DENABLE_WGRIDRS=ON` and the install directory of the

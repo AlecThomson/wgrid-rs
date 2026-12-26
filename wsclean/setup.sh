@@ -1,8 +1,7 @@
 #!/bin/bash
-# setup.sh <version>: fetches a release of wgridrs, WSClean with the patches, its dependencies and test
+# setup.sh <version>: fetches a release of wgridrs, WSClean with wgridrs, its dependencies and test
 # data into the current folder. Needs Python, internet access and the same container as test.sh.
 set -euo pipefail
-source_directory=$(dirname "$(realpath "$0")")
 data=https://support.astron.nl/software/ci_data
 export MAMBA_ROOT_PREFIX=$PWD/conda OPENBLAS_NUM_THREADS=1
 
@@ -21,9 +20,7 @@ set +u; micromamba activate wsclean; set -u
 
 curl -sSfL "https://github.com/AlecThomson/wgrid-rs/releases/download/v$1/wgridrs-linux-x86_64.tar.gz" | tar -xz
 
-git clone -q https://gitlab.com/aroffringa/wsclean.git wsclean
-git -C wsclean -c advice.detachedHead=false checkout -q 860601a
-git -C wsclean apply "$source_directory"/*.patch
+git clone -q --branch wgridrs https://github.com/AlecThomson/wsclean.git wsclean
 cmake -S wsclean -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_AR="$(command -v x86_64-conda-linux-gnu-ar)" \
     -DCMAKE_RANLIB="$(command -v x86_64-conda-linux-gnu-ranlib)" \
