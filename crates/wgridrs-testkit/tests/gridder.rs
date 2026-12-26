@@ -476,10 +476,11 @@ fn accepts_zeros_for_flagged_visibilities() -> TestResult {
         ..WIDE_FIELD
     };
     let mut visibilities = random_phasors(baselines.visibilities(), 6);
-    // Whole rows, single channels, and everything.
+    // Whole rows, single channels, all but a few rows, which leaves w-planes empty, and everything.
     for zero in [
         |i: usize| (i / 4).is_multiple_of(3),
         |i: usize| i.is_multiple_of(3),
+        |i: usize| i / 4 > 5,
         |_| true,
     ] {
         for (i, visibility) in visibilities.iter_mut().enumerate() {

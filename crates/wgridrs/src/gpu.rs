@@ -86,13 +86,18 @@ impl<'p, T: Real> Engine<'p, T> {
         let mut active: VecDeque<Active<'p>> = VecDeque::new();
         let depth = self.layout.depth();
         for plane in 0..self.layout.plane_count() {
+            // Planes on which all visibilities are zero do not have to be transformed.
             let mut is_empty = active.is_empty();
             for Active { first, batch, .. } in &active {
                 stack.grid::<T::Number>(batch, plane - first);
             }
             for entries in split(self.index.plane(plane), BATCH) {
+                let (samples, is_zero) = self.samples(entries, Some(source));
+                if is_zero {
+                    continue;
+                }
                 is_empty = false;
-                let batch = self.load(&stack, entries, Some(source));
+                let batch = stack.upload::<T::Number>(samples);
                 stack.grid::<T::Number>(&batch, 0);
                 if depth > 1 {
                     active.push_back(Active {
@@ -152,7 +157,8 @@ impl<'p, T: Real> Engine<'p, T> {
                 stack.degrid::<T::Number>(batch, plane - first);
             }
             for entries in split(new, BATCH) {
-                let batch = self.load(&stack, entries, None);
+                let (samples, _) = self.samples(entries, None);
+                let batch = stack.upload::<T::Number>(samples);
                 stack.degrid::<T::Number>(&batch, 0);
                 active.push_back(Active {
                     first: plane,
@@ -290,8 +296,14 @@ impl<'p, T: Real> Engine<'p, T> {
         }
     }
 
-    /// Copies visibilities to the device. Without a source, they are zero.
-    fn load(&self, stack: &Stack, entries: Entries<'_>, source: Option<&Source<'_, T>>) -> Batch {
+    /// Prepares visibilities for the device. Without a source, they are zero.
+    ///
+    /// Also returns whether all of them are zero.
+    fn samples(
+        &self,
+        entries: Entries<'_>,
+        source: Option<&Source<'_, T>>,
+    ) -> (Samples<T::Number>, bool) {
         let total = count(entries);
         let mut positions = self.device.staging::<[T::Number; 4]>(total);
         let mut values = source.map(|_| self.device.staging::<Complex<T::Number>>(total));
@@ -323,15 +335,19 @@ impl<'p, T: Real> Engine<'p, T> {
                 rest_values.split_off_mut(..count).unwrap_or_default(),
             ));
         }
-        jobs.into_par_iter()
-            .for_each(|(entries, positions, values)| {
+        let is_zero = jobs
+            .into_par_iter()
+            .map(|(entries, positions, values)| {
                 self.prepare(entries, source, positions, values);
-            });
-        stack.upload::<T::Number>(Samples {
+                values.iter().all(|&value| value == Complex::ZERO)
+            })
+            .reduce(|| true, |a, b| a && b);
+        let samples = Samples {
             positions,
             values,
             chunks,
-        })
+        };
+        (samples, is_zero)
     }
 
     fn prepare(

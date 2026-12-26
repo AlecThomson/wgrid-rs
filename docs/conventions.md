@@ -63,8 +63,8 @@ stay adjoint. To predict visibilities without weights, use a plan without them.
 
 Visibilities with zero weight, or excluded by the mask, are skipped and cost nothing more.
 
-Mask flagged visibilities even if they are zero. A plan does not know their values, and those with a large
-w can make gridding several times slower.
+Mask flagged visibilities even if they are zero. Gridding skips zeros, but a plan does not know about them, so
+predicting visibilities can take several times longer without a mask.
 
 ## Reusing plans
 
