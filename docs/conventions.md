@@ -63,6 +63,9 @@ stay adjoint. To predict visibilities without weights, use a plan without them.
 
 Visibilities with zero weight, or excluded by the mask, are skipped and cost nothing more.
 
+Mask flagged visibilities even if they are zero. A plan does not know their values, and those with a large
+w can make gridding several times slower.
+
 ## Reusing plans
 
 Making a plan sorts the visibilities. The plan can then grid and degrid any number of times, and from
@@ -87,6 +90,9 @@ Visibilities and images are copied to and from the GPU, so results are the same 
 The CPU still finds the place of every visibility. A plan fails if the GPU is missing, lacks the
 precision, or is too small for the grid. If it fails later, for example because its memory is full,
 `grid` and `degrid` return an error. Other work on the GPU is not affected.
+
+A grid on a GPU can have about 46 000² cells at most. In single precision and at the default accuracy, this
+limits images to about 30 000² pixels. There is no such limit on the CPU.
 
 ## Threads
 

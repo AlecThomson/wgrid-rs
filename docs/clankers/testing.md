@@ -9,17 +9,22 @@ only builds. These were tested by hand:
 |---|---|---|
 | Tests of the gridder | Passed | Passed, before visibilities were prepared in memory that the GPU can read and before errors were returned |
 | Python wheel | Passed | Not tested |
-| C library | Not tested | Not tested |
+| C library | Passed, in WSClean | Not tested |
 
 The Rust tests on a GPU need its kind as a feature, as the README describes. Those of the Python package
 use a GPU if `TEST_GPU` is set.
+
+The following compares images of up to 30 000² pixels with ducc. It takes minutes and up to 100 GB of memory:
+
+```bash
+cargo test --release --package wgridrs-testkit --features cuda --test large -- --ignored --nocapture
+```
 
 ## Comparing with ducc
 
 ducc is much slower if it is not compiled for the host CPU, or if `OMP_NUM_THREADS` is 1, which clusters
 often set. Give it all cores of a node that nobody else uses, and interleave the memory with `numactl` if
-the node has several NUMA nodes. The published comparison with the H100 did not do this, so it may
-favour the GPU.
+the node has several NUMA nodes. On the machine with the H100, ducc then took up to 15% less time.
 
 ## Releases
 

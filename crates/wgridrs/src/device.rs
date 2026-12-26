@@ -89,6 +89,7 @@ impl From<wgridrs_gpu::Error> for Error {
         match error {
             wgridrs_gpu::Error::Missing(index) => Self::NoDevice(index),
             wgridrs_gpu::Error::Precision(name) => Self::DevicePrecision(name),
+            wgridrs_gpu::Error::Cells => Self::TooLarge("grid cells"),
             wgridrs_gpu::Error::Memory(bytes) => Self::DeviceMemory(bytes),
             wgridrs_gpu::Error::Failed(reason) => Self::DeviceFailed(reason),
         }

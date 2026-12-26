@@ -59,15 +59,23 @@ On the H100, gridding gained more than degridding:
 
 | Image | Gridding | Degridding |
 |---|---|---|
-| 1024² | 2.8–4.5 | 1.7–2.2 |
-| 2048² | 3.9–6.3 | 2.6–3.0 |
-| 4096² | 9.0–11.4 | 6.0–6.7 |
-| 8192² | 10.8–17.1 | 9.4–10.0 |
+| 1024² | 2.8–4.5 | 1.7–2.1 |
+| 2048² | 4.1–6.9 | 2.2–3.2 |
+| 4096² | 9.4–10.7 | 5.3–5.8 |
+| 8192² | 9.4–15.2 | 8.7–9.3 |
 
 After the first release:
 
+- Skip w-planes whose visibilities are all zero while gridding, on the CPU and GPUs. A plan is made before
+  it sees the visibilities, so callers that do not pass a mask pay for flagged data, see
+  [WSClean](wsclean.md). A mask stays faster, as the plan then also chooses its grid without them.
+- Allow larger images on GPUs than about 30 000² pixels, by letting kernels count with 64 bits, see
+  [decisions](decisions.md). Two grids for 32 768² pixels take 39 GB in single precision.
 - Make small images faster. This matters for facets, which SKA-Low may need. Degridding to 1024² pixels
   takes about 11 ms however few visibilities there are, and 2 ms more per 10⁶ visibilities. Try fewer
   threads for small images first, then gridding several facets together.
+- Keep compiled kernels on disk. The first image of a process takes about a second longer on an H100,
+  mostly to compile kernels. The feature `persistence` of CubeCL stores them, but adds a database to the
+  dependencies. `RuntimeConfig::try_set` turns it on without overriding what an application has set.
 - Place memory where the threads use it. On two AMD EPYC 7543 with eight NUMA nodes, gridding 4.1 × 10⁶
   visibilities to 2048² pixels took 342 ms, and 97 ms with `numactl --interleave=all`.

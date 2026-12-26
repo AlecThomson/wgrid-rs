@@ -94,10 +94,15 @@ impl Stack {
     ///
     /// # Errors
     ///
-    /// Fails if the largest buffer does not fit, or if the device lacks the precision.
+    /// Fails if the grid has too many cells, if the largest buffer does not fit, or if the device
+    /// lacks the precision.
     pub fn check<T: Real>(device: &Device, cells: [usize; 2], support: usize) -> Result<(), Error> {
+        let numbers = 2 * cells[0] * cells[1];
+        if numbers > MAX_NUMBERS {
+            return Err(Error::Cells);
+        }
         device.check::<T>(
-            cells[0] * cells[1] * 2 * size_of::<T>(),
+            numbers * size_of::<T>(),
             Coefficients::shared_memory::<T>(support),
         )
     }
@@ -286,6 +291,10 @@ fn clear<T: Real>(device: &Device, buffer: &Handle, first: usize, count: usize) 
 
 /// Number of elements that a unit sets to zero.
 const RUN: usize = 16;
+
+/// Limit to the real and imaginary parts of a grid. Kernels count them with 32 bits, and [`fill`]
+/// counts past the end by less than a workgroup sets to zero.
+const MAX_NUMBERS: usize = u32::MAX as usize - UNITS * RUN;
 
 #[cube(launch_unchecked)]
 fn fill<F: Float>(buffer: &mut [F], first: usize, end: usize) {
@@ -477,6 +486,16 @@ mod tests {
     #[cfg_attr(feature = "metal", ignore = "needs double precision")]
     fn transforms_match_rustfft_in_double_precision() {
         check_transforms::<f64>(1e-14);
+    }
+
+    #[test]
+    fn check_limits_the_number_of_cells() {
+        let device = Device::open(0).expect("a GPU");
+        // Has more real and imaginary parts than fit into 32 bits.
+        assert_eq!(
+            Stack::check::<f32>(&device, [53_248; 2], 4),
+            Err(Error::Cells)
+        );
     }
 
     /// Grids one visibility onto four planes. Its value takes up `size` bytes, of which only the
