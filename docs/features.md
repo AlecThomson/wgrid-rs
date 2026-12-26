@@ -11,7 +11,7 @@
 - Rows with different channels, from baseline-dependent averaging
 - Python functions with the same arguments as those of `ducc0.wgridder`
 
-Not supported: w-towers and A-terms.
+To do: w-towers and A-terms.
 
 ## Performance
 
