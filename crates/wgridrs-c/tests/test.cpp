@@ -324,6 +324,7 @@ void test_errors(const Observation &observation) {
 }  // namespace
 
 int main() {
+  check(std::string(wgridrs::version()) == wgridrs_version(), "version");
   Observation observation;
   test_results<float>(observation, 1e-4, true, "single");
   test_results<double>(observation, 1e-9, false, "double");

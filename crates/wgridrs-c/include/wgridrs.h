@@ -137,6 +137,10 @@ wgridrs_plan_f64 *wgridrs_plan_new_f64(const wgridrs_baselines *baselines,
                                        const wgridrs_image *image, const wgridrs_options *options,
                                        const double *weights);
 
+/* Version of the library, such as "0.1.0". Builds from a git checkout that are not a release add
+ * the commit, as in "0.0.0+gabc1234", and ".dirty" if there were uncommitted changes. */
+const char *wgridrs_version(void);
+
 /* Describes the last failure on this thread. Valid until the next one. */
 const char *wgridrs_last_error(void);
 

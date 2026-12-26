@@ -27,6 +27,10 @@ int main(void) {
   const wgridrs_options options = wgridrs_options_default();
   wgridrs_image geometry = {.size = {8, 6}};
 
+  if (strncmp(wgridrs_version(), PACKAGE_VERSION, strlen(PACKAGE_VERSION)) != 0) {
+    fprintf(stderr, "has version %s\n", wgridrs_version());
+    return 1;
+  }
   if (wgridrs_plan_new_f32(&baselines, &geometry, &options, NULL) != NULL ||
       strstr(wgridrs_last_error(), "pixel") == NULL) {
     fprintf(stderr, "accepts pixels without a size\n");

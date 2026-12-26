@@ -33,10 +33,12 @@ dev = ["mypy>=2.5", "pytest>=9.1", "pytest-xdist>=3.9", "ruff>=0.17", "ty>=1.5"]
 [tool.uv]
 # Rebuild after changes to the Rust sources.
 cache-keys = [
+    { git = { commit = true } },
     { file = "pyproject.toml" },
     { file = "Cargo.toml" },
     { file = "src/**/*.rs" },
     { file = "../wgridrs/Cargo.toml" },
+    { file = "../wgridrs/build.rs" },
     { file = "../wgridrs/src/**/*.rs" },
 ]
 

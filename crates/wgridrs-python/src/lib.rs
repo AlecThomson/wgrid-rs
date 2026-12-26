@@ -300,4 +300,6 @@ fn degrid(
 mod _core {
     #[pymodule_export]
     use super::{Plan, degrid, grid, memory, plan};
+    #[pymodule_export]
+    const VERSION: &str = wgridrs::VERSION;
 }
