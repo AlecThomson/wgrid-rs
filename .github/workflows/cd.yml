@@ -287,7 +287,9 @@ jobs:
           git commit --all --message "Release $TAG"
           git tag "$TAG"
           git push origin "$TAG"
-          gh release create "$TAG" --verify-tag --generate-notes ${{ contains(inputs.version, '-') && '--prerelease' || '' }} libraries/*
+          # GitHub cannot find the previous release by itself, as the tags are not on main.
+          PREVIOUS=$(gh release list --limit 1 --json tagName --jq '.[0].tagName')
+          gh release create "$TAG" --verify-tag --generate-notes --notes-start-tag "$PREVIOUS" ${{ contains(inputs.version, '-') && '--prerelease' || '' }} libraries/*
 
   # crates.io only accepts this for crates that exist, so the first version has to be published by hand.
   crates:
