@@ -47,6 +47,25 @@ Before the first release:
 The CPU backend takes 0.44–0.79 × the time of ducc in the benchmarks, with four threads and the
 w-term.
 
+An NVIDIA H100 is this many times as fast as ducc on the 72 cores of the same node, in single precision
+and with 1–16.5 × 10⁶ visibilities:
+
+| Image | Gridding | Degridding |
+|---|---|---|
+| 1024² | 2.8–4.5 | 1.7–2.2 |
+| 2048² | 3.9–6.3 | 2.6–3.0 |
+| 4096² | 9.0–11.4 | 6.0–6.7 |
+| 8192² | 10.8–17.1 | 9.4–10.0 |
+
+Small images miss the target of 3, which is accepted for the first release, as they take less than
+0.1 s.
+
+After the first release:
+
+- Make small images faster. This matters for facets, which SKA-Low may need. Degridding to 1024² pixels
+  takes about 11 ms however few visibilities there are, and 2 ms more per 10⁶ visibilities. Try fewer
+  threads for small images first, then gridding several facets together.
+
 ## Decisions
 
 **CubeCL covers the GPUs.** Supporting only NVIDIA is not enough. CubeCL compiles kernels written in
