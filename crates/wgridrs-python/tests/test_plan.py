@@ -1,5 +1,6 @@
 """Checks what `wgridrs.plan` adds to the functions that `test_ducc.py` covers."""
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import assert_type
@@ -164,6 +165,18 @@ def test_plan_works_from_several_threads(threads: int) -> None:
             assert error(image, EXACT_IMAGE) < 1e-10
 
 
+@pytest.mark.skipif("TEST_GPU" not in os.environ, reason="needs a GPU")
+def test_gpu() -> None:
+    baselines = Baselines(UVW, FREQUENCIES)
+    single = wgridrs.plan(baselines, IMAGE, gpu=0)
+    assert error(grid(single, VISIBILITIES), EXACT_IMAGE) < 1e-4
+    assert error(degrid(single, MODEL), EXACT_VISIBILITIES) < 1e-4
+    double = wgridrs.plan(baselines, IMAGE, epsilon=1e-10, dtype=np.float64, gpu=0)
+    assert error(grid(double, VISIBILITIES), EXACT_IMAGE) < 1e-10
+    assert error(degrid(double, MODEL), EXACT_VISIBILITIES) < 1e-10
+    assert wgridrs.memory(IMAGE, gpu=0) != wgridrs.memory(IMAGE)
+
+
 def test_errors() -> None:
     baselines = Baselines(UVW, FREQUENCIES)
     plan = wgridrs.plan(baselines, IMAGE)
@@ -175,6 +188,8 @@ def test_errors() -> None:
         wgridrs.plan(baselines, Image((23, 36), (0.02, 0.01)))
     with pytest.raises(ValueError, match="out of reach"):
         wgridrs.plan(baselines, IMAGE, epsilon=1e-9)
+    with pytest.raises(ValueError, match="no GPU with index 1000"):
+        wgridrs.plan(baselines, IMAGE, gpu=1000)
     with pytest.raises(ValueError, match="visibilities must have the shape"):
         grid(plan, VISIBILITIES.T)
     with pytest.raises(ValueError, match="weights must have the shape"):

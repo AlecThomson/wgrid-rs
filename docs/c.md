@@ -134,6 +134,18 @@ Limit the number of threads:
 :dedent:
 ```
 
+Run on a GPU, here the first one:
+
+```{literalinclude} ../crates/wgridrs-c/tests/guide.cpp
+:language: c++
+:start-after: Begin gpu
+:end-before: End gpu
+:dedent:
+```
+
+The library has to be [built for the kind of GPU](conventions.md#gpus). With CMake, name it in
+`WGRIDRS_GPU`, for example with `-DWGRIDRS_GPU=cuda`. With `cargo`, add `--features cuda`.
+
 A plan or estimate that cannot be made throws `std::invalid_argument` in C++. If a GPU fails while it
 grids or degrids, that throws `std::runtime_error`. In C, `wgridrs_plan_new_f32` returns null, the
 other functions that can fail return false, and `wgridrs_last_error` describes the reason.

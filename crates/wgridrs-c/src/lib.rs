@@ -6,12 +6,12 @@
 #![expect(unsafe_code, reason = "C passes arrays as pointers")]
 
 use std::cell::RefCell;
-use std::ffi::{CString, c_char, c_void};
+use std::ffi::{CString, c_char, c_int, c_void};
 use std::fmt::Display;
 
 use num_complex::Complex;
 use rayon::{ThreadPool, ThreadPoolBuildError, ThreadPoolBuilder};
-use wgridrs::{Bands, Memory, Plan, Real, Run, WTerm};
+use wgridrs::{Bands, Device, Memory, Plan, Real, Run, WTerm};
 
 thread_local! {
     static LAST_ERROR: RefCell<CString> = RefCell::default();
@@ -67,6 +67,7 @@ pub struct Options {
     oversampling: [f64; 2],
     mask: *const bool,
     threads: usize,
+    gpu: c_int,
 }
 
 /// Mirrors `wgridrs_run`.
@@ -152,6 +153,7 @@ fn read_options<T: Real>(options: &Options) -> wgridrs::Options<'static, T> {
         w_term,
         epsilon: options.epsilon,
         oversampling: options.oversampling[0]..=options.oversampling[1],
+        device: usize::try_from(options.gpu).map_or(Device::Cpu, Device::Gpu),
         ..wgridrs::Options::default()
     }
 }
@@ -333,6 +335,7 @@ pub const extern "C" fn wgridrs_options_default() -> Options {
         oversampling: [1.1, 2.6],
         mask: std::ptr::null(),
         threads: 0,
+        gpu: -1,
     }
 }
 

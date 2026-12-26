@@ -99,16 +99,8 @@ Run on a GPU, here the first one. If there is none, making the plan fails:
 :dedent:
 ```
 
-This needs a feature of the crate for the kind of GPU:
-
-| Feature | GPUs | To build | To run |
-|---|---|---|---|
-| `cuda` | NVIDIA | Internet access and glibc 2.34, for LLVM | The driver |
-| `hip` | AMD | As above | ROCm |
-| `metal` | Apple, in single precision only | | macOS 15 |
-| `vulkan` | Most, some without double precision | | A Vulkan driver |
-
-For example, `cargo add` with `--features cuda` supports NVIDIA.
+This needs a feature of the crate for the [kind of GPU](conventions.md#gpus). For example, `cargo add`
+with `--features cuda` supports NVIDIA.
 
 Keep a plan in a struct. Plans borrow the arrays that describe them. If you pass owned arrays instead,
 the plan is a `Plan<'static, f32>`:

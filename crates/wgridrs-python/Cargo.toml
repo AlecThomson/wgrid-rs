@@ -21,5 +21,12 @@ pyo3 = { version = "0.30", features = ["abi3-py312"] }
 rayon.workspace = true
 wgridrs.workspace = true
 
+[features]
+# Kinds of GPUs to support, as for `wgridrs`.
+cuda = ["wgridrs/cuda"]
+hip = ["wgridrs/hip"]
+metal = ["wgridrs/metal"]
+vulkan = ["wgridrs/vulkan"]
+
 [lints]
 workspace = true

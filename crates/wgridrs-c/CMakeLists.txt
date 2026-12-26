@@ -10,6 +10,8 @@ project(wgridrs VERSION ${version} LANGUAGES C CXX)
 option(WGRIDRS_INSTALL "Install the library, its headers and a CMake package"
        ${PROJECT_IS_TOP_LEVEL})
 
+set(WGRIDRS_GPU "" CACHE STRING "Kinds of GPUs to support: any of cuda, hip, metal and vulkan")
+
 find_program(CARGO cargo REQUIRED)
 find_package(Threads REQUIRED)
 
@@ -24,9 +26,11 @@ set(directory ${CMAKE_CURRENT_BINARY_DIR}/cargo)
 set(filename ${CMAKE_${type}_LIBRARY_PREFIX}wgridrs${CMAKE_${type}_LIBRARY_SUFFIX})
 set(library ${directory}/release/${filename})
 
+string(REPLACE ";" "," features "${WGRIDRS_GPU}")
 add_custom_target(
   wgridrs_cargo ALL
   COMMAND ${CARGO} build --release --locked --package wgridrs-c --target-dir ${directory}
+          --features "${features}"
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
   BYPRODUCTS ${library}
   USES_TERMINAL)
@@ -67,6 +71,9 @@ if(PROJECT_IS_TOP_LEVEL)
     target_compile_options(${test} PRIVATE -Wall -Wextra -Wpedantic -Werror)
     # Also shows warnings about the headers of the library.
     set_target_properties(${test} PROPERTIES NO_SYSTEM_FROM_IMPORTED TRUE)
+    if(WGRIDRS_GPU)
+      target_compile_definitions(${test} PRIVATE TEST_GPU)
+    endif()
     add_test(NAME ${test} COMMAND ${test})
   endforeach()
   set_tests_properties(example_c example_cpp PROPERTIES PASS_REGULAR_EXPRESSION "source: 2\\.000")

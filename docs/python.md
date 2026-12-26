@@ -92,6 +92,21 @@ Limit the number of threads:
 :dedent:
 ```
 
+Run on a GPU, here the first one:
+
+```{literalinclude} ../crates/wgridrs-python/tests/test_guide.py
+:language: python
+:start-after: Begin gpu
+:end-before: End gpu
+:dedent:
+```
+
+The package has to be built for the [kind of GPU](conventions.md#gpus), for example for NVIDIA with
+
+```bash
+pip install --config-settings build-args="--features cuda" "wgridrs @ git+https://github.com/AlecThomson/wgrid-rs#subdirectory=crates/wgridrs-python"
+```
+
 Arrange an image as in a FITS file. The reference pixel, counted from one, is then `width / 2` along
 the first FITS axis and `height / 2 + 1` along the second, with a negative `CDELT1`:
 

@@ -1,5 +1,6 @@
 """Tests the code in the README and in docs/python.md, which continues examples/image.py."""
 
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -75,6 +76,14 @@ def test_memory() -> None:
     count = (available - memory.fixed) // memory.per_visibility
     # End memory
     assert count > visibilities.size
+
+
+@pytest.mark.skipif("TEST_GPU" not in os.environ, reason="needs a GPU")
+def test_gpu() -> None:
+    # Begin gpu
+    plan = wgridrs.plan(baselines, geometry, gpu=0)
+    # End gpu
+    assert wgridrs.grid(plan, visibilities)[300, 200] == SUM
 
 
 def test_threads() -> None:
