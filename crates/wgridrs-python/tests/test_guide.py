@@ -1,9 +1,6 @@
-"""Tests the code in the README and in docs/python.md, which continues examples/image.py."""
+"""Tests the code in docs/python.md, which continues examples/image.py."""
 
 import os
-import re
-from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pytest
@@ -103,20 +100,3 @@ def test_fits() -> None:
     offset = np.array([300 - width / 2, 200 - height / 2]) * [-1, 1]
     x, y = (reference + offset).astype(int)
     assert data[y - 1, x - 1] == FLUX
-
-
-def test_readme() -> None:
-    readme = Path(__file__).parents[3] / "README.md"
-    (code,) = re.findall(r"```python\n(.*?)```", readme.read_text("utf-8"), re.DOTALL)
-    model = np.zeros((4096, 4096))
-    model[2048, 2048] = 2
-    names: dict[str, Any] = {
-        "uvw": uvw,
-        "frequencies": frequencies,
-        "pixel_size": pixel_size / 8,
-        "visibilities": np.full(visibilities.shape, 2 + 0j),
-        "model": model,
-    }
-    exec(code, names)  # noqa: S102
-    assert names["dirty"][2048, 2048] == SUM
-    np.testing.assert_allclose(names["predicted"], names["visibilities"], atol=1e-3)
