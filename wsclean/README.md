@@ -27,6 +27,6 @@ wsclean -gridder wgridrs -wgridrs-gpu 0 -no-min-grid-resolution -parallel-griddi
 
 ## Testing
 
-`setup.sh` builds WSClean and downloads small data. `test.sh` compares images and times with those of ducc.
+`setup.sh` downloads WSClean and small data. `test.sh` builds it, and compares images and times with those of ducc.
 `run.sh` does this for other data and options, and `compare.py` prints the result. `facets.py` divides an
 image into facets for `-facet-regions`.
