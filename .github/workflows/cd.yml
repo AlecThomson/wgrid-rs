@@ -16,6 +16,8 @@ on:
       - about.*
       - Cargo.*
       - Dockerfile
+      - crates/wgridrs/Cargo.toml
+      - crates/wgridrs-gpu/Cargo.toml
       - crates/wgridrs-c/build.rs
       - crates/wgridrs-c/Cargo.toml
       - crates/wgridrs-c/CMakeLists.txt
@@ -172,6 +174,8 @@ jobs:
       - uses: ./.github/actions/set-version
         with:
           version: ${{ inputs.version }}
+      - name: Check that the crates can be published
+        run: cargo publish --dry-run --allow-dirty --locked --package wgridrs-gpu --package wgridrs
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           command: sdist
@@ -279,3 +283,25 @@ jobs:
           git tag "$TAG"
           git push origin "$TAG"
           gh release create "$TAG" --verify-tag --generate-notes ${{ contains(inputs.version, '-') && '--prerelease' || '' }} libraries/*
+
+  # crates.io only accepts this for crates that exist, so the first version has to be published by hand.
+  crates:
+    needs: release
+    runs-on: ubuntu-latest
+    environment:
+      name: crates.io
+      url: https://crates.io/crates/wgridrs
+    permissions:
+      contents: read
+      # Identifies this workflow to crates.io, in place of a password.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: v${{ inputs.version }}
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      - run: cargo publish --locked --package wgridrs-gpu --package wgridrs
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
