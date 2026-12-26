@@ -4990,7 +4990,7 @@ dependencies = [
 
 [[package]]
 name = "wgridrs"
-version = "0.0.0"
+version = "0.1.2"
 dependencies = [
  "bytemuck",
  "fearless_simd",
@@ -5003,7 +5003,7 @@ dependencies = [
 
 [[package]]
 name = "wgridrs-c"
-version = "0.0.0"
+version = "0.1.2"
 dependencies = [
  "num-complex",
  "rayon",
@@ -5013,7 +5013,7 @@ dependencies = [
 
 [[package]]
 name = "wgridrs-gpu"
-version = "0.0.0"
+version = "0.1.2"
 dependencies = [
  "bytemuck",
  "cubecl",
@@ -5024,7 +5024,7 @@ dependencies = [
 
 [[package]]
 name = "wgridrs-python"
-version = "0.0.0"
+version = "0.1.2"
 dependencies = [
  "num-complex",
  "numpy",
@@ -5035,7 +5035,7 @@ dependencies = [
 
 [[package]]
 name = "wgridrs-testkit"
-version = "0.0.0"
+version = "0.1.2"
 dependencies = [
  "criterion",
  "ducc",
