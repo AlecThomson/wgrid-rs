@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/AlecThomson/wgrid-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AlecThomson/wgrid-rs/actions/workflows/ci.yml)
 [![Documentation](https://readthedocs.org/projects/wgrid-rs/badge/?version=latest)](https://wgrid-rs.readthedocs.io/en/latest/)
+[![PyPI](https://img.shields.io/pypi/v/wgridrs?logo=pypi&logoColor=white)](https://pypi.org/project/wgridrs/)
+[![crates.io](https://img.shields.io/crates/v/wgridrs?logo=rust)](https://crates.io/crates/wgridrs)
 [![Rust 1.97](https://img.shields.io/badge/Rust-1.97+-b7410e?logo=rust)](https://wgrid-rs.readthedocs.io/en/latest/rust.html)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12+-3776ab?logo=python&logoColor=white)](https://wgrid-rs.readthedocs.io/en/latest/python.html)
 [![C++17](https://img.shields.io/badge/C++-17-00599c?logo=cplusplus)](https://wgrid-rs.readthedocs.io/en/latest/c.html)
