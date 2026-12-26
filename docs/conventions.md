@@ -88,6 +88,17 @@ The CPU still finds the place of every visibility. A plan fails if the GPU is mi
 precision, or is too small for the grid. If it fails later, for example because its memory is full,
 `grid` and `degrid` return an error. Other work on the GPU is not affected.
 
+## Threads
+
+By default, `wgridrs` uses all threads that the process may use. Set another number in the options.
+
+On machines with several NUMA nodes, which `lscpu` lists, spread the memory over all of them. With eight
+of them, `wgridrs` became 1.6–3.5 times as fast for images of 2048² and 4096², and ducc 1.1–2.1 times:
+
+```bash
+numactl --interleave=all python3 image.py
+```
+
 ## Memory
 
 The largest arrays are usually complex grids, larger than the image by the oversampling factor in each
