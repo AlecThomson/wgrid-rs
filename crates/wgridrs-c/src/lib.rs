@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::ffi::{CString, c_char, c_void};
+use std::fmt::Display;
 
 use num_complex::Complex;
 use rayon::{ThreadPool, ThreadPoolBuildError, ThreadPoolBuilder};
@@ -24,11 +25,13 @@ enum Error {
     Threads(#[from] ThreadPoolBuildError),
 }
 
-impl Error {
-    /// Keeps the message for [`wgridrs_last_error`].
-    fn record(&self) {
-        LAST_ERROR.set(CString::new(self.to_string()).unwrap_or_default());
-    }
+/// Returns the value, or keeps the message for [`wgridrs_last_error`].
+fn record<T>(result: Result<T, impl Display>) -> Option<T> {
+    result
+        .inspect_err(|error| {
+            LAST_ERROR.set(CString::new(error.to_string()).unwrap_or_default());
+        })
+        .ok()
 }
 
 /// Mirrors `wgridrs_baselines`.
@@ -210,7 +213,7 @@ unsafe fn grid<T: Real, V: Real>(
     handle: &Handle<T>,
     visibilities: *const Complex<V>,
     image: *mut T,
-) {
+) -> bool {
     // SAFETY: guaranteed by the caller.
     let (visibilities, image) = unsafe {
         (
@@ -218,9 +221,10 @@ unsafe fn grid<T: Real, V: Real>(
             slice_mut(image, handle.pixels),
         )
     };
-    install(handle.pool.as_ref(), || {
-        wgridrs::grid_into(&handle.plan, visibilities, image);
+    let result = install(handle.pool.as_ref(), || {
+        wgridrs::grid_into(&handle.plan, visibilities, image)
     });
+    record(result).is_some()
 }
 
 /// # Safety
@@ -232,7 +236,7 @@ unsafe fn grid_from<T: Real>(
     read: Read<T>,
     context: *mut c_void,
     image: *mut T,
-) {
+) -> bool {
     let context = Context(context);
     // SAFETY: guaranteed by the caller.
     let image = unsafe { slice_mut(image, handle.pixels) };
@@ -240,9 +244,10 @@ unsafe fn grid_from<T: Real>(
         // SAFETY: guaranteed by the caller.
         unsafe { read(context.get(), &run.into(), visibilities.as_mut_ptr()) };
     };
-    install(handle.pool.as_ref(), || {
-        wgridrs::grid_from(&handle.plan, read, image);
+    let result = install(handle.pool.as_ref(), || {
+        wgridrs::grid_from(&handle.plan, read, image)
     });
+    record(result).is_some()
 }
 
 /// # Safety
@@ -252,7 +257,7 @@ unsafe fn degrid<T: Real, V: Real>(
     handle: &Handle<T>,
     image: *const T,
     visibilities: *mut Complex<V>,
-) {
+) -> bool {
     // SAFETY: guaranteed by the caller.
     let (image, visibilities) = unsafe {
         (
@@ -260,9 +265,10 @@ unsafe fn degrid<T: Real, V: Real>(
             slice_mut(visibilities, handle.visibilities),
         )
     };
-    install(handle.pool.as_ref(), || {
-        wgridrs::degrid_into(&handle.plan, image, visibilities);
+    let result = install(handle.pool.as_ref(), || {
+        wgridrs::degrid_into(&handle.plan, image, visibilities)
     });
+    record(result).is_some()
 }
 
 /// Runs `f` on `pool`, or else on the threads that all plans share.
@@ -330,7 +336,7 @@ pub const extern "C" fn wgridrs_options_default() -> Options {
     }
 }
 
-/// The reason why the last plan or estimate of this thread could not be made.
+/// The reason of the last failure on this thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn wgridrs_last_error() -> *const c_char {
     LAST_ERROR.with_borrow(|error| error.as_ptr())
@@ -345,22 +351,13 @@ macro_rules! define {
             options: &Options,
             memory: &mut RawMemory,
         ) -> bool {
-            match estimate_memory::<$type>(image, options) {
-                Ok(Memory {
-                    fixed,
-                    per_visibility,
-                }) => {
-                    *memory = RawMemory {
-                        fixed,
-                        per_visibility,
-                    };
-                    true
-                }
-                Err(error) => {
-                    error.record();
-                    false
-                }
-            }
+            let estimate = record(estimate_memory::<$type>(image, options)).map(|estimate| {
+                *memory = RawMemory {
+                    fixed: estimate.fixed,
+                    per_visibility: estimate.per_visibility,
+                };
+            });
+            estimate.is_some()
         }
 
         /// Makes a plan. Returns null on failure.
@@ -376,13 +373,7 @@ macro_rules! define {
             weights: *const $type,
         ) -> Option<Box<Handle<$type>>> {
             // SAFETY: guaranteed by the caller.
-            match unsafe { make_plan(baselines, image, options, weights) } {
-                Ok(handle) => Some(Box::new(handle)),
-                Err(error) => {
-                    error.record();
-                    None
-                }
-            }
+            record(unsafe { make_plan(baselines, image, options, weights) }).map(Box::new)
         }
 
         /// Deletes a plan. Does nothing if it is null.
@@ -391,7 +382,7 @@ macro_rules! define {
             drop(plan);
         }
 
-        /// Computes the dirty image of `visibilities`.
+        /// Computes the dirty image of `visibilities`. Returns false on failure.
         ///
         /// # Safety
         ///
@@ -401,12 +392,12 @@ macro_rules! define {
             plan: &Handle<$type>,
             visibilities: *const Complex<$type>,
             image: *mut $type,
-        ) {
+        ) -> bool {
             // SAFETY: guaranteed by the caller.
-            unsafe { grid(plan, visibilities, image) };
+            unsafe { grid(plan, visibilities, image) }
         }
 
-        /// Computes the dirty image of the visibilities that `read` stores.
+        /// Computes the dirty image of the visibilities that `read` stores. Returns false on failure.
         ///
         /// # Safety
         ///
@@ -418,12 +409,12 @@ macro_rules! define {
             read: Read<$type>,
             context: *mut c_void,
             image: *mut $type,
-        ) {
+        ) -> bool {
             // SAFETY: guaranteed by the caller.
-            unsafe { grid_from(plan, read, context, image) };
+            unsafe { grid_from(plan, read, context, image) }
         }
 
-        /// Predicts visibilities from `image`.
+        /// Predicts visibilities from `image`. Returns false on failure.
         ///
         /// # Safety
         ///
@@ -433,9 +424,9 @@ macro_rules! define {
             plan: &Handle<$type>,
             image: *const $type,
             visibilities: *mut Complex<$type>,
-        ) {
+        ) -> bool {
             // SAFETY: guaranteed by the caller.
-            unsafe { degrid(plan, image, visibilities) };
+            unsafe { degrid(plan, image, visibilities) }
         }
     };
 }
@@ -459,7 +450,7 @@ define!(
     wgridrs_degrid_f64
 );
 
-/// Computes the dirty image of `visibilities` in double precision.
+/// Computes the dirty image of `visibilities` in double precision. Returns false on failure.
 ///
 /// # Safety
 ///
@@ -469,12 +460,12 @@ pub unsafe extern "C" fn wgridrs_grid_mixed(
     plan: &Handle<f64>,
     visibilities: *const Complex<f32>,
     image: *mut f64,
-) {
+) -> bool {
     // SAFETY: guaranteed by the caller.
-    unsafe { grid(plan, visibilities, image) };
+    unsafe { grid(plan, visibilities, image) }
 }
 
-/// Predicts visibilities from `image` in double precision.
+/// Predicts visibilities from `image` in double precision. Returns false on failure.
 ///
 /// # Safety
 ///
@@ -484,7 +475,7 @@ pub unsafe extern "C" fn wgridrs_degrid_mixed(
     plan: &Handle<f64>,
     image: *const f64,
     visibilities: *mut Complex<f32>,
-) {
+) -> bool {
     // SAFETY: guaranteed by the caller.
-    unsafe { degrid(plan, image, visibilities) };
+    unsafe { degrid(plan, image, visibilities) }
 }

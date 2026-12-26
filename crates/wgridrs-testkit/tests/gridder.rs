@@ -93,8 +93,8 @@ impl<'a> Reference<'a> {
             .collect();
         let image: Vec<T> = self.image.iter().map(|&x| T::narrow(x)).collect();
         let errors = [
-            relative_l2(&wgridrs::grid(&plan, &visibilities), &self.gridded),
-            relative_l2(&wgridrs::degrid(&plan, &image), &self.degridded),
+            relative_l2(&wgridrs::grid(&plan, &visibilities)?, &self.gridded),
+            relative_l2(&wgridrs::degrid(&plan, &image)?, &self.degridded),
         ];
         assert!(
             errors.iter().all(|&error| error < epsilon),
@@ -303,7 +303,7 @@ fn keeps_single_precision_for_coherent_sums() -> TestResult {
             ..options()
         },
     )?;
-    wgridrs::grid_from(&plan, |_, values| values.fill(Complex::ONE), &mut image);
+    wgridrs::grid_from(&plan, |_, values| values.fill(Complex::ONE), &mut image)?;
     let error = relative_l2(&image, &expected);
     assert!(error < 3e-6, "{error:e}");
     Ok(())
@@ -361,7 +361,7 @@ fn applies_weights_and_masks() -> TestResult {
         }
     }
     let expected = direct::grid(&baselines, &geometry, FULL, &weighted);
-    assert!(relative_l2(&wgridrs::grid(&plan, &visibilities), &expected) < 1e-10);
+    assert!(relative_l2(&wgridrs::grid(&plan, &visibilities)?, &expected) < 1e-10);
 
     let image = random_image(&geometry);
     let expected: Vec<Complex64> = direct::degrid(&baselines, &geometry, FULL, &image)
@@ -369,7 +369,7 @@ fn applies_weights_and_masks() -> TestResult {
         .zip(&combined)
         .map(|(v, w)| v * w)
         .collect();
-    let actual = wgridrs::degrid(&plan, &image);
+    let actual = wgridrs::degrid(&plan, &image)?;
     assert!(relative_l2(&actual, &expected) < 1e-10);
     assert!(
         actual
@@ -402,12 +402,12 @@ fn gridding_and_degridding_are_adjoint() -> TestResult {
                 ..options()
             },
         )?;
-        let in_image: f64 = wgridrs::grid(&plan, &visibilities)
+        let in_image: f64 = wgridrs::grid(&plan, &visibilities)?
             .iter()
             .zip(&image)
             .map(|(a, b)| a * b)
             .sum();
-        let in_visibilities: f64 = wgridrs::degrid(&plan, &image)
+        let in_visibilities: f64 = wgridrs::degrid(&plan, &image)?
             .iter()
             .zip(&visibilities)
             .map(|(a, b)| (a.conj() * b).re)
@@ -457,8 +457,8 @@ fn reads_each_visibility_once() -> TestResult {
         }
         values.copy_from_slice(&visibilities[run.indices]);
     };
-    wgridrs::grid_from(&plan, read, &mut image);
-    assert!(relative_l2(&image, &wgridrs::grid(&plan, &visibilities)) < 1e-12);
+    wgridrs::grid_from(&plan, read, &mut image)?;
+    assert!(relative_l2(&image, &wgridrs::grid(&plan, &visibilities)?) < 1e-12);
     for (reads, &keep) in reads.iter().zip(&mask) {
         assert_eq!(reads.load(Ordering::Relaxed), u8::from(keep));
     }
@@ -497,7 +497,7 @@ fn accepts_zeros_for_flagged_visibilities() -> TestResult {
                 ..options()
             },
         )?;
-        let image = wgridrs::grid(&plan, &visibilities);
+        let image = wgridrs::grid(&plan, &visibilities)?;
         if visibilities
             .iter()
             .all(|&visibility| visibility == Complex64::ZERO)
@@ -540,19 +540,19 @@ fn accepts_visibilities_of_either_precision() -> TestResult {
         },
     )?;
     let mut gridded = vec![0.0; geometry.pixels()];
-    wgridrs::grid_into(&plan, &narrow, &mut gridded);
-    assert!(relative_l2(&gridded, &wgridrs::grid(&plan, &wide)) < 1e-13);
+    wgridrs::grid_into(&plan, &narrow, &mut gridded)?;
+    assert!(relative_l2(&gridded, &wgridrs::grid(&plan, &wide)?) < 1e-13);
     let mut degridded = vec![Complex::<f32>::ZERO; baselines.visibilities()];
-    wgridrs::degrid_into(&plan, &image, &mut degridded);
-    for (narrow, wide) in degridded.iter().zip(wgridrs::degrid(&plan, &image)) {
+    wgridrs::degrid_into(&plan, &image, &mut degridded)?;
+    for (narrow, wide) in degridded.iter().zip(wgridrs::degrid(&plan, &image)?) {
         let expected = narrowed(wide);
         assert!((narrow - expected).norm() <= f32::EPSILON * expected.norm());
     }
 
     let plan = wgridrs::plan(baselines, &geometry, options())?;
     let mut gridded = vec![0.0; geometry.pixels()];
-    wgridrs::grid_into(&plan, &wide, &mut gridded);
-    assert!(relative_l2(&gridded, &wgridrs::grid(&plan, &narrow)) < 1e-5);
+    wgridrs::grid_into(&plan, &wide, &mut gridded)?;
+    assert!(relative_l2(&gridded, &wgridrs::grid(&plan, &narrow)?) < 1e-5);
     Ok(())
 }
 
@@ -565,8 +565,8 @@ fn accepts_empty_selections() -> TestResult {
         ..Baselines::default()
     };
     let plan = wgridrs::plan(baselines.clone(), &geometry, options())?;
-    assert!(wgridrs::grid(&plan, &[]).iter().all(|&x| x == 0.0));
-    assert_eq!(wgridrs::degrid(&plan, &vec![1.0; geometry.pixels()]), []);
+    assert!(wgridrs::grid(&plan, &[])?.iter().all(|&x| x == 0.0));
+    assert_eq!(wgridrs::degrid(&plan, &vec![1.0; geometry.pixels()])?, []);
 
     let observation = observation();
     let baselines = observation.baselines();
@@ -579,7 +579,7 @@ fn accepts_empty_selections() -> TestResult {
             ..options()
         },
     )?;
-    let visibilities = wgridrs::degrid(&plan, &vec![1.0; geometry.pixels()]);
+    let visibilities = wgridrs::degrid(&plan, &vec![1.0; geometry.pixels()])?;
     assert!(visibilities.iter().all(|&v| v == Complex64::ZERO));
     Ok(())
 }

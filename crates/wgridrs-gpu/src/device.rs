@@ -13,20 +13,38 @@ use cubecl::client::Client;
 use cubecl::features::{AtomicUsage, EnumSet};
 use cubecl::future::reader::read_sync;
 use cubecl::prelude::*;
-use cubecl::server::{Handle, ServerError};
+use cubecl::server::{Handle, IoError, ServerError};
 
 /// Units per workgroup that every device supports.
 pub(crate) const UNITS: usize = 256;
 
-/// Why a device cannot be used.
+/// Why a device cannot be used, or has failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// There is no device with this index.
     Missing(usize),
     /// The device cannot calculate with this type, or not add to it atomically.
     Precision(&'static str),
-    /// A buffer or a workgroup needs this many bytes, and the device allows fewer.
+    /// A buffer or a workgroup needs this many bytes, and the device does not have them.
     Memory(usize),
+    /// Something else went wrong while the device was working.
+    Failed(String),
+}
+
+impl From<ServerError> for Error {
+    fn from(error: ServerError) -> Self {
+        match error {
+            ServerError::Unwritten { root, .. } => (*root).into(),
+            // The first is the one to report, because the others may follow from it.
+            ServerError::Several { mut errors, .. } if !errors.is_empty() => {
+                errors.swap_remove(0).into()
+            }
+            ServerError::Io(
+                IoError::OutOfMemory { size, .. } | IoError::BufferTooBig { size, .. },
+            ) => Self::Memory(size.try_into().unwrap_or(usize::MAX)),
+            error => Self::Failed(error.to_string()),
+        }
+    }
 }
 
 /// What the kernels need to know about a floating-point type.
@@ -279,14 +297,13 @@ impl<E> fmt::Debug for Download<'_, E> {
 impl<E: Pod> Download<'_, E> {
     /// Waits for the data, and passes them to a function.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if the device has failed.
-    pub fn read<R>(self, f: impl FnOnce(&[E]) -> R) -> R {
-        match read_sync(self.bytes) {
-            Ok(buffers) => f(bytemuck::cast_slice(&buffers[0])),
-            Err(error) => panic!("the GPU failed: {error}"),
-        }
+    /// Fails if the device has failed at any step that the data depend on. It skips those that come
+    /// after the failure. Other data are not affected.
+    pub fn read<R>(self, f: impl FnOnce(&[E]) -> R) -> Result<R, Error> {
+        let buffers = read_sync(self.bytes)?;
+        Ok(f(bytemuck::cast_slice(&buffers[0])))
     }
 }
 

@@ -134,9 +134,9 @@ Limit the number of threads:
 :dedent:
 ```
 
-A plan or estimate that cannot be made throws `std::invalid_argument` in C++. In C,
-`wgridrs_plan_new_f32` returns null, `wgridrs_memory_f32` returns false, and `wgridrs_last_error`
-describes the reason. No other function in C can fail.
+A plan or estimate that cannot be made throws `std::invalid_argument` in C++. If a GPU fails while it
+grids or degrids, that throws `std::runtime_error`. In C, `wgridrs_plan_new_f32` returns null, the
+other functions that can fail return false, and `wgridrs_last_error` describes the reason.
 
 ## Reference
 

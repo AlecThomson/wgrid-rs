@@ -132,8 +132,7 @@ wgridrs_plan_f64 *wgridrs_plan_new_f64(const wgridrs_baselines *baselines,
                                        const wgridrs_image *image, const wgridrs_options *options,
                                        const double *weights);
 
-/* Describes why the last plan or estimate could not be made on this thread. Valid until the next
- * failure. */
+/* Describes the last failure on this thread. Valid until the next one. */
 const char *wgridrs_last_error(void);
 
 void wgridrs_plan_free_f32(wgridrs_plan_f32 *plan);
@@ -141,14 +140,15 @@ void wgridrs_plan_free_f64(wgridrs_plan_f64 *plan);
 
 /* Overwrites image with the dirty image, the sum over all visibilities V of Re(V exp(+i phase)).
  *
- * Takes less time if some visibilities are zero, for example because they are flagged. */
-void wgridrs_grid_f32(const wgridrs_plan_f32 *plan, const wgridrs_complex_f32 *visibilities,
+ * Takes less time if some visibilities are zero, for example because they are flagged. Returns
+ * false on failure, which only happens on a GPU. The image is then not usable. */
+bool wgridrs_grid_f32(const wgridrs_plan_f32 *plan, const wgridrs_complex_f32 *visibilities,
                       float *image);
-void wgridrs_grid_f64(const wgridrs_plan_f64 *plan, const wgridrs_complex_f64 *visibilities,
+bool wgridrs_grid_f64(const wgridrs_plan_f64 *plan, const wgridrs_complex_f64 *visibilities,
                       double *image);
 
 /* Like wgridrs_grid_f64, but for visibilities in single precision. */
-void wgridrs_grid_mixed(const wgridrs_plan_f64 *plan, const wgridrs_complex_f32 *visibilities,
+bool wgridrs_grid_mixed(const wgridrs_plan_f64 *plan, const wgridrs_complex_f32 *visibilities,
                         double *image);
 
 /* Consecutive channels of one row. */
@@ -171,25 +171,26 @@ typedef struct {
  * initially zero. The runs cover each visibility that is used once. They come in no particular
  * order and from several threads at once. The function must not throw C++ exceptions or call
  * longjmp. */
-void wgridrs_grid_from_f32(const wgridrs_plan_f32 *plan,
+bool wgridrs_grid_from_f32(const wgridrs_plan_f32 *plan,
                            void (*read)(void *context, const wgridrs_run *run,
                                         wgridrs_complex_f32 *visibilities),
                            void *context, float *image);
-void wgridrs_grid_from_f64(const wgridrs_plan_f64 *plan,
+bool wgridrs_grid_from_f64(const wgridrs_plan_f64 *plan,
                            void (*read)(void *context, const wgridrs_run *run,
                                         wgridrs_complex_f64 *visibilities),
                            void *context, double *image);
 
 /* Predicts visibilities, the sum over all pixels I of I exp(−i phase).
  *
- * Leaves visibilities that are not used unchanged. */
-void wgridrs_degrid_f32(const wgridrs_plan_f32 *plan, const float *image,
+ * Leaves visibilities that are not used unchanged. Returns false on failure, which only happens on
+ * a GPU. The visibilities are then not usable. */
+bool wgridrs_degrid_f32(const wgridrs_plan_f32 *plan, const float *image,
                         wgridrs_complex_f32 *visibilities);
-void wgridrs_degrid_f64(const wgridrs_plan_f64 *plan, const double *image,
+bool wgridrs_degrid_f64(const wgridrs_plan_f64 *plan, const double *image,
                         wgridrs_complex_f64 *visibilities);
 
 /* Like wgridrs_degrid_f64, but for visibilities in single precision. */
-void wgridrs_degrid_mixed(const wgridrs_plan_f64 *plan, const double *image,
+bool wgridrs_degrid_mixed(const wgridrs_plan_f64 *plan, const double *image,
                           wgridrs_complex_f32 *visibilities);
 
 #ifdef __cplusplus

@@ -36,9 +36,9 @@ fn main() -> Result<(), wgridrs::Error> {
 
     let mut model = vec![0.0_f32; SIZE * SIZE];
     model[300 * SIZE + 200] = 2.0;
-    let visibilities = degrid(&plan, &model);
+    let visibilities = degrid(&plan, &model)?;
 
-    let mut image = grid(&plan, &visibilities);
+    let mut image = grid(&plan, &visibilities)?;
     let scale = 1.0 / visibilities.len() as f32;
     for pixel in &mut image {
         *pixel *= scale;

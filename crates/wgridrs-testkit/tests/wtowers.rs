@@ -113,8 +113,8 @@ fn gridders_agree_with_the_reference() -> TestResult {
         )?;
         check(
             "gridder",
-            &wgridrs::grid(&plan, &visibilities),
-            &wgridrs::degrid(&plan, &image),
+            &wgridrs::grid(&plan, &visibilities)?,
+            &wgridrs::degrid(&plan, &image)?,
         );
 
         // This height results in several towers.

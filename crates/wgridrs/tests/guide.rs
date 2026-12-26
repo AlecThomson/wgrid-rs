@@ -45,7 +45,7 @@ impl Example {
             model,
             visibilities: Vec::new(),
         };
-        example.visibilities = degrid(&example.plan()?, &example.model);
+        example.visibilities = degrid(&example.plan()?, &example.model)?;
         Ok(example)
     }
 
@@ -84,7 +84,7 @@ fn weights() -> TestResult {
     let sum = (weights.iter().zip(&used))
         .filter_map(|(weight, used)| used.then_some(weight))
         .sum();
-    example.check(&grid(&plan, &example.visibilities), sum);
+    example.check(&grid(&plan, &example.visibilities)?, sum);
     Ok(())
 }
 
@@ -101,7 +101,7 @@ fn precision() -> TestResult {
     let visibilities = example.visibilities.clone();
     let mut image = vec![0.0; example.geometry.pixels()];
     // Begin mixed precision
-    grid_into(&plan, &visibilities, &mut image);
+    grid_into(&plan, &visibilities, &mut image)?;
     // End mixed precision
     assert!((image[SOURCE] / 4000.0 - 2.0).abs() < 1e-3);
     Ok(())
@@ -125,7 +125,7 @@ fn visibilities_from_a_function() -> TestResult {
             *output = gain * visibility;
         }
     };
-    grid_from(&plan, read, &mut image);
+    grid_from(&plan, read, &mut image)?;
     // End function
     example.check(&image, 4000.0);
     Ok(())
@@ -151,7 +151,7 @@ fn bands() -> TestResult {
     };
     // End bands
     let plan = plan(baselines, &example.geometry, Options::default())?;
-    let predicted = degrid(&plan, &example.model);
+    let predicted = degrid(&plan, &example.model)?;
     let expected = (example.visibilities.iter().enumerate())
         .filter(|(index, _)| index % 8 < 6)
         .map(|(_, visibility)| visibility);
@@ -179,7 +179,7 @@ fn threads() -> TestResult {
     let visibilities = example.visibilities.clone();
     // Begin threads
     let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build()?;
-    let image = pool.install(|| grid(&plan, &visibilities));
+    let image = pool.install(|| grid(&plan, &visibilities))?;
     // End threads
     example.check(&image, 4000.0);
     Ok(())
@@ -197,7 +197,7 @@ fn gpu() -> TestResult {
     };
     let plan = plan(baselines, geometry, options)?;
     // End gpu
-    example.check(&grid(&plan, &example.visibilities), 4000.0);
+    example.check(&grid(&plan, &example.visibilities)?, 4000.0);
     Ok(())
 }
 
@@ -219,6 +219,6 @@ fn owned_arrays() -> TestResult {
     let imager = Imager {
         plan: plan(baselines, &example.geometry, Options::default())?,
     };
-    example.check(&grid(&imager.plan, &example.visibilities), 4000.0);
+    example.check(&grid(&imager.plan, &example.visibilities)?, 4000.0);
     Ok(())
 }

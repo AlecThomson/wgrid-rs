@@ -82,16 +82,16 @@ fn measure(array: &Array, size: usize, times: usize) -> Result<Sample, Box<dyn E
         )
     };
     let visibilities = vec![Complex32::ONE; baselines.visibilities()];
-    let image = wgridrs::grid(&plan()?, &visibilities);
+    let image = wgridrs::grid(&plan()?, &visibilities)?;
     Ok(Sample {
         pixels: (size * size) as f64,
         visibilities: baselines.visibilities() as f64,
         seconds: [
-            time(|| plan().map(|plan| wgridrs::grid(&plan, &visibilities)))?,
+            time(|| plan().and_then(|plan| wgridrs::grid(&plan, &visibilities)))?,
             time_threads(|threads| {
                 ducc(threads).grid(&baselines, &geometry, w_term, &visibilities)
             })?,
-            time(|| plan().map(|plan| wgridrs::degrid(&plan, &image)))?,
+            time(|| plan().and_then(|plan| wgridrs::degrid(&plan, &image)))?,
             time_threads(|threads| ducc(threads).degrid(&baselines, &geometry, w_term, &image))?,
         ],
     })

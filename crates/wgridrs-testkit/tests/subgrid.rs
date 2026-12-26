@@ -255,9 +255,9 @@ fn identity_a_terms_reproduce_the_scalar_gridder() -> TestResult {
     let plan = reference.plan::<f64>(EPSILON)?;
     let actual = reference.apply(&plan, EPSILON, 4, 0)?;
     for diagonal in [0, 3] {
-        let gridded = wgridrs::grid(&plan, &reference.visibilities[diagonal]);
+        let gridded = wgridrs::grid(&plan, &reference.visibilities[diagonal])?;
         assert!(relative_l2(&actual.gridded[diagonal], &gridded) < EPSILON);
-        let degridded = wgridrs::degrid(&plan, &reference.image[diagonal]);
+        let degridded = wgridrs::degrid(&plan, &reference.image[diagonal])?;
         assert!(relative_l2(&actual.degridded[diagonal], &degridded) < EPSILON);
     }
     Ok(())
