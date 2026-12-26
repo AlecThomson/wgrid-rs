@@ -18,11 +18,13 @@ declare -A cases=(
     [dirty]="-size 2000 2000 -scale 1asec data/LOFAR_3C196.ms"
     [double]="-size 2000 2000 -scale 1asec -wgridder-accuracy 1e-6 data/LOFAR_3C196.ms"
     [clean]="-size 2000 2000 -scale 1asec -niter 1000 -mgain 0.8 data/LOFAR_3C196.ms"
+    [clean-double]="-size 2000 2000 -scale 1asec -niter 1000 -mgain 0.8 -wgridder-accuracy 1e-6
+        data/LOFAR_3C196.ms"
     [large]="-size 8000 8000 -scale 1asec -no-min-grid-resolution data/LOFAR_3C196.ms"
     [facets]="-size 1024 1024 -scale 1amin -pol i $facets data/MWA.ms"
     [bands]="-size 768 768 -scale 0.05asec -reorder data/$(ls data | grep JVLA)"
 )
-for case in dirty double clean large facets bands; do
+for case in dirty double clean clean-double large facets bands; do
     for gridder in wgridder "wgridrs -wgridrs-gpu 0"; do
         name=run/$case-${gridder%% *}
         # shellcheck disable=SC2086

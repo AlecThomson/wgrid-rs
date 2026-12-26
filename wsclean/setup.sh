@@ -1,7 +1,6 @@
 #!/bin/bash
-# Fetches WSClean with the patches, its dependencies and test data into the current folder, which
-# has to contain c-linux-x86_64.zip from CI. Needs Python, internet access and the same container as
-# test.sh.
+# setup.sh <version>: fetches a release of wgridrs, WSClean with the patches, its dependencies and test
+# data into the current folder. Needs Python, internet access and the same container as test.sh.
 set -euo pipefail
 source_directory=$(dirname "$(realpath "$0")")
 data=https://support.astron.nl/software/ci_data
@@ -20,8 +19,7 @@ bin/micromamba create -y -q -n wsclean -c conda-forge --override-channels casaco
 eval "$(bin/micromamba shell hook -s bash)"
 set +u; micromamba activate wsclean; set -u
 
-python -m zipfile -e c-linux-x86_64.zip .
-tar -xf wgridrs-linux-x86_64.tar.gz
+curl -sSfL "https://github.com/AlecThomson/wgrid-rs/releases/download/v$1/wgridrs-linux-x86_64.tar.gz" | tar -xz
 
 git clone -q https://gitlab.com/aroffringa/wsclean.git wsclean
 git -C wsclean -c advice.detachedHead=false checkout -q 860601a

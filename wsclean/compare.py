@@ -1,4 +1,8 @@
-"""Compares the images and gridding times that test.sh produced."""
+"""Compares the images and gridding times that test.sh produced.
+
+The images of "clean" differ more than the others, because tiny differences change the order in which peaks
+are subtracted. With ducc alone, a change of its accuracy from 1e-4 to 1e-5 gives 1e-2.
+"""
 
 import re
 from pathlib import Path
@@ -8,7 +12,7 @@ from astropy.io import fits
 
 print("| Case | Difference | ducc / s | wgridrs / s | Speed-up |")
 print("|---|---|---|---|---|")
-for case in ["dirty", "double", "clean", "large", "facets", "bands"]:
+for case in ["dirty", "double", "clean", "clean-double", "large", "facets", "bands"]:
     images, times = [], []
     for gridder in ["wgridder", "wgridrs"]:
         path = Path(f"run/{case}-{gridder}-image.fits")
