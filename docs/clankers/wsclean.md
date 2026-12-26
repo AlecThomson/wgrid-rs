@@ -76,4 +76,8 @@ them. With it, only the first two calls compile, which takes 2.4 s.
 These times are from before `0.1.2`. With it, the best cases for the H100 took 17.2 s without facets and 26.1 s
 with them.
 
-Beam corrections, which need EveryBeam, are untested.
+## Beam corrections
+
+With beams from EveryBeam 0.9.2, 22 images and predictions agree with those of ducc to 6 × 10⁻⁶ or better. This
+was on the CPU, for MWA with facets, with and without solutions, and for a primary beam of LOFAR. WSClean
+applies these beams outside the gridder, so a GPU should make no difference.
