@@ -11,8 +11,8 @@ only builds. These were tested by hand:
 | Python wheel | Passed | Not tested |
 | C library | Passed, in WSClean | Not tested |
 
-The Rust tests on a GPU need its kind as a feature, as the README describes. Those of the Python package
-use a GPU if `TEST_GPU` is set.
+The Rust tests on a GPU need its kind as a feature, see [Contributing](../contributing.md). Those of the
+Python package use a GPU if `TEST_GPU` is set.
 
 The following compares images of up to 30 000² pixels with ducc. It takes minutes and up to 100 GB of memory:
 

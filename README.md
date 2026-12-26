@@ -26,85 +26,14 @@ The interface may change until the first release. See its [features and performa
 
 - How to use it in a project, with examples: [Python], [Rust], [C and C++]
 - [Conventions and options]
-
-## Crates
-
-| Crate | Purpose |
-|---|---|
-| `wgridrs` | The library |
-| `wgridrs-gpu` | Kernels for GPUs, which `wgridrs` uses |
-| `wgridrs-c` | C and C++ interface |
-| `wgridrs-python` | Python package |
-| `wgridrs-testkit` | Direct sums, with and without A-terms, and simulated observations |
-| `ducc` | Bindings to ducc's wgridder, for tests and benchmarks only |
-| `ska-sdp-func` | Bindings to the w-towers gridder of ska-sdp-func, for tests only |
-
-## Development
-
-Needs Rust 1.97 and a C++20 compiler. ducc and ska-sdp-func are submodules:
-
-```bash
-git submodule update --init
-```
-
-```bash
-cargo test --workspace
-```
-
-To test the gridder on the first GPU, choose its kind: `cuda`, `hip`, `metal` or `vulkan`. Without a
-GPU, install Mesa's Vulkan drivers, which include one that runs on the CPU:
-
-```bash
-cargo test --package wgridrs --package wgridrs-gpu --package wgridrs-testkit --features wgridrs-testkit/vulkan
-```
-
-The tests of the C and C++ interface run separately:
-
-```bash
-cmake -S crates/wgridrs-c -B target/cmake && cmake --build target/cmake && ctest --test-dir target/cmake
-```
-
-So do those of the Python package, in `crates/wgridrs-python`. This also builds it:
-
-```bash
-uv run pytest
-```
-
-This builds the documentation, in `docs`:
-
-```bash
-uv run sphinx-build . ../target/docs
-```
-
-Its code comes from the examples and from tests called `guide`, so that it is known to work.
-
-The benchmarks compare against ducc, which must be compiled for the host CPU to be fast:
-
-```bash
-RUSTFLAGS="-C target-cpu=native" cargo bench --package wgridrs-testkit --bench gridder
-```
-
-The gridder itself selects its instructions at run time and needs no such flag. To compare a GPU with
-ducc on the CPU, add its kind. ducc takes the number of threads from `DUCC0_NUM_THREADS` or
-`OMP_NUM_THREADS`, which clusters often set to 1:
-
-```bash
-DUCC0_NUM_THREADS=0 RUSTFLAGS="-C target-cpu=native" cargo bench --package wgridrs-testkit --bench gridder --features cuda
-```
-
-The benchmark `scaling` times every combination of several image sizes and numbers of visibilities,
-and fits how the run times depend on both. It tries several numbers of threads for ducc and reports the
-fastest. A number at the end limits the image size, here to 4096²:
-
-```bash
-DUCC0_NUM_THREADS=0 RUSTFLAGS="-C target-cpu=native" cargo bench --package wgridrs-testkit --bench scaling --features cuda -- 4096
-```
+- [Contributing]: tests, benchmarks and the crates in this repository
 
 ## Licence
 
 GPL-3.0-or-later. See [THIRD-PARTY.md] for the licences of other code.
 
 [c and c++]: https://wgrid-rs.readthedocs.io/en/latest/c.html
+[contributing]: https://wgrid-rs.readthedocs.io/en/latest/contributing.html
 [conventions and options]: https://wgrid-rs.readthedocs.io/en/latest/conventions.html
 [features and performance]: https://wgrid-rs.readthedocs.io/en/latest/features.html
 [python]: https://wgrid-rs.readthedocs.io/en/latest/python.html
