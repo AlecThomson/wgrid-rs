@@ -85,7 +85,7 @@ The library has to be built for the kind of GPU. The page of each language descr
 
 Visibilities and images are copied to and from the GPU, so results are the same arrays as on the CPU.
 The CPU still finds the place of every visibility. A plan fails if the GPU is missing, lacks the
-precision, or is too small for the grid. If it fails later, for example because its memory is full,
+precision, or is too small for the grid, which can have about 46 000² cells at most. If it fails later, for example because its memory is full,
 `grid` and `degrid` return an error. Other work on the GPU is not affected.
 
 ## Threads

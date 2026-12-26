@@ -9,10 +9,16 @@ only builds. These were tested by hand:
 |---|---|---|
 | Tests of the gridder | Passed | Passed, before visibilities were prepared in memory that the GPU can read and before errors were returned |
 | Python wheel | Passed | Not tested |
-| C library | Not tested | Not tested |
+| C library | Passed, in WSClean | Not tested |
 
 The Rust tests on a GPU need its kind as a feature, as the README describes. Those of the Python package
 use a GPU if `TEST_GPU` is set.
+
+This compares images of up to 32 768² pixels with ducc. It takes minutes and up to 100 GB of memory:
+
+```bash
+cargo test --release --package wgridrs-testkit --features cuda --test large -- --ignored --nocapture
+```
 
 ## Comparing with ducc
 
