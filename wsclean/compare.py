@@ -20,9 +20,9 @@ for case in ["dirty", "double", "clean", "clean-double", "large", "facets", "ban
             break
         images.append(np.nan_to_num(fits.getdata(path).astype(float)))
         log = Path(f"run/{case}-{gridder}.log").read_text()
-        # The total run time of the jobs that grid and degrid.
+        # The total run time of the jobs that grid and degrid, including the PSF.
         jobs = re.findall(
-            r"^  (?:invert|predict) +\d+ +[\d.]+ +([\d.]+)", log, re.MULTILINE
+            r"^  (?:psf|invert|predict) +\d+ +[\d.]+ +([\d.]+)", log, re.MULTILINE
         )
         times.append(sum(map(float, jobs)))
     else:
