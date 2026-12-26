@@ -68,7 +68,9 @@ After the first release:
 
 - Allow larger images on GPUs than about 30 000² pixels, by letting kernels count with 64 bits, see
   [decisions](decisions.md). Two grids for 32 768² pixels take 39 GB in single precision.
-- Make small images faster. This matters for facets, which SKA-Low may need. Degridding to 1024² pixels
+- Make small images faster. This matters for facets, which SKA-Low may need. On an H100, those of 2048²
+  pixels in WSClean are not slower than with ducc once kernels are compiled. Choosing among fewer grid
+  sizes would save compiling. Degridding to 1024² pixels
   takes about 11 ms however few visibilities there are, and 2 ms more per 10⁶ visibilities. Try fewer
   threads for small images first, then gridding several facets together.
 - Place memory where the threads use it. On two AMD EPYC 7543 with eight NUMA nodes, gridding 4.1 × 10⁶

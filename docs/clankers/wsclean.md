@@ -63,4 +63,14 @@ Without these options, cleaning in two rounds took 393.6 s with ducc and 361.0 s
 gridding took 73.3 s and 19.5 s. The rest is WSClean's own work. About 8 s of the 19.5 s went into compiling
 kernels for each new grid size, which has since been reduced.
 
+The same dirty image in 4 × 4 facets, with `-parallel-gridding 4`:
+
+| `-no-min-grid-resolution` | ducc, gridding | ducc, all | H100, gridding | H100, all |
+|---|---|---|---|---|
+| No | 4.6 | 32.8 | 12.7 | 39.3 |
+| Yes | 8.7 | 36.2 | 5.5 | 27.9 |
+
+Without the option, each facet and channel can have another grid size, and kernels are compiled for many of
+them. With it, only the first two calls compile, which takes 2.4 s.
+
 Beam corrections, which need EveryBeam, are untested.
