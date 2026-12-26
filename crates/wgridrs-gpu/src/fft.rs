@@ -30,6 +30,16 @@ enum Axis {
     Column,
 }
 
+impl Axis {
+    /// Number of cells along the axis, and along the other.
+    const fn sizes(self, [rows, columns]: [usize; 2]) -> [usize; 2] {
+        match self {
+            Self::Row => [columns, rows],
+            Self::Column => [rows, columns],
+        }
+    }
+}
+
 /// Elements of the axis that a pass reads or writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Side {
@@ -46,20 +56,18 @@ enum Side {
 /// The first pass transforms the elements `i × second + t` for each `t`, and multiplies them by
 /// roots of unity. The second pass transforms the elements `t × second + i`. It leaves the result
 /// `k` in `k × first + t`, which is its natural position.
+///
+/// The kernel is compiled for each value of this. It gets the size of the grid when it runs, so that
+/// grids of different sizes can share it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Pass {
     axis: Axis,
     /// Whether this is the second pass.
     last: bool,
-    lengths: [usize; 2],
     /// Factors of the length of this pass.
     radices: [usize; 2],
     /// Adjacent lines per workgroup.
     lines: usize,
-    /// Number of cells along the axis.
-    size: usize,
-    /// Number of cells along the other axis.
-    other: usize,
     direction: Direction,
     from: Side,
     to: Side,
@@ -69,19 +77,9 @@ struct Pass {
 }
 
 impl Pass {
-    /// Distance between the inputs of a transform.
-    const fn stride_from(&self) -> usize {
-        if self.last { 1 } else { self.lengths[1] }
-    }
-
-    /// Distance between the outputs of a transform.
-    const fn stride_to(&self) -> usize {
-        self.count()
-    }
-
-    /// Number of transforms along a line.
-    const fn count(&self) -> usize {
-        self.lengths[if self.last { 0 } else { 1 }]
+    /// Length of the transforms.
+    const fn length(&self) -> usize {
+        self.radices[0] * self.radices[1]
     }
 }
 
@@ -109,14 +107,10 @@ impl Fft {
     ///
     /// Panics if a dimension of the grid does not come from [`size_at_least`].
     pub(crate) fn new<T: Real>(device: &Device, shape: &Shape, direction: Direction) -> Self {
-        let pass = |axis, last: bool| {
-            let [rows, columns] = shape.cells;
-            let (size, other) = match axis {
-                Axis::Row => (columns, rows),
-                Axis::Column => (rows, columns),
-            };
-            let factors = factors(size).expect("the caller has checked the size");
-            let radices = factors[usize::from(last)].1;
+        let pass = |axis: Axis, last: bool| {
+            let [size, _] = axis.sizes(shape.cells);
+            let radices =
+                factors(size).expect("the caller has checked the size")[usize::from(last)];
             let lines = (BLOCK / (2 * size_of::<T>())).min(UNITS / radices[0].max(radices[1]));
             // The data flow from the visibilities to the image, or back.
             let (from, to) =
@@ -133,11 +127,8 @@ impl Fft {
             Pass {
                 axis,
                 last,
-                lengths: factors.map(|(length, _)| length),
                 radices,
                 lines,
-                size,
-                other,
                 direction,
                 from,
                 to,
@@ -220,9 +211,12 @@ impl Fft {
                     self.shape.image[1],
                 ),
             };
+            let [size, other] = pass.axis.sizes(self.shape.cells);
+            // Number of transforms along a line.
+            let count = size / pass.length();
             let groups = match pass.axis {
-                Axis::Row => [pass.count().div_ceil(pass.lines), across.count],
-                Axis::Column => [across.count.div_ceil(pass.lines), pass.count()],
+                Axis::Row => [count.div_ceil(pass.lines), across.count],
+                Axis::Column => [across.count.div_ceil(pass.lines), count],
             };
             // SAFETY: The buffers have these lengths. The indices of cells are below the number of
             // cells, because they are combined from one below each dimension. Those of pixels are
@@ -233,12 +227,15 @@ impl Fft {
                     CubeCount::Static(to_u32(groups[0]), to_u32(groups[1]), 1),
                     CubeDim::new_1d(to_u32(pass.lines * pass.radices[0].max(pass.radices[1]))),
                     BufferArg::from_raw_parts(from.clone(), cells),
-                    BufferArg::from_raw_parts(roots.clone(), pass.size),
+                    BufferArg::from_raw_parts(roots.clone(), size),
                     BufferArg::from_raw_parts(screen[0].clone(), turns),
                     BufferArg::from_raw_parts(screen[1].clone(), turns),
                     BufferArg::from_raw_parts(to.clone(), cells),
                     BufferArg::from_raw_parts(image.clone(), pixels),
                     to_u32(plane),
+                    size,
+                    other,
+                    count,
                     along.first,
                     along.count,
                     across.first,
@@ -250,8 +247,8 @@ impl Fft {
     }
 }
 
-/// Splits `size` into two similar lengths, each a product of two radices.
-fn factors(size: usize) -> Option<[(usize, [usize; 2]); 2]> {
+/// Splits `size` into two similar lengths, each a product of two radices, which it returns.
+fn factors(size: usize) -> Option<[[usize; 2]; 2]> {
     let products = || {
         RADICES
             .iter()
@@ -267,6 +264,7 @@ fn factors(size: usize) -> Option<[(usize, [usize; 2]); 2]> {
             Some([first, second])
         })
         .min_by_key(|[(a, x), (b, y)]| (a.max(b) * 100 + x[0].max(y[0]), *b))
+        .map(|lengths| lengths.map(|(_, radices)| radices))
 }
 
 #[expect(
@@ -282,6 +280,9 @@ fn transform<F: Float, I: Int>(
     output: &mut [Pair<F>],
     image: &mut [F],
     plane: u32,
+    size: usize,
+    other: usize,
+    count: usize,
     along_first: usize,
     along_count: usize,
     across_first: usize,
@@ -300,23 +301,27 @@ fn transform<F: Float, I: Int>(
         let i = unit % b;
         // Index among the transforms along a line, and among the lines.
         let (t, index) = position(x, y, line, pass);
-        let across = wrap(across_first + index, comptime!(pass.other));
-        if t < comptime!(pass.count()) && index < across_count {
+        let across = wrap(across_first + index, other);
+        if t < count && index < across_count {
             let mut re = Array::<F>::new(a);
             let mut im = Array::<F>::new(a);
             #[unroll]
             for j in 0..a {
                 let element = i + j * b;
-                let along = element * comptime!(pass.stride_from())
-                    + t * comptime!(if pass.last { pass.lengths[1] } else { 1 });
+                // The inputs of a transform are adjacent in the second pass, and far apart in the first.
+                let along = if comptime!(pass.last) {
+                    t * comptime!(pass.length()) + element
+                } else {
+                    element * count + t
+                };
                 let mut value = Pair::<F>::new(F::new(0.0_f32));
                 if comptime!(matches!(pass.from, Side::All))
-                    || inside(along, along_first, along_count, comptime!(pass.size))
+                    || inside(along, along_first, along_count, size)
                 {
                     if comptime!(!matches!(pass.from, Side::Image)) {
-                        value = input[cell(along, across, pass)];
+                        value = input[cell(along, across, size, other, pass)];
                     } else {
-                        let pixel = pixel(along, along_first, index, across_count, pass);
+                        let pixel = pixel(along, along_first, size, index, across_count);
                         let phase = screen::<F, I>(screen_start, screen_step, pixel, plane, pass);
                         value = pair::<F>(phase.extract(0usize), -phase.extract(1usize))
                             * Vector::new(image[pixel]);
@@ -330,7 +335,7 @@ fn transform<F: Float, I: Int>(
             #[unroll]
             for k in 0..a {
                 let at = comptime!(place(k, a));
-                let root = roots[i * k * comptime!(pass.size / (a * b))];
+                let root = roots[i * k * count];
                 let (re, im) = multiply::<F>(re[at], im[at], root);
                 shared[(line * a + k) * b + i] = pair::<F>(re, im);
             }
@@ -342,8 +347,8 @@ fn transform<F: Float, I: Int>(
         let line = unit / a;
         let k = unit % a;
         let (t, index) = position(x, y, line, pass);
-        let across = wrap(across_first + index, comptime!(pass.other));
-        if t < comptime!(pass.count()) && index < across_count {
+        let across = wrap(across_first + index, other);
+        if t < count && index < across_count {
             let mut re = Array::<F>::new(b);
             let mut im = Array::<F>::new(b);
             #[unroll]
@@ -357,7 +362,7 @@ fn transform<F: Float, I: Int>(
             for q in 0..b {
                 let at = comptime!(place(q, b));
                 let element = k + a * q;
-                let along = element * comptime!(pass.stride_to()) + t;
+                let along = element * count + t;
                 let (mut x, mut y) = (re[at], im[at]);
                 if comptime!(!pass.last) {
                     let (turned_x, turned_y) = multiply::<F>(x, y, roots[t * element]);
@@ -367,12 +372,12 @@ fn transform<F: Float, I: Int>(
                 let value = pair::<F>(x, y);
                 let (re, im) = oriented::<F>(value, pass.direction);
                 if comptime!(matches!(pass.to, Side::All))
-                    || inside(along, along_first, along_count, comptime!(pass.size))
+                    || inside(along, along_first, along_count, size)
                 {
                     if comptime!(!matches!(pass.to, Side::Image)) {
-                        output[cell(along, across, pass)] = pair::<F>(re, im);
+                        output[cell(along, across, size, other, pass)] = pair::<F>(re, im);
                     } else {
-                        let pixel = pixel(along, along_first, index, across_count, pass);
+                        let pixel = pixel(along, along_first, size, index, across_count);
                         let phase = screen::<F, I>(screen_start, screen_step, pixel, plane, pass);
                         image[pixel] += multiply::<F>(re, im, phase).0;
                     }
@@ -395,23 +400,16 @@ fn position(x: usize, y: usize, line: usize, #[comptime] pass: Pass) -> (usize, 
 
 /// Index of the pixel at a position along columns, in the image column `index`.
 #[cube]
-fn pixel(
-    along: usize,
-    first: usize,
-    index: usize,
-    columns: usize,
-    #[comptime] pass: Pass,
-) -> usize {
-    let size = comptime!(pass.size);
+fn pixel(along: usize, first: usize, size: usize, index: usize, columns: usize) -> usize {
     wrap(along + size - first, size) * columns + index
 }
 
 #[cube]
-fn cell(along: usize, across: usize, #[comptime] pass: Pass) -> usize {
+fn cell(along: usize, across: usize, size: usize, other: usize, #[comptime] pass: Pass) -> usize {
     if comptime!(matches!(pass.axis, Axis::Row)) {
-        across * comptime!(pass.size) + along
+        across * size + along
     } else {
-        along * comptime!(pass.other) + across
+        along * other + across
     }
 }
 
