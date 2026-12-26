@@ -66,6 +66,9 @@ On the H100, gridding gained more than degridding:
 
 After the first release:
 
+- Skip w-planes whose visibilities are all zero while gridding, on the CPU and GPUs. A plan is made before
+  it sees the visibilities, so callers that do not pass a mask pay for flagged data, see
+  [WSClean](wsclean.md). A mask stays faster, as the plan then also chooses its grid without them.
 - Make small images faster. This matters for facets, which SKA-Low may need. Degridding to 1024² pixels
   takes about 11 ms however few visibilities there are, and 2 ms more per 10⁶ visibilities. Try fewer
   threads for small images first, then gridding several facets together.
