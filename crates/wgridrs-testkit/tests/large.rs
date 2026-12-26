@@ -122,7 +122,8 @@ fn timed<R, E>(function: impl FnOnce() -> Result<R, E>) -> Result<(R, Duration),
 /// Compares both transforms on [`DEVICE`], and prints how long they take.
 #[expect(clippy::print_stdout, reason = "the times are part of the result")]
 fn compare_large<T: Narrow + ducc::Precision>(size: usize, epsilon: f64) -> TestResult {
-    let observation = observation(4.0e3, 16);
+    // The number of w-planes grows with the area of the image, and shrinks with the array.
+    let observation = observation(4.0e3 * (size as f64 / 8192.0).powi(2), 16);
     let baselines = observation.baselines();
     let geometry = observation.geometry(size);
     let visibilities: Vec<Complex<T>> = random_visibilities(baselines.visibilities());
