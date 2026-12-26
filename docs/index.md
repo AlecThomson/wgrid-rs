@@ -7,8 +7,8 @@ algorithm of the wgridder in [ducc](https://gitlab.mpcdf.mpg.de/mtr/ducc).
 There has been no release yet, so the interface may still change. It runs on CPUs, and on GPUs from
 NVIDIA, AMD and Apple. Support for GPUs is new and still being tuned.
 
-Start with the page for your language. Each has a complete program that predicts the visibilities of
-a source and images them again.
+See the [features and performance](features.md), or start with the page for your language. Each has a
+complete program that predicts the visibilities of a source and images them again.
 
 - [Use from Python](python.md)
 - [Use from Rust](rust.md)
@@ -23,9 +23,10 @@ normalisation, and the choice of accuracy.
 ```{toctree}
 :hidden:
 
+features
 python
 rust
 c
 conventions
-design
+robots
 ```
