@@ -4,8 +4,12 @@ accepted = [
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
+    "BSL-1.0",
     "GPL-3.0-or-later",
+    "ISC",
+    "MPL-2.0",
     "Unicode-3.0",
+    "Zlib",
 ]
 targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-apple-darwin"]
 ignore-build-dependencies = true
