@@ -39,8 +39,6 @@ Phase 3 goes in this order:
 
 Before the first release:
 
-- Review the dependencies: whether each is needed and the best fit, and how many others it brings in.
-  Most come with CubeCL.
 - Build packages that support GPUs, and test them on NVIDIA and AMD: Python wheels, the C library with
   its headers, and containers. A wheel for NVIDIA takes 27 MB.
 - Publish the crates `wgridrs` and `wgridrs-gpu`.
@@ -134,6 +132,10 @@ the requested 10⁻⁵ without this limit.
 a block are not contiguous. Writing them without locks needs `unsafe`, and in tests with four
 threads this was only faster when degridding many visibilities per tile, by 6–10 %. `wgridrs`
 therefore forbids `unsafe`.
+
+**Few dependencies, except for GPUs.** The library for the CPU uses five crates directly, and 21 in
+total. Support for GPUs brings this to about 200. Nearly all of the rest come with CubeCL, whose optional
+features are off, so only replacing CubeCL would avoid them.
 
 **`rustfft` for the CPU.** On grids of 3080² and 6160² it was 3–44 % faster than ducc's FFT in
 single precision, and between 15 % faster and 20 % slower in double precision.
