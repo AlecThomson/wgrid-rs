@@ -1,0 +1,526 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 04:02:52 +0000
+Subject: [PATCH 2/2] Add the wgridrs gridder, which can use a GPU
+
+It implements the interface of the DUCC w-gridder with the optional wgridrs
+library, so that facets, irregular data and corrections work as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015Ph2dNBFPhvJMUmKcj3iBh
+---
+ CMakeLists.txt                  |  10 ++
+ doc/source/wgridding.rst        |  14 +++
+ main/commandline.cpp            |  17 +++-
+ main/settings.cpp               |   8 ++
+ main/settings.h                 |   4 +
+ tests/python/gridder_checks.py  |  18 ++++
+ wgridder/wgriddingmsgridder.cpp |  24 +++--
+ wgridder/wgridrsgridder.cpp     | 164 ++++++++++++++++++++++++++++++++
+ wgridder/wgridrsgridder.h       |  85 +++++++++++++++++
+ 9 files changed, 337 insertions(+), 7 deletions(-)
+ create mode 100644 wgridder/wgridrsgridder.cpp
+ create mode 100644 wgridder/wgridrsgridder.h
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index d936204..8027b40 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -39,6 +39,8 @@ option(PORTABLE "Build portable binaries (with slightly decreased performance)"
+ option(BUILD_PACKAGES "Build Debian packages" OFF)
+ option(ENABLE_WTOWERS
+        "Enable compiling w-towers gridder (requires ska-sdp-func library)" OFF)
++option(ENABLE_WGRIDRS
++       "Enable compiling wgridrs gridder (requires wgridrs library)" OFF)
+ 
+ # aocommon
+ FetchContent_Declare(
+@@ -113,6 +115,12 @@ else(ENABLE_WTOWERS)
+   message(STATUS "Disabling w-towers gridder.")
+ endif(ENABLE_WTOWERS)
+ 
++if(ENABLE_WGRIDRS)
++  find_package(wgridrs REQUIRED)
++  message(STATUS "Enabling wgridrs gridder.")
++  add_definitions(-DBUILD_WGRIDRS)
++endif()
++
+ find_package(
+   HDF5
+   COMPONENTS CXX
+@@ -382,6 +390,7 @@ add_library(
+   system/pythonfilepath.cpp
+   ${IDG_FILES}
+   ${MPI_CPP_FILES}
++  $<$<BOOL:${ENABLE_WGRIDRS}>:wgridder/wgridrsgridder.cpp>
+   $<$<BOOL:${ENABLE_WTOWERS}>:wtowers/wtowersmsgridder.cpp>)
+ 
+ # A number of files perform the 'core' high-performance floating point
+@@ -404,6 +413,7 @@ set_property(TARGET wsclean-object PROPERTY POSITION_INDEPENDENT_CODE 1)
+ 
+ target_link_libraries(
+   wsclean-object PRIVATE schaapcommon schaapthreading
++                         $<$<BOOL:${ENABLE_WGRIDRS}>:wgridrs::wgridrs>
+                          $<$<BOOL:${ENABLE_WTOWERS}>:${SKA_SDP_FUNC_LIBRARY}>)
+ 
+ set(EXTERNAL_LIBRARIES
+diff --git a/doc/source/wgridding.rst b/doc/source/wgridding.rst
+index a47ec51..383d3b6 100644
+--- a/doc/source/wgridding.rst
++++ b/doc/source/wgridding.rst
+@@ -48,3 +48,17 @@ parallelization that can be controlled using the ``-j`` parameter.
+ The w-gridder is available since :doc:`WSClean version 2.9 <changelogs/v2.9>`,
+ and was further improved in speed in versions
+ :doc:`2.10 <changelogs/v2.10>` and :doc:`3.0 <changelogs/v3.0>`.
++
++Using a GPU
++-----------
++
++The w-gridder can also run on a GPU, by using the
++`wgridrs <https://github.com/AlecThomson/wgrid-rs>`_ library instead of DUCC. WSClean has to be
++compiled with ``-DENABLE_WGRIDRS=ON``, and the library has to be built for the kind of GPU.
++The following flags select it::
++
++    wsclean -gridder wgridrs -wgridrs-gpu 0 ...
++
++Here, ``0`` is the index of the GPU. Without ``-wgridrs-gpu``, the library uses the CPU. All other
++options work as with ``-gridder wgridder``, including ``-wgridder-accuracy``. The result has the
++requested accuracy with either library, but is not exactly the same.
+diff --git a/main/commandline.cpp b/main/commandline.cpp
+index 812917e..673c3a8 100644
+--- a/main/commandline.cpp
++++ b/main/commandline.cpp
+@@ -22,6 +22,9 @@
+ #endif
+ 
+ #include <fftw3.h>
++#ifdef BUILD_WGRIDRS
++#include <wgridrs.h>
++#endif
+ 
+ #include <algorithm>
+ #include <iostream>
+@@ -286,7 +289,8 @@ Options can be:
+    Subtract the model from the data column in the first iteration. This can be used to reimage
+    an already cleaned image, e.g. at a different resolution.
+ -gridder <type>
+-   Set gridder type: direct-ft, idg, wgridder, or wstacking. Default: wgridder.
++   Set gridder type: direct-ft, idg, wgridder, wgridrs, or wstacking. Default: wgridder.
++   The wgridrs gridder does the same as wgridder, but can use a GPU.
+ -channels-out <count>
+    Splits the bandwidth and makes count nr. of images. Default: 1.
+ -shift <ra> <dec>
+@@ -352,6 +356,8 @@ Options can be:
+ -wgridder-accuracy <value>
+    Set the w-gridding accuracy. Default: 1e-4
+    Useful range: 1e-2 to 1e-6
++-wgridrs-gpu <index>
++   Run the wgridrs gridder on the GPU with this index, starting from 0. Default: use the CPU.
+ -wtowers-subgrid-size <value>
+    Set w-towers subgrid size. Default: 256
+ -wtowers-kernel-size <value>
+@@ -742,6 +748,9 @@ bool CommandLine::ParseWithoutValidation(WSClean& wsclean, int argc, const char*
+         Logger::Info << "IDG is available.\n";
+ #endif
+         Logger::Info << "WGridder is available.\n";
++#ifdef BUILD_WGRIDRS
++        Logger::Info << "wgridrs " << wgridrs_version() << " is available.\n";
++#endif
+ #ifdef BUILD_WTOWERS
+         Logger::Info << "W-Towers is available.\n";
+ #endif
+@@ -1481,6 +1490,7 @@ bool CommandLine::ParseWithoutValidation(WSClean& wsclean, int argc, const char*
+     } else if (param == "gridder") {
+       IncArgi(argi, argc);
+       const std::string gridder_str = argv[argi];
++      settings.use_wgridrs = gridder_str == "wgridrs";
+       if (gridder_str == "idg") {
+ #if !defined(HAVE_IDG)
+         throw std::runtime_error(
+@@ -1499,6 +1509,8 @@ bool CommandLine::ParseWithoutValidation(WSClean& wsclean, int argc, const char*
+         settings.min_grid_resolution = false;
+       } else if (gridder_str == "wgridder") {
+         settings.gridder_type = GridderType::WGridder;
++      } else if (gridder_str == "wgridrs") {
++        settings.gridder_type = GridderType::WGridder;
+       } else if (gridder_str == "wtowers") {
+         settings.gridder_type = GridderType::WTowers;
+       } else if (gridder_str == "wstacking") {
+@@ -1533,6 +1545,9 @@ bool CommandLine::ParseWithoutValidation(WSClean& wsclean, int argc, const char*
+     } else if (param == "wgridder-accuracy") {
+       IncArgi(argi, argc);
+       settings.gridder_accuracy = ParseDouble(argv[argi], 0.0, "wgridder-accuracy", false);
++    } else if (param == "wgridrs-gpu") {
++      IncArgi(argi, argc);
++      settings.wgridrs_gpu = ParseSizeT(argv[argi], "wgridrs-gpu");
+     } else if (param == "wtowers-accuracy") {
+       IncArgi(argi, argc);
+       settings.gridder_accuracy = ParseDouble(argv[argi], 0.0, "wtowers-accuracy", false);
+diff --git a/main/settings.cpp b/main/settings.cpp
+index 1dd3d9e..799d289 100644
+--- a/main/settings.cpp
++++ b/main/settings.cpp
+@@ -189,6 +189,14 @@ void Settings::Validate() const {
+         "-shared-facet-reads.");
+   }
+ 
++  if (use_wgridrs) {
++#ifndef BUILD_WGRIDRS
++    throw std::runtime_error("WSClean not built with wgridrs support");
++#endif
++  } else if (wgridrs_gpu != -1) {
++    throw std::runtime_error("-wgridrs-gpu requires -gridder wgridrs");
++  }
++
+   if (gridder_type == GridderType::WTowers) {
+ #ifndef BUILD_WTOWERS
+     throw std::runtime_error("WSClean not built with w-towers support");
+diff --git a/main/settings.h b/main/settings.h
+index a72442d..aab90be 100644
+--- a/main/settings.h
++++ b/main/settings.h
+@@ -173,6 +173,10 @@ class Settings {
+   size_t dd_psf_grid_width = 1;
+   DirectFTPrecision direct_ft_precision = DirectFTPrecision::Double;
+   double gridder_accuracy = 0.0f;
++  /// Whether the w-gridder uses the wgridrs library instead of DUCC.
++  bool use_wgridrs = false;
++  /// Index of the GPU for wgridrs, or -1 for the CPU.
++  int wgridrs_gpu = -1;
+   // TODO: W-towers parameters should be determined automatically from
+   // gridder accuracy. Will need systematic testing / optimisation
+   int wtowers_subgrid_size = 256;
+diff --git a/tests/python/gridder_checks.py b/tests/python/gridder_checks.py
+index 5c2867b..1778cc5 100644
+--- a/tests/python/gridder_checks.py
++++ b/tests/python/gridder_checks.py
+@@ -35,6 +35,24 @@ class TestGridders:
+             threshold=1.0e-3,
+         )
+ 
++    @pytest.mark.parametrize("accuracy", ["1e-4", "1e-6"])
++    def test_wgridrs(self, accuracy):
++        if "wgridrs" not in check_output([tcf.WSCLEAN, "--version"]).decode():
++            pytest.skip("WSClean was not compiled with wgridrs.")
++        for gridder in ["wgridder", "wgridrs"]:
++            command = (
++                f"{tcf.WSCLEAN} -name {gridder}_dirty -gridder {gridder} "
++                f"-wgridder-accuracy {accuracy} -no-update-model-required "
++                f"-size 2000 2000 -scale 1asec {tcf.LOFAR_3C196_MS}"
++            )
++            validate_call(command.split())
++        # The noise in this image is about 0.01.
++        compare_rms_fits(
++            "wgridrs_dirty-image.fits",
++            "wgridder_dirty-image.fits",
++            threshold=0.01 * float(accuracy),
++        )
++
+     def test_basic_facet_idg(self):
+         require_idg()
+         wgridder = (
+diff --git a/wgridder/wgriddingmsgridder.cpp b/wgridder/wgriddingmsgridder.cpp
+index a3e5c1f..1888879 100644
+--- a/wgridder/wgriddingmsgridder.cpp
++++ b/wgridder/wgriddingmsgridder.cpp
+@@ -1,6 +1,9 @@
+ #include "wgriddingmsgridder.h"
+ 
+ #include "wgridder.h"
++#ifdef BUILD_WGRIDRS
++#include "wgridrsgridder.h"
++#endif
+ 
+ #include "../gridding/msgriddermanager.h"
+ #include "../msproviders/msreaders/msreader.h"
+@@ -41,14 +44,23 @@ WGriddingMSGridder::WGriddingMSGridder(const Settings& settings, const Resources
+ WGriddingMSGridder::~WGriddingMSGridder() = default;
+ 
+ std::unique_ptr<WGridderBase> WGriddingMSGridder::MakeGridder(size_t width, size_t height) const {
++  const auto make_gridder = [&]<typename NumT>() -> std::unique_ptr<WGridderBase> {
++#ifdef BUILD_WGRIDRS
++    if (GetSettings().use_wgridrs) {
++      return std::make_unique<WgridrsGridder<NumT>>(
++          ActualInversionWidth(), ActualInversionHeight(), width, height, ActualPixelSizeX(),
++          ActualPixelSizeY(), LShift(), MShift(), resources_.NCpus(), accuracy_,
++          GetSettings().wgridrs_gpu);
++    }
++#endif
++    return std::make_unique<WGridder<NumT>>(ActualInversionWidth(), ActualInversionHeight(), width,
++                                            height, ActualPixelSizeX(), ActualPixelSizeY(),
++                                            LShift(), MShift(), resources_.NCpus(), accuracy_, 0);
++  };
+   if (accuracy_ <= 1.01e-5) {
+-    return std::make_unique<WGridder<double>>(ActualInversionWidth(), ActualInversionHeight(),
+-                                              width, height, ActualPixelSizeX(), ActualPixelSizeY(),
+-                                              LShift(), MShift(), resources_.NCpus(), accuracy_, 0);
++    return make_gridder.template operator()<double>();
+   } else {
+-    return std::make_unique<WGridder<float>>(ActualInversionWidth(), ActualInversionHeight(), width,
+-                                             height, ActualPixelSizeX(), ActualPixelSizeY(),
+-                                             LShift(), MShift(), resources_.NCpus(), accuracy_, 0);
++    return make_gridder.template operator()<float>();
+   }
+ }
+ 
+diff --git a/wgridder/wgridrsgridder.cpp b/wgridder/wgridrsgridder.cpp
+new file mode 100644
+index 0000000..def355c
+--- /dev/null
++++ b/wgridder/wgridrsgridder.cpp
+@@ -0,0 +1,164 @@
++#include "wgridrsgridder.h"
++
++#include "visibilitycallback.h"
++
++namespace wsclean {
++namespace {
++
++wgridrs::Baselines RegularBaselines(size_t n_rows, size_t n_channels, const double *uvws,
++                                    const double *frequencies) {
++  return {std::span(uvws, n_rows * 3), std::span(frequencies, n_channels)};
++}
++
++}  // namespace
++
++// The centre is (-l_shift, m_shift), because v is flipped, see MakePlan(). In
++// DUCC, this flips the centre as well.
++template <typename NumT>
++WgridrsGridder<NumT>::WgridrsGridder(size_t width, size_t height, size_t trimmed_width,
++                                     size_t trimmed_height, double pixel_size_x,
++                                     double pixel_size_y, double l_shift, double m_shift,
++                                     size_t n_threads, double epsilon, int gpu)
++    : width_(width),
++      height_(height),
++      geometry_({trimmed_width, trimmed_height}, {pixel_size_x, pixel_size_y},
++                {-l_shift, m_shift}) {
++  options_.epsilon = epsilon;
++  options_.threads = n_threads;
++  options_.gpu = gpu;
++}
++
++template <typename NumT>
++size_t WgridrsGridder<NumT>::ConstantMemoryUsage() const {
++  // The image of all visibilities so far, and that of the next ones.
++  const size_t images = 2 * geometry_.size[0] * geometry_.size[1] * sizeof(NumT);
++  return wgridrs::memory<NumT>(geometry_, options_).fixed + images;
++}
++
++template <typename NumT>
++size_t WgridrsGridder<NumT>::PerVisibilityMemoryUsage() const {
++  return wgridrs::memory<NumT>(geometry_, options_).per_visibility;
++}
++
++template <typename NumT>
++wgridrs::Plan<NumT> WgridrsGridder<NumT>::MakePlan(wgridrs::Baselines baselines) const {
++  baselines.flip[1] = true;
++  return wgridrs::plan<NumT>(baselines, geometry_, options_);
++}
++
++template <typename NumT>
++void WgridrsGridder<NumT>::InitializeInversion() {
++  image_.assign(geometry_.size[0] * geometry_.size[1], 0);
++}
++
++template <typename NumT>
++void WgridrsGridder<NumT>::AddVisibilities(const wgridrs::Baselines &baselines,
++                                           const std::complex<float> *visibilities) {
++  std::vector<NumT> image(image_.size());
++  wgridrs::grid(MakePlan(baselines), visibilities, image.data());
++  for (size_t i = 0; i != image.size(); ++i) image_[i] += image[i];
++}
++
++template <typename NumT>
++void WgridrsGridder<NumT>::AddCorrectedVisibilities(const wgridrs::Baselines &baselines,
++                                                    GainMode mode, size_t n_polarizations,
++                                                    const VisibilityCallbackData &data) {
++  VisibilityCallbackFunction *callback = SelectVisibilityCallback(mode, n_polarizations, data);
++  const auto read = [&](const wgridrs::Run &run, std::complex<NumT> *visibilities) {
++    for (size_t i = 0; i != run.count; ++i) visibilities[i] = callback(run.index + i, data);
++  };
++  std::vector<NumT> image(image_.size());
++  wgridrs::grid_from(MakePlan(baselines), read, image.data());
++  for (size_t i = 0; i != image.size(); ++i) image_[i] += image[i];
++}
++
++template <typename NumT>
++void WgridrsGridder<NumT>::AddInversionData(size_t n_rows, size_t n_channels, const double *uvws,
++                                            const double *frequencies,
++                                            const std::complex<float> *visibilities) {
++  AddVisibilities(RegularBaselines(n_rows, n_channels, uvws, frequencies), visibilities);
++}
++
++template <typename NumT>
++void WgridrsGridder<NumT>::AddIrregularInversionData(
++    std::span<const size_t> band_ids, std::span<const size_t> n_channels_per_band,
++    std::span<const double> frequencies, std::span<const double> uvws,
++    std::span<const std::complex<float>> visibilities) {
++  AddVisibilities({uvws, frequencies, band_ids, n_channels_per_band}, visibilities.data());
++}
++
++template <typename NumT>
++void WgridrsGridder<NumT>::AddInversionDataWithCorrectionCallback(GainMode mode,
++                                                                  size_t n_polarizations,
++                                                                  size_t n_rows, const double *uvws,
++                                                                  const double *frequencies,
++                                                                  VisibilityCallbackData &data) {
++  AddCorrectedVisibilities(RegularBaselines(n_rows, data.n_channels, uvws, frequencies), mode,
++                           n_polarizations, data);
++}
++
++template <typename NumT>
++void WgridrsGridder<NumT>::AddIrregularInversionDataWithCorrectionCallback(
++    GainMode mode, size_t n_polarizations, std::span<const size_t> data_desc_ids,
++    std::span<const size_t> n_channels_per_band, const RowLookup &row_lookup,
++    std::span<const double> frequencies, std::span<const double> uvws,
++    VisibilityCallbackData &data) {
++  data.data_desc_ids = data_desc_ids;
++  data.n_channels_per_band = n_channels_per_band;
++  data.row_lookup = &row_lookup;
++  AddCorrectedVisibilities({uvws, frequencies, data_desc_ids, n_channels_per_band}, mode,
++                           n_polarizations, data);
++}
++
++template <typename NumT>
++void WgridrsGridder<NumT>::FinalizeImage(double multiplication_factor) {
++  for (NumT &pixel : image_) pixel *= multiplication_factor;
++}
++
++template <typename NumT>
++template <typename Function>
++void WgridrsGridder<NumT>::ForEachPixel(Function function) const {
++  const auto [trimmed_width, trimmed_height] = geometry_.size;
++  const size_t left = (width_ - trimmed_width) / 2;
++  const size_t top = (height_ - trimmed_height) / 2;
++  for (size_t x = 0; x != trimmed_width; ++x) {
++    for (size_t y = 0; y != trimmed_height; ++y) {
++      function(x * trimmed_height + y, x + left + (y + top) * width_);
++    }
++  }
++}
++
++template <typename NumT>
++std::vector<float> WgridrsGridder<NumT>::RealImage() {
++  std::vector<float> image(width_ * height_, 0.0f);
++  ForEachPixel([&](size_t trimmed, size_t untrimmed) { image[untrimmed] = image_[trimmed]; });
++  return image;
++}
++
++template <typename NumT>
++void WgridrsGridder<NumT>::InitializePrediction(const float *image_data) {
++  image_.resize(geometry_.size[0] * geometry_.size[1]);
++  ForEachPixel([&](size_t trimmed, size_t untrimmed) { image_[trimmed] = image_data[untrimmed]; });
++}
++
++template <typename NumT>
++void WgridrsGridder<NumT>::PredictVisibilities(size_t n_rows, size_t n_channels, const double *uvws,
++                                               const double *frequencies,
++                                               std::complex<float> *visibilities) const {
++  wgridrs::degrid(MakePlan(RegularBaselines(n_rows, n_channels, uvws, frequencies)), image_.data(),
++                  visibilities);
++}
++
++template <typename NumT>
++void WgridrsGridder<NumT>::PredictIrregularVisibilities(
++    std::span<const size_t> band_ids, std::span<const size_t> n_channels_per_band,
++    std::span<const double> frequencies, std::span<const double> uvws,
++    std::span<std::complex<float>> visibilities) const {
++  wgridrs::degrid(MakePlan({uvws, frequencies, band_ids, n_channels_per_band}), image_.data(),
++                  visibilities.data());
++}
++
++template class WgridrsGridder<float>;
++template class WgridrsGridder<double>;
++
++}  // namespace wsclean
+diff --git a/wgridder/wgridrsgridder.h b/wgridder/wgridrsgridder.h
+new file mode 100644
+index 0000000..0ad50e1
+--- /dev/null
++++ b/wgridder/wgridrsgridder.h
+@@ -0,0 +1,85 @@
++#ifndef WSCLEAN_WGRIDDER_WGRIDRS_GRIDDER_H_
++#define WSCLEAN_WGRIDDER_WGRIDRS_GRIDDER_H_
++
++#include <complex>
++#include <cstddef>
++#include <span>
++#include <vector>
++
++#include <wgridrs.hpp>
++
++#include "wgridderbase.h"
++
++namespace wsclean {
++
++/**
++ * Does the same as @ref WGridder with the wgridrs library, on the CPU or a GPU.
++ *
++ * @tparam NumT Precision of the calculation, float or double.
++ */
++template <typename NumT>
++class WgridrsGridder final : public WGridderBase {
++ public:
++  /**
++   * @param epsilon The requested relative accuracy.
++   * @param gpu Index of the GPU to use, or -1 for the CPU.
++   */
++  WgridrsGridder(size_t width, size_t height, size_t trimmed_width, size_t trimmed_height,
++                 double pixel_size_x, double pixel_size_y, double l_shift, double m_shift,
++                 size_t n_threads, double epsilon, int gpu);
++
++  size_t ConstantMemoryUsage() const override;
++  size_t PerVisibilityMemoryUsage() const override;
++
++  void InitializeInversion() override;
++  void AddInversionData(size_t n_rows, size_t n_channels, const double *uvws,
++                        const double *frequencies,
++                        const std::complex<float> *visibilities) override;
++  void AddIrregularInversionData(std::span<const size_t> band_ids,
++                                 std::span<const size_t> n_channels_per_band,
++                                 std::span<const double> frequencies, std::span<const double> uvws,
++                                 std::span<const std::complex<float>> visibilities) override;
++  void AddInversionDataWithCorrectionCallback(GainMode mode, size_t n_polarizations, size_t n_rows,
++                                              const double *uvws, const double *frequencies,
++                                              VisibilityCallbackData &data) override;
++  void AddIrregularInversionDataWithCorrectionCallback(GainMode mode, size_t n_polarizations,
++                                                       std::span<const size_t> data_desc_ids,
++                                                       std::span<const size_t> n_channels_per_band,
++                                                       const RowLookup &row_lookup,
++                                                       std::span<const double> frequencies,
++                                                       std::span<const double> uvws,
++                                                       VisibilityCallbackData &data) override;
++  void FinalizeImage(double multiplication_factor) override;
++  std::vector<float> RealImage() override;
++
++  void InitializePrediction(const float *image_data) override;
++  void PredictVisibilities(size_t n_rows, size_t n_channels, const double *uvws,
++                           const double *frequencies,
++                           std::complex<float> *visibilities) const override;
++  void PredictIrregularVisibilities(std::span<const size_t> band_ids,
++                                    std::span<const size_t> n_channels_per_band,
++                                    std::span<const double> frequencies,
++                                    std::span<const double> uvws,
++                                    std::span<std::complex<float>> visibilities) const override;
++
++ private:
++  wgridrs::Plan<NumT> MakePlan(wgridrs::Baselines baselines) const;
++  void AddVisibilities(const wgridrs::Baselines &baselines,
++                       const std::complex<float> *visibilities);
++  void AddCorrectedVisibilities(const wgridrs::Baselines &baselines, GainMode mode,
++                                size_t n_polarizations, const VisibilityCallbackData &data);
++  /// Calls function(trimmed_index, untrimmed_index) for every trimmed pixel.
++  template <typename Function>
++  void ForEachPixel(Function function) const;
++
++  size_t width_;
++  size_t height_;
++  wgridrs::Image geometry_;
++  wgridrs::Options options_;
++  /// Trimmed image, with the y axis varying fastest.
++  std::vector<NumT> image_;
++};
++
++}  // namespace wsclean
++
++#endif  // WSCLEAN_WGRIDDER_WGRIDRS_GRIDDER_H_

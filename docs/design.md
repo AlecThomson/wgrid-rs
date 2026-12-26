@@ -112,9 +112,10 @@ gridding and degridding have nothing left to check. A GPU can still fail in the 
 example because other programs use its memory. This is an error too, so that callers can go on with
 the CPU. In Rust, arrays of the wrong length are mistakes in the calling code, and panic.
 
-**The interface covers what WSClean needs.** This was tested by replacing ducc in its gridder class,
-in regular, irregular and corrected gridding and in prediction. The results agree within the
-requested accuracy. It led to these choices:
+**The interface covers what WSClean needs.** [Patches](https://github.com/AlecThomson/wgrid-rs/tree/main/wsclean)
+add `wgridrs` next to ducc in WSClean. Images and predictions agree within the requested accuracy for
+regular and irregular data, facets, gain corrections and direction-dependent PSFs. It led to these
+choices:
 
 - A function that provides visibilities gets a run of channels of one row. Corrections depend on the
   row and the channel, and a flat index would have to be searched for every visibility.

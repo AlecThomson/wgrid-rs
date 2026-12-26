@@ -1,0 +1,616 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 03:51:35 +0000
+Subject: [PATCH 1/2] Separate the visibility corrections from DUCC
+
+Selecting the function that corrects a visibility did not depend on DUCC, but
+was part of its wrapper. Other gridders can now use it too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015Ph2dNBFPhvJMUmKcj3iBh
+---
+ CMakeLists.txt                     |   4 +-
+ wgridder/visibilitycallback.cpp    | 133 ++++++++++++++++++
+ wgridder/visibilitycallback.h      |  31 +++++
+ wgridder/wgridder.h                | 139 +------------------
+ wgridder/wgridder_implementation.h | 213 ++---------------------------
+ 5 files changed, 178 insertions(+), 342 deletions(-)
+ create mode 100644 wgridder/visibilitycallback.cpp
+ create mode 100644 wgridder/visibilitycallback.h
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5f53e67..d936204 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -291,6 +291,7 @@ add_library(
+   wgridder/wgriddingmsgridder.cpp
+   wgridder/wgridder_float.cpp
+   wgridder/wgridder_double.cpp
++  wgridder/visibilitycallback.cpp
+   main/commandline.cpp
+   main/imageweightinitializer.cpp
+   main/jobs/channelresetmodelcolumnsjob.cpp
+@@ -390,7 +391,8 @@ add_library(
+ set_source_files_properties(
+   wsclean/directmsgridder.cpp wsclean/wstackinggridder.cpp
+   wgridder/wgridder_float.cpp wgridder/wgridder_double.cpp
+-  gridding/msgriddermanager.cpp PROPERTIES COMPILE_FLAGS "-ffast-math")
++  wgridder/visibilitycallback.cpp gridding/msgriddermanager.cpp
++  PROPERTIES COMPILE_FLAGS "-ffast-math")
+ 
+ # GCC only vectorizes the conversion of uv coordinates to weight grid cells if
+ # floating point operations may not trap. Unlike -ffast-math, this does not
+diff --git a/wgridder/visibilitycallback.cpp b/wgridder/visibilitycallback.cpp
+new file mode 100644
+index 0000000..df93e64
+--- /dev/null
++++ b/wgridder/visibilitycallback.cpp
+@@ -0,0 +1,133 @@
++#include "visibilitycallback.h"
++
++#include <algorithm>
++#include <cassert>
++#include <vector>
++
++#include "../gridding/msgridder.h"
++
++namespace wsclean {
++namespace {
++
++/**
++ * Corrects and collapses one visibility, see @ref SelectVisibilityCallback().
++ *
++ * With irregular data (`IsIrregular`), such as multi-band data or frequency
++ * BDA, every row has its own data descriptor and thus its own band and number
++ * of channels. Row `r` then holds the visibilities with an
++ * index in [RowOffset(r), RowOffset(r + 1)), see @ref RowLookup.
++ */
++template <GainMode Mode, size_t NPolarizations, size_t NParms, bool ApplyBeam, bool ApplyForward,
++          bool HasH5Parm, bool RotateDdPsf, bool SmearPsf, bool IsIrregular>
++const std::complex<float> VisibilityCallback(size_t index, const VisibilityCallbackData &data) {
++  MsGridder *gridder = data.gridder;
++  const double *uvws = data.uvws;
++  // Calculate offsets
++  size_t row;
++  size_t channel;
++  if constexpr (IsIrregular) {
++    // This is done for every visibility. A binary search over the row
++    // offsets was measured to take a large part of the gridding time, which
++    // is why a lookup is used.
++    row = data.row_lookup->FindRow(index);
++    channel = index - data.row_lookup->RowOffset(row);
++  } else {
++    row = index / data.n_channels;
++    channel = index % data.n_channels;
++  }
++  const size_t data_desc_id = IsIrregular ? data.data_desc_ids[row] : data.data_desc_id;
++  const aocommon::BandData &selected_band =
++      IsIrregular ? (*data.bands)[data_desc_id] : data.selected_band;
++  const size_t n_channels = IsIrregular ? selected_band.ChannelCount() : data.n_channels;
++  std::complex<float> visibilities_temp[NPolarizations];
++  std::copy_n(&data.visibilities[index * NPolarizations], NPolarizations, visibilities_temp);
++
++  // Apply the rotation of a direction-dependent PSF and the smearing of a PSF.
++  // These depend on the direction of the facet, so they can not be applied to
++  // the shared buffer.
++  if constexpr (RotateDdPsf) {
++    double dl = gridder->LShift();
++    double dm = gridder->MShift();
++    gridder->RotateSingleVisibilityToPhaseCenter<NPolarizations>(
++        dl, dm, channel, selected_band, uvws + (row * 3), &visibilities_temp[0]);
++  }
++  if constexpr (SmearPsf) {
++    const float smearing_factor = gridder->GetVisibilityModifier().TimeFrequencySmearingFactor(
++        uvws + (row * 3), data.intervals[row], selected_band, channel);
++    for (std::complex<float> &visibility : visibilities_temp) visibility *= smearing_factor;
++  }
++
++  // Apply correction. A psf without corrections only uses this callback for its
++  // rotation and smearing, and then has no antennas or time offsets.
++  if constexpr (ApplyBeam || HasH5Parm) {
++    // Retrieve value for offsets
++    const std::pair<size_t, size_t> &antenna_pair = data.antennas[row];
++    const size_t &time_offset = data.time_offsets[row];
++    const aocommon::VectorMap<std::vector<aocommon::MC2x2F>> empty_beam_response;
++    const aocommon::VectorMap<std::vector<aocommon::MC2x2F>> &cached_beam_response =
++        ApplyBeam ? data.beam_response.GetCachedBeamResponseForRow(row) : empty_beam_response;
++    const std::complex<float> *parm_response =
++        IsIrregular ? data.band_parm_responses[data_desc_id] : data.parm_response;
++    gridder->FindAndApplySingleCorrection<Mode, NParms, ModifierBehaviour::kApply, ApplyBeam,
++                                          ApplyForward, HasH5Parm>(
++        parm_response, channel, n_channels, data_desc_id, data.n_antennas, visibilities_temp,
++        nullptr, antenna_pair.first, antenna_pair.second, time_offset, nullptr,
++        cached_beam_response);
++  }
++  if constexpr (NPolarizations > 1) {
++    internal::CollapseData<NPolarizations>(1, visibilities_temp, gridder->Polarization());
++  }
++  return visibilities_temp[0];
++}
++
++template <GainMode Mode, size_t NParms, bool... Flags>
++VisibilityCallbackFunction *Select() {
++  return &VisibilityCallback<Mode, GetNVisibilities(Mode), NParms, Flags...>;
++}
++
++// Turns the first flag into a template argument, until none are left.
++template <GainMode Mode, size_t NParms, bool... Flags, typename... Remaining>
++VisibilityCallbackFunction *Select(bool flag, Remaining... remaining) {
++  return flag ? Select<Mode, NParms, Flags..., true>(remaining...)
++              : Select<Mode, NParms, Flags..., false>(remaining...);
++}
++
++template <GainMode Mode>
++VisibilityCallbackFunction *SelectForMode(const VisibilityCallbackData &data) {
++  const MsGridder &gridder = *data.gridder;
++  const bool rotate_dd_psf = gridder.GetPsfMode() == PsfMode::kDirectionDependent;
++  const bool apply_forward = rotate_dd_psf;
++  const bool smear_psf = data.intervals != nullptr;
++  const bool is_irregular = !data.data_desc_ids.empty();
++  const auto select = [&]<size_t NParms>() {
++    return Select<Mode, NParms>(gridder.WillApplyBeam(), apply_forward,
++                                gridder.WillApplySolutions(), rotate_dd_psf, smear_psf,
++                                is_irregular);
++  };
++  return gridder.NumValuesPerSolution() == 2 ? select.template operator()<2>()
++                                             : select.template operator()<4>();
++}
++
++}  // namespace
++
++VisibilityCallbackFunction *SelectVisibilityCallback(GainMode mode,
++                                                     [[maybe_unused]] size_t n_polarizations,
++                                                     const VisibilityCallbackData &data) {
++  assert(n_polarizations == GetNVisibilities(mode));
++  switch (mode) {
++    case GainMode::kXX:
++      return SelectForMode<GainMode::kXX>(data);
++    case GainMode::kYY:
++      return SelectForMode<GainMode::kYY>(data);
++    case GainMode::k2VisDiagonal:
++      return SelectForMode<GainMode::k2VisDiagonal>(data);
++    case GainMode::kTrace:
++      return SelectForMode<GainMode::kTrace>(data);
++    case GainMode::kFull:
++      return SelectForMode<GainMode::kFull>(data);
++  }
++  assert(false);
++  return nullptr;
++}
++
++}  // namespace wsclean
+diff --git a/wgridder/visibilitycallback.h b/wgridder/visibilitycallback.h
+new file mode 100644
+index 0000000..42fe731
+--- /dev/null
++++ b/wgridder/visibilitycallback.h
+@@ -0,0 +1,31 @@
++#ifndef WSCLEAN_WGRIDDER_VISIBILITY_CALLBACK_H_
++#define WSCLEAN_WGRIDDER_VISIBILITY_CALLBACK_H_
++
++#include <complex>
++#include <cstddef>
++
++#include "wgridderbase.h"
++
++namespace wsclean {
++
++// A plain function pointer: a std::function costs an extra call per visibility.
++using VisibilityCallbackFunction = const std::complex<float>(size_t,
++                                                             const VisibilityCallbackData &);
++
++/**
++ * Returns the function that corrects and collapses the visibility with the
++ * given index, for the corrections that the gridder in @p data applies.
++ *
++ * It does not depend on the library that does the gridding. For DUCC, this
++ * avoids an instantiation of DUCC for every combination of corrections, which
++ * would lead to long compile times and large binaries. Calling a function for
++ * every visibility was measured to be about 5% faster than such instantiations.
++ *
++ * @param n_polarizations The number of polarizations per visibility.
++ */
++VisibilityCallbackFunction *SelectVisibilityCallback(GainMode mode, size_t n_polarizations,
++                                                     const VisibilityCallbackData &data);
++
++}  // namespace wsclean
++
++#endif  // WSCLEAN_WGRIDDER_VISIBILITY_CALLBACK_H_
+diff --git a/wgridder/wgridder.h b/wgridder/wgridder.h
+index a00a838..0ff7b98 100644
+--- a/wgridder/wgridder.h
++++ b/wgridder/wgridder.h
+@@ -3,13 +3,10 @@
+ 
+ #include <algorithm>
+ 
++#include "visibilitycallback.h"
+ #include "wgridderbase.h"
+ 
+ namespace wsclean {
+-// A plain function pointer: a std::function costs an extra call per visibility.
+-using VisibilityCallbackFunction = const std::complex<float>(size_t,
+-                                                             const VisibilityCallbackData &);
+-
+ /**
+  * VisibilityCallbackBuffer implements a virtual buffer replacement to the
+  * `cmav` that would ordinarily be used to pass visibility data into DUCC.
+@@ -57,92 +54,6 @@ class VisibilityCallbackBuffer : public TInfo {
+   VisibilityCallbackFunction *visibility_callback_;
+ };
+ 
+-namespace internal {
+-/**
+- * VisibilityCallback implements the logic required by @ref
+- * VisibilityCallbackBuffer::raw This is deliberately isolated into a standalone
+- * function that can be passed into @ref VisibilityCallbackBuffer as a
+- * function pointer in order to break coupling with DUCC.
+- * @ref VisibilityCallbackBuffer is passed into DUCC as a template paramater and
+- * therefore for each different instance/type of @ref VisibilityCallbackBuffer a
+- * new/different instantiation of DUCC is created. This leads to longer compile
+- * times and larger binaries, which is especially problematic for builds with
+- * debug symbols. By breaking the coupling we avoid these multiple
+- * instantiations. Removing this decoupling would theoretically remove some
+- * "function call" overhead which potentially might improve performance, however
+- * testing at the time of this writing code showed that doing so actually harmed
+- * performance and that the decoupled code outperformed the coupled code by
+- * about 5%
+- *
+- * With irregular data (`IsIrregular`), such as multi-band data or frequency
+- * BDA, every row has its own data descriptor and thus its own band and number
+- * of channels. Row `r` then holds the visibilities with an
+- * index in [RowOffset(r), RowOffset(r + 1)), see @ref RowLookup.
+- */
+-template <GainMode Mode, size_t NPolarizations, size_t NParms, bool ApplyBeam, bool ApplyForward,
+-          bool HasH5Parm, bool RotateDdPsf, bool SmearPsf, bool IsIrregular>
+-const std::complex<float> VisibilityCallback(size_t index, const VisibilityCallbackData &data) {
+-  MsGridder *gridder = data.gridder;
+-  const double *uvws = data.uvws;
+-  // Calculate offsets
+-  size_t row;
+-  size_t channel;
+-  if constexpr (IsIrregular) {
+-    // This is done for every visibility. A binary search over the row
+-    // offsets was measured to take a large part of the gridding time, which
+-    // is why a lookup is used.
+-    row = data.row_lookup->FindRow(index);
+-    channel = index - data.row_lookup->RowOffset(row);
+-  } else {
+-    row = index / data.n_channels;
+-    channel = index % data.n_channels;
+-  }
+-  const size_t data_desc_id = IsIrregular ? data.data_desc_ids[row] : data.data_desc_id;
+-  const aocommon::BandData &selected_band =
+-      IsIrregular ? (*data.bands)[data_desc_id] : data.selected_band;
+-  const size_t n_channels = IsIrregular ? selected_band.ChannelCount() : data.n_channels;
+-  std::complex<float> visibilities_temp[NPolarizations];
+-  std::copy_n(&data.visibilities[index * NPolarizations], NPolarizations, visibilities_temp);
+-
+-  // Apply the rotation of a direction-dependent PSF and the smearing of a PSF.
+-  // These depend on the direction of the facet, so they can not be applied to
+-  // the shared buffer.
+-  if constexpr (RotateDdPsf) {
+-    double dl = gridder->LShift();
+-    double dm = gridder->MShift();
+-    gridder->RotateSingleVisibilityToPhaseCenter<NPolarizations>(
+-        dl, dm, channel, selected_band, uvws + (row * 3), &visibilities_temp[0]);
+-  }
+-  if constexpr (SmearPsf) {
+-    const float smearing_factor = gridder->GetVisibilityModifier().TimeFrequencySmearingFactor(
+-        uvws + (row * 3), data.intervals[row], selected_band, channel);
+-    for (std::complex<float> &visibility : visibilities_temp) visibility *= smearing_factor;
+-  }
+-
+-  // Apply correction. A psf without corrections only uses this callback for its
+-  // rotation and smearing, and then has no antennas or time offsets.
+-  if constexpr (ApplyBeam || HasH5Parm) {
+-    // Retrieve value for offsets
+-    const std::pair<size_t, size_t> &antenna_pair = data.antennas[row];
+-    const size_t &time_offset = data.time_offsets[row];
+-    const aocommon::VectorMap<std::vector<aocommon::MC2x2F>> empty_beam_response;
+-    const aocommon::VectorMap<std::vector<aocommon::MC2x2F>> &cached_beam_response =
+-        ApplyBeam ? data.beam_response.GetCachedBeamResponseForRow(row) : empty_beam_response;
+-    const std::complex<float> *parm_response =
+-        IsIrregular ? data.band_parm_responses[data_desc_id] : data.parm_response;
+-    gridder->FindAndApplySingleCorrection<Mode, NParms, ModifierBehaviour::kApply, ApplyBeam,
+-                                          ApplyForward, HasH5Parm>(
+-        parm_response, channel, n_channels, data_desc_id, data.n_antennas, visibilities_temp,
+-        nullptr, antenna_pair.first, antenna_pair.second, time_offset, nullptr,
+-        cached_beam_response);
+-  }
+-  if constexpr (NPolarizations > 1) {
+-    internal::CollapseData<NPolarizations>(1, visibilities_temp, gridder->Polarization());
+-  }
+-  return visibilities_temp[0];
+-}
+-}  // namespace internal
+-
+ /* Memory usage of this gridder is:
+    between calls:
+      width*height*4  between calls (dirty image buffer)
+@@ -368,54 +279,6 @@ class WGridder final : public WGridderBase {
+         sigma_min, sigma_max, -l_shift_, -m_shift_, kAllowNShift);
+     for (size_t i = 0; i < trimmed_width_ * trimmed_height_; ++i) image_[i] += tdirty.raw(i);
+   }
+-
+-  // Each of the following versions of CreateAndAddInversionMs converts the
+-  // first parameter into a template argument and then passes the rest of the
+-  // parameters on to the next call.
+-  // We add multiple template parameters in a chain to avoid an exponential
+-  // explosion of boilerplate code.
+-  // Sorted and numbered in the order that they will be called.
+-  void CreateAndAddInversionMs(GainMode mode, size_t n_polarizations, size_t n_parms,
+-                               bool apply_beam, bool apply_forward, bool has_h5_parm, size_t n_rows,
+-                               const double *uvws, const ducc0::cmav<double, 1> &frequencies,
+-                               VisibilityCallbackData &data);
+-  template <GainMode Mode>
+-  void CreateAndAddInversionMs2(size_t n_polarizations, size_t n_parms, bool apply_beam,
+-                                bool apply_forward, bool has_h5_parm, size_t n_rows,
+-                                const double *uvws, const ducc0::cmav<double, 1> &frequencies,
+-                                VisibilityCallbackData &data);
+-  template <GainMode Mode, size_t NPolarizations>
+-  void CreateAndAddInversionMs3(size_t n_parms, bool apply_beam, bool apply_forward,
+-                                bool has_h5_parm, size_t n_rows, const double *uvws,
+-                                const ducc0::cmav<double, 1> &frequencies,
+-                                VisibilityCallbackData &data);
+-  template <GainMode Mode, size_t NPolarizations, size_t NParms>
+-  void CreateAndAddInversionMs4(bool apply_beam, bool apply_forward, bool has_h5_parm,
+-                                size_t n_rows, const double *uvws,
+-                                const ducc0::cmav<double, 1> &frequencies,
+-                                VisibilityCallbackData &data);
+-  template <GainMode Mode, size_t NPolarizations, size_t NParms, bool ApplyBeam>
+-  void CreateAndAddInversionMs5(bool apply_forward, bool has_h5_parm, size_t n_rows,
+-                                const double *uvws, const ducc0::cmav<double, 1> &frequencies,
+-                                VisibilityCallbackData &data);
+-  template <GainMode Mode, size_t NPolarizations, size_t NParms, bool ApplyBeam, bool ApplyForward>
+-  void CreateAndAddInversionMs6(bool has_h5_parm, size_t n_rows, const double *uvws,
+-                                const ducc0::cmav<double, 1> &frequencies,
+-                                VisibilityCallbackData &data);
+-  template <GainMode Mode, size_t NPolarizations, size_t NParms, bool ApplyBeam, bool ApplyForward,
+-            bool HasH5Parm>
+-  void CreateAndAddInversionMs7(size_t n_rows, const double *uvws,
+-                                const ducc0::cmav<double, 1> &frequencies,
+-                                VisibilityCallbackData &data);
+-  // Construct a VisibilityCallbackBuffer object using the remaining paramaters
+-  // and templatized based on all the paramaters that previous calls in the
+-  // template chain have parsed.
+-  // Call AddInversionMs with the constructed callback object.
+-  template <GainMode Mode, size_t NPolarizations, size_t NParms, bool ApplyBeam, bool ApplyForward,
+-            bool HasH5Parm, bool RotateDdPsf, bool SmearPsf>
+-  void CreateAndAddInversionMs8(size_t n_rows, const double *uvws,
+-                                const ducc0::cmav<double, 1> &frequencies,
+-                                VisibilityCallbackData &data);
+ };
+ 
+ // Prevent implicit instantiation of these templates as they are costly.
+diff --git a/wgridder/wgridder_implementation.h b/wgridder/wgridder_implementation.h
+index 72ec7ec..8046b65 100644
+--- a/wgridder/wgridder_implementation.h
++++ b/wgridder/wgridder_implementation.h
+@@ -112,18 +112,9 @@ void WGridder<NumT>::AddInversionDataWithCorrectionCallback(GainMode mode, size_
+   }
+   const auto wrapped_frequencies(ducc0::cmav<double, 1>(frequencies, {n_channels}));
+ 
+-  MsGridder *gridder = data.gridder;
+-  const size_t n_parms = gridder->NumValuesPerSolution();
+-
+-  // Construct a templated ms:
+-  //     VisibilityCallbackBuffer<mode, n_polarizations>
+-  // populated with visibilities and other data and call
+-  // CreateAndAddInversionMs(n_rows, uvws, frequencies2, ms) on it.
+-  const bool apply_beam = gridder->WillApplyBeam();
+-  const bool apply_forward = gridder->GetPsfMode() == PsfMode::kDirectionDependent;
+-  const bool has_h5_parm = gridder->WillApplySolutions();
+-  CreateAndAddInversionMs(mode, n_polarizations, n_parms, apply_beam, apply_forward, has_h5_parm,
+-                          n_rows, uvws, wrapped_frequencies, data);
++  const VisibilityCallbackBuffer<std::complex<float>> ms(
++      n_rows * n_channels, data, SelectVisibilityCallback(mode, n_polarizations, data));
++  AddInversionMs(n_rows, uvws, wrapped_frequencies, ms);
+ }
+ 
+ template <typename NumT>
+@@ -146,197 +137,13 @@ void WGridder<NumT>::AddIrregularInversionDataWithCorrectionCallback(
+   assert(frequencies.size() ==
+          std::accumulate(n_channels_per_band.begin(), n_channels_per_band.end(), size_t{0}));
+ 
+-  MsGridder *gridder = data.gridder;
+-  const size_t n_parms = gridder->NumValuesPerSolution();
+-
+-  const auto wrapped_frequencies(ducc0::cmav<double, 1>(frequencies.data(), {frequencies.size()}));
+-  const bool apply_beam = gridder->WillApplyBeam();
+-  const bool apply_forward = gridder->GetPsfMode() == PsfMode::kDirectionDependent;
+-  const bool has_h5_parm = gridder->WillApplySolutions();
+-  CreateAndAddInversionMs(mode, n_polarizations, n_parms, apply_beam, apply_forward, has_h5_parm,
+-                          n_rows, uvws.data(), wrapped_frequencies, data);
+-}
+-
+-template <typename NumT>
+-void WGridder<NumT>::CreateAndAddInversionMs(GainMode mode, size_t n_polarizations, size_t n_parms,
+-                                             bool apply_beam, bool apply_forward, bool has_h5_parm,
+-                                             size_t n_rows, const double *uvws,
+-                                             const ducc0::cmav<double, 1> &frequencies,
+-                                             VisibilityCallbackData &data) {
+-  switch (mode) {
+-    case GainMode::kXX: {
+-      CreateAndAddInversionMs2<GainMode::kXX>(n_polarizations, n_parms, apply_beam, apply_forward,
+-                                              has_h5_parm, n_rows, uvws, frequencies, data);
+-      break;
+-    }
+-    case GainMode::kYY: {
+-      CreateAndAddInversionMs2<GainMode::kYY>(n_polarizations, n_parms, apply_beam, apply_forward,
+-                                              has_h5_parm, n_rows, uvws, frequencies, data);
+-      break;
+-    }
+-    case GainMode::k2VisDiagonal: {
+-      CreateAndAddInversionMs2<GainMode::k2VisDiagonal>(n_polarizations, n_parms, apply_beam,
+-                                                        apply_forward, has_h5_parm, n_rows, uvws,
+-                                                        frequencies, data);
+-      break;
+-    }
+-    case GainMode::kTrace: {
+-      CreateAndAddInversionMs2<GainMode::kTrace>(n_polarizations, n_parms, apply_beam,
+-                                                 apply_forward, has_h5_parm, n_rows, uvws,
+-                                                 frequencies, data);
+-      break;
+-    }
+-    case GainMode::kFull: {
+-      CreateAndAddInversionMs2<GainMode::kFull>(n_polarizations, n_parms, apply_beam, apply_forward,
+-                                                has_h5_parm, n_rows, uvws, frequencies, data);
+-      break;
+-    }
+-  }
+-}
+-
+-template <typename NumT>
+-template <GainMode Mode>
+-void WGridder<NumT>::CreateAndAddInversionMs2(size_t n_polarizations, size_t n_parms,
+-                                              bool apply_beam, bool apply_forward, bool has_h5_parm,
+-                                              size_t n_rows, const double *uvws,
+-                                              const ducc0::cmav<double, 1> &frequencies,
+-                                              VisibilityCallbackData &data) {
+-  switch (n_polarizations) {
+-    case 1: {
+-      if constexpr (GetNVisibilities(Mode) == 1) {
+-        CreateAndAddInversionMs3<Mode, 1>(n_parms, apply_beam, apply_forward, has_h5_parm, n_rows,
+-                                          uvws, frequencies, data);
+-      }
+-      break;
+-    }
+-    case 2: {
+-      if constexpr (GetNVisibilities(Mode) == 2) {
+-        CreateAndAddInversionMs3<Mode, 2>(n_parms, apply_beam, apply_forward, has_h5_parm, n_rows,
+-                                          uvws, frequencies, data);
+-      }
+-      break;
+-    }
+-    case 4: {
+-      if constexpr (GetNVisibilities(Mode) == 4) {
+-        CreateAndAddInversionMs3<Mode, 4>(n_parms, apply_beam, apply_forward, has_h5_parm, n_rows,
+-                                          uvws, frequencies, data);
+-      }
+-      break;
+-    }
+-    default:
+-      assert(false);
+-  }
+-}
+-
+-template <typename NumT>
+-template <GainMode Mode, size_t NPolarizations>
+-void WGridder<NumT>::CreateAndAddInversionMs3(size_t n_parms, bool apply_beam, bool apply_forward,
+-                                              bool has_h5_parm, size_t n_rows, const double *uvws,
+-                                              const ducc0::cmav<double, 1> &frequencies,
+-                                              VisibilityCallbackData &data) {
+-  if (n_parms == 2) {
+-    CreateAndAddInversionMs4<Mode, NPolarizations, 2>(apply_beam, apply_forward, has_h5_parm,
+-                                                      n_rows, uvws, frequencies, data);
+-  } else {
+-    CreateAndAddInversionMs4<Mode, NPolarizations, 4>(apply_beam, apply_forward, has_h5_parm,
+-                                                      n_rows, uvws, frequencies, data);
+-  }
+-}
+-
+-template <typename NumT>
+-template <GainMode Mode, size_t NPolarizations, size_t NParms>
+-void WGridder<NumT>::CreateAndAddInversionMs4(bool apply_beam, bool apply_forward, bool has_h5_parm,
+-                                              size_t n_rows, const double *uvws,
+-                                              const ducc0::cmav<double, 1> &frequencies,
+-                                              VisibilityCallbackData &data) {
+-  if (apply_beam) {
+-    CreateAndAddInversionMs5<Mode, NPolarizations, NParms, true>(apply_forward, has_h5_parm, n_rows,
+-                                                                 uvws, frequencies, data);
+-  } else {
+-    CreateAndAddInversionMs5<Mode, NPolarizations, NParms, false>(apply_forward, has_h5_parm,
+-                                                                  n_rows, uvws, frequencies, data);
+-  }
+-}
+-
+-template <typename NumT>
+-template <GainMode Mode, size_t NPolarizations, size_t NParms, bool ApplyBeam>
+-void WGridder<NumT>::CreateAndAddInversionMs5(bool apply_forward, bool has_h5_parm, size_t n_rows,
+-                                              const double *uvws,
+-                                              const ducc0::cmav<double, 1> &frequencies,
+-                                              VisibilityCallbackData &data) {
+-  if (apply_forward) {
+-    CreateAndAddInversionMs6<Mode, NPolarizations, NParms, ApplyBeam, true>(
+-        has_h5_parm, n_rows, uvws, frequencies, data);
+-  } else {
+-    CreateAndAddInversionMs6<Mode, NPolarizations, NParms, ApplyBeam, false>(
+-        has_h5_parm, n_rows, uvws, frequencies, data);
+-  }
+-}
+-
+-template <typename NumT>
+-template <GainMode Mode, size_t NPolarizations, size_t NParms, bool ApplyBeam, bool ApplyForward>
+-void WGridder<NumT>::CreateAndAddInversionMs6(bool has_h5_parm, size_t n_rows, const double *uvws,
+-                                              const ducc0::cmav<double, 1> &frequencies,
+-                                              VisibilityCallbackData &data) {
+-  if (has_h5_parm) {
+-    CreateAndAddInversionMs7<Mode, NPolarizations, NParms, ApplyBeam, ApplyForward, true>(
+-        n_rows, uvws, frequencies, data);
+-  } else {
+-    CreateAndAddInversionMs7<Mode, NPolarizations, NParms, ApplyBeam, ApplyForward, false>(
+-        n_rows, uvws, frequencies, data);
+-  }
+-}
+-
+-template <typename NumT>
+-template <GainMode Mode, size_t NPolarizations, size_t NParms, bool ApplyBeam, bool ApplyForward,
+-          bool HasH5Parm>
+-void WGridder<NumT>::CreateAndAddInversionMs7(size_t n_rows, const double *uvws,
+-                                              const ducc0::cmav<double, 1> &frequencies,
+-                                              VisibilityCallbackData &data) {
+-  // The integration times are only given when the psf is smeared.
+-  const bool rotate_dd_psf = data.gridder->GetPsfMode() == PsfMode::kDirectionDependent;
+-  const bool smear_psf = data.intervals != nullptr;
+-  if (rotate_dd_psf && smear_psf) {
+-    CreateAndAddInversionMs8<Mode, NPolarizations, NParms, ApplyBeam, ApplyForward, HasH5Parm, true,
+-                             true>(n_rows, uvws, frequencies, data);
+-  } else if (rotate_dd_psf) {
+-    CreateAndAddInversionMs8<Mode, NPolarizations, NParms, ApplyBeam, ApplyForward, HasH5Parm, true,
+-                             false>(n_rows, uvws, frequencies, data);
+-  } else if (smear_psf) {
+-    CreateAndAddInversionMs8<Mode, NPolarizations, NParms, ApplyBeam, ApplyForward, HasH5Parm,
+-                             false, true>(n_rows, uvws, frequencies, data);
+-  } else {
+-    CreateAndAddInversionMs8<Mode, NPolarizations, NParms, ApplyBeam, ApplyForward, HasH5Parm,
+-                             false, false>(n_rows, uvws, frequencies, data);
+-  }
+-}
+-
+-template <typename NumT>
+-template <GainMode Mode, size_t NPolarizations, size_t NParms, bool ApplyBeam, bool ApplyForward,
+-          bool HasH5Parm, bool RotateDdPsf, bool SmearPsf>
+-void WGridder<NumT>::CreateAndAddInversionMs8(size_t n_rows, const double *uvws,
+-                                              const ducc0::cmav<double, 1> &frequencies,
+-                                              VisibilityCallbackData &data) {
+-  if (data.data_desc_ids.empty()) {
+-    VisibilityCallbackFunction *visibility_callback =
+-        &internal::VisibilityCallback<Mode, NPolarizations, NParms, ApplyBeam, ApplyForward,
+-                                      HasH5Parm, RotateDdPsf, SmearPsf, false>;
+-    const VisibilityCallbackBuffer<std::complex<float>> ms(n_rows * data.n_channels, data,
+-                                                           visibility_callback);
+-    AddInversionMs(n_rows, uvws, frequencies, ms);
+-  } else {
+-    // With irregular data, each row has its own data descriptor and thus its own
+-    // number of channels.
+-    VisibilityCallbackFunction *visibility_callback =
+-        &internal::VisibilityCallback<Mode, NPolarizations, NParms, ApplyBeam, ApplyForward,
+-                                      HasH5Parm, RotateDdPsf, SmearPsf, true>;
+-    const VisibilityCallbackBuffer<std::complex<float>> ms(data.row_lookup->NVisibilities(), data,
+-                                                           visibility_callback);
+-    const ducc0::cmav<size_t, 1> freqlist_id(data.data_desc_ids.data(), {n_rows});
+-    const ducc0::cmav<size_t, 1> freqlist_nfreqs(data.n_channels_per_band.data(),
+-                                                 {data.n_channels_per_band.size()});
+-    AddInversionMs(n_rows, uvws, frequencies, ms, freqlist_id, freqlist_nfreqs);
+-  }
++  const ducc0::cmav<double, 1> freqlist_freqs(frequencies.data(), {frequencies.size()});
++  const ducc0::cmav<size_t, 1> freqlist_id(data_desc_ids.data(), {n_rows});
++  const ducc0::cmav<size_t, 1> freqlist_nfreqs(n_channels_per_band.data(),
++                                               {n_channels_per_band.size()});
++  const VisibilityCallbackBuffer<std::complex<float>> ms(
++      row_lookup.NVisibilities(), data, SelectVisibilityCallback(mode, n_polarizations, data));
++  AddInversionMs(n_rows, uvws.data(), freqlist_freqs, ms, freqlist_id, freqlist_nfreqs);
+ }
+ 
+ template <typename NumT>
