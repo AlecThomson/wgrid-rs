@@ -188,6 +188,11 @@ jobs:
           name: python-source
           path: dist
           if-no-files-found: error
+      # `cargo add` does not use the versions in Cargo.lock.
+      - name: Check the crates with the newest dependencies
+        run: |
+          cargo update
+          cargo check --package wgridrs --features cuda,hip
 
   container:
     needs: [wheels, library]

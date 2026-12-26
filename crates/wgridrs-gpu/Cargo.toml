@@ -13,6 +13,8 @@ categories.workspace = true
 [dependencies]
 bytemuck.workspace = true
 cubecl.workspace = true
+# Only limits the version. CubeCL 0.11.4 does not compile with 231.0.6.
+llvm-sys = { version = ">=231.0.1, <231.0.6", optional = true }
 num-complex = { workspace = true, features = ["bytemuck"] }
 
 [dev-dependencies]
@@ -20,8 +22,8 @@ rustfft.workspace = true
 
 [features]
 # At least one of these is needed to find a device.
-cuda = ["cubecl/cuda"]
-hip = ["cubecl/hip"]
+cuda = ["cubecl/cuda", "dep:llvm-sys"]
+hip = ["cubecl/hip", "dep:llvm-sys"]
 metal = ["cubecl/metal"]
 vulkan = ["cubecl/vulkan"]
 
