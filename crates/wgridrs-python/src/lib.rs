@@ -301,5 +301,5 @@ mod _core {
     #[pymodule_export]
     use super::{Plan, degrid, grid, memory, plan};
     #[pymodule_export]
-    use wgridrs::VERSION;
+    const VERSION: &str = wgridrs::VERSION;
 }

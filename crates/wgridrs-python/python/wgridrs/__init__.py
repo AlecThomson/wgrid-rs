@@ -10,7 +10,19 @@ release add the commit, as in ``0.0.0+gabc1234``, and ``.dirty`` if there were u
 `wgridrs.ducc` has the interface of ``ducc0.wgridder``.
 """
 
-from wgridrs._core import VERSION as __version__
+from wgridrs import _core
 from wgridrs._plan import Baselines, Image, Memory, Plan, degrid, grid, memory, plan
 
-__all__ = ["Baselines", "Image", "Memory", "Plan", "__version__", "degrid", "grid", "memory", "plan"]
+__all__ = [
+    "Baselines",
+    "Image",
+    "Memory",
+    "Plan",
+    "__version__",
+    "degrid",
+    "grid",
+    "memory",
+    "plan",
+]
+
+__version__ = _core.VERSION
