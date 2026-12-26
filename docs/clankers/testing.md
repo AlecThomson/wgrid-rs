@@ -17,7 +17,9 @@ use a GPU if `TEST_GPU` is set.
 ## Comparing with ducc
 
 ducc is much slower if it is not compiled for the host CPU, or if `OMP_NUM_THREADS` is 1, which clusters
-often set. Give it all cores of a node that nobody else uses.
+often set. Give it all cores of a node that nobody else uses, and interleave the memory with `numactl` if
+the node has several NUMA nodes. The published comparison with the H100 did not do this, so it may
+favour the GPU.
 
 ## Releases
 

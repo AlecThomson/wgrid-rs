@@ -33,3 +33,4 @@ Both on the same CPU, with images of 1024² to 4096²:
 |---|---|
 | Intel Xeon, 4 cores | 1.3–2.7 |
 | Apple laptop, 12 threads | 0.8–1.9 |
+| 2 × AMD EPYC 7543, 64 cores, with [memory interleaved](conventions.md#threads) | 0.8–2.3 |
