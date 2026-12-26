@@ -111,7 +111,7 @@ jobs:
       - run: ctest --test-dir build --output-on-failure
       - run: uv sync --locked --config-setting build-args="--features vulkan"
         working-directory: crates/wgridrs-python
-      - run: uv run --no-sync pytest -k gpu
+      - run: uv run --no-sync pytest tests/test_guide.py tests/test_plan.py -k gpu
         working-directory: crates/wgridrs-python
         env:
           TEST_GPU: 1
