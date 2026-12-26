@@ -7,7 +7,7 @@ export MAMBA_ROOT_PREFIX=$PWD/conda OPENBLAS_NUM_THREADS=1
 threads=${SLURM_CPUS_PER_TASK:-$(nproc)}
 
 bin/micromamba run -n wsclean cmake --build build --target wsclean -j "$threads" > build.log 2>&1 ||
-    { grep -A5 error build.log; exit 1; }
+    { tail -n 20 build.log; exit 1; }
 bin/micromamba run -n wsclean build/wsclean -version | grep wgridrs
 rm -rf run
 mkdir -p run
