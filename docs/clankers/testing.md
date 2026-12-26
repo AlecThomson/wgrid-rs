@@ -8,6 +8,7 @@ only builds. These were tested by hand:
 | | NVIDIA H100 | AMD MI300X |
 |---|---|---|
 | Tests of the gridder | Passed | Passed, before visibilities were prepared in memory that the GPU can read and before errors were returned |
+| Images of up to 30 000² pixels | Passed | Not tested |
 | Python wheel | Passed | Not tested |
 | C library | Passed, in WSClean | Not tested |
 
@@ -33,4 +34,7 @@ the node has several NUMA nodes. On the machine with the H100, ducc then took up
 - CD has no cache on purpose, so that no earlier run can affect what is published.
 - If GitHub has no macOS machine, it cancels the job after about 15 minutes. Rerun only the failed jobs,
   which keeps the finished builds. Do not do this blindly if something has been published already.
+- `cargo add` ignores `Cargo.lock`. In `0.1.0`, `cuda` and `hip` did not compile in new projects, because of
+  a newer `llvm-sys` than ours. CD now checks the crates with the newest dependencies. After a release, still
+  install every package from scratch.
 - The crates were first published by hand, which crates.io requires. CD publishes later versions.

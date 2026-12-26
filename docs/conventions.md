@@ -77,7 +77,8 @@ over all major cycles of a deconvolution.
 By default, everything runs on the CPU. A GPU can be used instead, to the same accuracy. Choose it in
 the options, by its index among those that are found.
 
-The library has to be built for the kind of GPU. The page of each language describes how to name it:
+The packages for Python and C support the usual GPUs of each system. If you build the library, name the
+kind of GPU, as the page of each language describes:
 
 | Name | GPUs | To build | To run |
 |---|---|---|---|
@@ -93,6 +94,9 @@ precision, or is too small for the grid. If it fails later, for example because 
 
 A grid on a GPU can have about 46 000² cells at most. In single precision and at the default accuracy, this
 limits images to about 30 000² pixels. There is no such limit on the CPU.
+
+The tests have passed on an NVIDIA H100, an AMD MI300X and Apple GPUs. The packages have not been tried
+on an AMD GPU yet.
 
 ## Threads
 

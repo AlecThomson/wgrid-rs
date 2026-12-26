@@ -5,19 +5,15 @@ are in a crate of their own, which does, and which is only used if you ask for i
 
 ## Add it to a project
 
-Until the first release, `Cargo.toml` has to refer to the repository:
-
-```toml
-[dependencies]
-wgridrs = { git = "https://github.com/AlecThomson/wgrid-rs" }
+```bash
+cargo add wgridrs
 ```
 
 This runs on the CPU. To support GPUs as well, add the feature for [their kind](conventions.md#gpus),
 here for NVIDIA:
 
-```toml
-[dependencies]
-wgridrs = { git = "https://github.com/AlecThomson/wgrid-rs", features = ["cuda"] }
+```bash
+cargo add wgridrs --features cuda
 ```
 
 Visibilities are of the type `Complex` from `num-complex`, so most projects also need that crate.
@@ -125,4 +121,4 @@ To read the documentation of the crate, run this in your project:
 cargo doc --open --package wgridrs
 ```
 
-It will be on [docs.rs](https://docs.rs) after the first release.
+It is also on [docs.rs](https://docs.rs/wgridrs).

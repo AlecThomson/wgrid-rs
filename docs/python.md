@@ -2,33 +2,29 @@
 
 The package is called `wgridrs`. It needs Python 3.12.
 
-## Add it to a project
-
-There are no packages to download before the first release, so installing it needs
-[Rust](https://rustup.rs). With [uv](https://docs.astral.sh/uv/):
-
-```bash
-uv add "wgridrs @ git+https://github.com/AlecThomson/wgrid-rs#subdirectory=crates/wgridrs-python"
-```
+## Install it
 
 With pip:
 
 ```bash
-pip install "wgridrs @ git+https://github.com/AlecThomson/wgrid-rs#subdirectory=crates/wgridrs-python"
+pip install wgridrs
 ```
 
-This runs on the CPU. To support GPUs as well, name [their kind](conventions.md#gpus), here NVIDIA.
-With uv, add this to `pyproject.toml` before you add the package:
-
-```toml
-[tool.uv.config-settings-package]
-wgridrs = { build-args = "--features cuda" }
-```
-
-With pip:
+Or add it to a project with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-pip install --config-settings build-args="--features cuda" "wgridrs @ git+https://github.com/AlecThomson/wgrid-rs#subdirectory=crates/wgridrs-python"
+uv add wgridrs
+```
+
+The packages support [GPUs](conventions.md#gpus) from NVIDIA and AMD on Linux, on Arm only from NVIDIA,
+and from Apple on macOS. On Linux with a glibc older than 2.34, such as RHEL 8, pip installs a package
+that only uses the CPU. To use GPUs there, run the [container](containers.md).
+
+On other systems, or for other GPUs, pip builds the package, which needs [Rust](https://rustup.rs). This
+command builds it for Vulkan:
+
+```bash
+pip install --no-binary wgridrs --config-settings build-args="--features vulkan" wgridrs
 ```
 
 ## Example
