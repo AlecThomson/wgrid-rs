@@ -100,9 +100,8 @@ def vis2dirty(
 
     """
     size = _image_size(npix_x, npix_y, dirty)
-    return grid(
-        _plan(Baselines(uvw, freq, flip=_flip(options)), size, vis.dtype, options), vis, dirty
-    )
+    baselines = Baselines(uvw, freq, flip=_flip(options))
+    return grid(_plan(baselines, size, vis.dtype, _without_zeros(options, vis)), vis, dirty)
 
 
 def dirty2vis(
@@ -172,7 +171,7 @@ def vis2dirty_bda(
     bands = _bands(freqlist_nfreqs, freqlist_freqs)
     baselines = Baselines(uvw, bands, freqlist_id, flip=_flip(options))
     size = _image_size(npix_x, npix_y, dirty)
-    return grid(_plan(baselines, size, vis.dtype, options), vis, dirty)
+    return grid(_plan(baselines, size, vis.dtype, _without_zeros(options, vis)), vis, dirty)
 
 
 def dirty2vis_bda(
@@ -305,6 +304,13 @@ def _plan(
         dtype=precision,
         threads=options.get("nthreads", 1),
     )
+
+
+def _without_zeros(options: Options, vis: NDArray[np.complexfloating]) -> Options:
+    # As in ducc. Flagged visibilities are often zero, and may need many more w-planes than others.
+    mask = options.get("mask")
+    used = vis != 0
+    return {**options, "mask": used if mask is None else used & (mask != 0)}
 
 
 def _flip(options: Options) -> tuple[bool, bool, bool]:
