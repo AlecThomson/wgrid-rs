@@ -15,17 +15,21 @@ To do: w-towers and A-terms.
 
 ## Performance
 
-Run time of [ducc](https://gitlab.mpcdf.mpg.de/mtr/ducc) divided by that of `wgridrs`, with the w-term. Above
-1, `wgridrs` is faster.
+Run time of [ducc](https://gitlab.mpcdf.mpg.de/mtr/ducc) divided by that of `wgridrs`. Above 1, `wgridrs`
+is faster. This is for single precision, an error of 10⁻⁴, the w-term, and 1 to 16.5 million visibilities.
 
-`wgridrs` on an NVIDIA H100, ducc on 72 CPU cores, single precision, error 10⁻⁴, 1 to 16.5
-million visibilities:
+On a GPU, compared with ducc on the CPU of the same machine:
 
-| Image | Gridding | Degridding |
+| Image | NVIDIA H100, 72 CPU cores | Apple laptop, 12 CPU threads |
 |---|---|---|
-| 1024² | 2.8–4.5 | 1.7–2.2 |
-| 2048² | 3.9–6.3 | 2.6–3.0 |
-| 4096² | 9.0–11.4 | 6.0–6.7 |
-| 8192² | 10.8–17.1 | 9.4–10.0 |
+| 1024² | 1.7–4.5 | 0.9–2.1 |
+| 2048² | 2.6–6.3 | 1.2–1.8 |
+| 4096² | 6.0–11.4 | 1.5–2.1 |
+| 8192² | 9.4–17.1 | |
 
-Both on a CPU with four threads: 1.3–2.3.
+Both on the same CPU, with images of 1024² to 4096²:
+
+| CPU | |
+|---|---|
+| Intel Xeon, 4 cores | 1.3–2.7 |
+| Apple laptop, 12 threads | 0.8–1.9 |

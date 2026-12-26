@@ -20,7 +20,8 @@ loop over w-planes: gridding, FFT and w-screen.
 
 - Phases 0 to 3 are done.
 - Phase 4 works, but has not run on a real GPU yet. See [WSClean](wsclean.md).
-- Phase 5: the packages are built and tested by CD. The backend is not chosen automatically.
+- Phase 5: `0.1.0-rc.1` is on PyPI, crates.io, GitHub and ghcr.io. The backend is not chosen
+  automatically.
 
 ## Phases
 
@@ -48,14 +49,20 @@ Before the first release:
 - Build packages that support GPUs, and test them on NVIDIA and AMD: Python wheels, the C library with
   its headers, and containers. They cover NVIDIA and AMD on Linux for x86, NVIDIA on Linux for Arm, as
   ROCm does not support Arm, and Apple GPUs on macOS for Arm.
-- Publish the crates `wgridrs` and `wgridrs-gpu` by hand once, which crates.io requires. CD publishes
-  later versions.
 
-The CPU backend takes 0.44–0.79 × the time of ducc in the benchmarks, with four threads and the
-w-term.
+The [comparison with ducc](../features.md#performance) shows that small images miss the target of 3 on an
+NVIDIA H100. This is accepted for the first release, as they take less than 0.1 s. Its numbers are
+rough. ducc runs with the best of several numbers of threads, and `wgridrs` with all of them, which may
+explain why it gains less on a laptop.
 
-The [comparison on a GPU](../features.md#performance) used an NVIDIA H100 and a node with 72 cores. Small
-images miss the target of 3, which is accepted for the first release, as they take less than 0.1 s.
+On the H100, gridding gained more than degridding:
+
+| Image | Gridding | Degridding |
+|---|---|---|
+| 1024² | 2.8–4.5 | 1.7–2.2 |
+| 2048² | 3.9–6.3 | 2.6–3.0 |
+| 4096² | 9.0–11.4 | 6.0–6.7 |
+| 8192² | 10.8–17.1 | 9.4–10.0 |
 
 After the first release:
 
