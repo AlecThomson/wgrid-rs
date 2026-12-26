@@ -26,7 +26,9 @@ tar -xf wgridrs-linux-x86_64.tar.gz
 git clone -q https://gitlab.com/aroffringa/wsclean.git wsclean
 git -C wsclean -c advice.detachedHead=false checkout -q 860601a
 git -C wsclean apply "$source_directory"/*.patch
-cmake -S wsclean -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+# CMAKE_ARGS is from conda, and has the paths of its binutils.
+# shellcheck disable=SC2086
+cmake -S wsclean -B build -G Ninja $CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release \
     -DENABLE_WGRIDRS=ON \
     -DCMAKE_PREFIX_PATH="$PWD/conda/envs/wsclean;$PWD/wgridrs-linux-x86_64" > cmake.log
 
