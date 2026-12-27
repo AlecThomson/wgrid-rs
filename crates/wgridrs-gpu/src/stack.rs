@@ -6,7 +6,7 @@ use num_complex::Complex;
 
 use crate::device::{Device, Download, Error, Real, UNITS, group, to_u32, workgroups};
 use crate::fft::Fft;
-use crate::sampling::{Coefficients, Samples};
+use crate::sampling::Samples;
 use crate::sky::SkyBuffers;
 
 /// Direction of a transform.
@@ -83,11 +83,10 @@ impl Batch {
 /// A grid and an image on the device.
 #[derive(Debug)]
 pub struct Stack {
-    device: Device,
-    shape: Shape,
-    coefficients: Coefficients,
+    pub(crate) device: Device,
+    pub(crate) shape: Shape,
     fft: Fft,
-    grid: Handle,
+    pub(crate) grid: Handle,
     scratch: Handle,
     image: Handle,
     /// Phase of the first plane in turns, and the step from one plane to the next.
@@ -95,7 +94,8 @@ pub struct Stack {
 }
 
 impl Stack {
-    /// Checks that a device can hold a stack.
+    /// Checks that a device can hold a stack. `shared` is the memory in bytes that the workgroups
+    /// need to put visibilities on the grid, and `other` what is on the device besides the stack.
     ///
     /// # Errors
     ///
@@ -104,33 +104,30 @@ impl Stack {
         device: &Device,
         cells: [usize; 2],
         pixels: [usize; 2],
-        support: usize,
+        shared: usize,
+        other: usize,
     ) -> Result<(), Error> {
         let grid = 2 * cells[0] * cells[1] * size_of::<T>();
         let image = pixels[0] * pixels[1] * size_of::<T>();
         device.check::<T>(
             grid,
             // The w-screen takes up as much as two images.
-            2 * grid + 3 * image,
-            Coefficients::shared_memory::<T>(support),
+            2 * grid + 3 * image + other,
+            shared,
         )
     }
 
-    /// Allocates a stack.
-    ///
-    /// `polynomials` holds the coefficients of the kernel in each cell under it, by descending
-    /// order. The image is zero if absent.
+    /// Allocates a stack. The image is zero if absent.
     ///
     /// # Panics
     ///
-    /// Panics if the arrays do not match the shape, or if a dimension of the grid does not come from
+    /// Panics if the image does not match the shape, or if a dimension of the grid does not come from
     /// [`crate::size_at_least`].
     #[must_use]
     pub fn new<T: Real>(
         device: &Device,
         shape: &Shape,
         direction: Direction,
-        polynomials: &[Vec<T>],
         image: Option<Vec<T>>,
     ) -> Self {
         let pixels = shape.pixels();
@@ -151,7 +148,6 @@ impl Stack {
         let stack = Self {
             device: device.clone(),
             shape: *shape,
-            coefficients: Coefficients::new(device, polynomials, shape.screened),
             fft: Fft::new::<T>(device, shape, direction),
             grid,
             scratch,
@@ -222,18 +218,6 @@ impl Stack {
             positions: samples.positions.send(&self.device),
             values,
         }
-    }
-
-    /// Adds visibilities to the grid. `depth` counts the planes from the first of the batch.
-    pub fn grid<T: Real>(&self, batch: &Batch, depth: usize) {
-        self.coefficients
-            .grid::<T>(&self.device, &self.shape, batch, depth, &self.grid);
-    }
-
-    /// Adds what the visibilities read from the grid to their values.
-    pub fn degrid<T: Real>(&self, batch: &Batch, depth: usize) {
-        self.coefficients
-            .degrid::<T>(&self.device, &self.shape, batch, depth, &self.grid);
     }
 
     /// Transforms between the grid and the image, in the direction of the stack.
@@ -338,7 +322,7 @@ mod tests {
     use rustfft::FftPlanner;
 
     use super::{Direction, Screen, Shape, Stack, Window, clear};
-    use crate::{Chunk, Device, Error, Real, Samples};
+    use crate::{Chunk, Convolution, Device, Error, Real, Samples};
 
     const SHAPE: Shape = Shape {
         cells: [154, 104],
@@ -424,7 +408,6 @@ mod tests {
                 start: start.iter().map(|x| T::turns(x + 0.5)).collect(),
                 step: step.iter().map(|&x| T::turns(x)).collect(),
             });
-            let polynomials = vec![vec![T::narrow(1.0); 8]; 4];
 
             let mut expected = vec![Complex::ZERO; shape.cells[0] * shape.cells[1]];
             let values = numbers(2 * expected.len(), 0.1);
@@ -435,8 +418,7 @@ mod tests {
             let grid: Vec<Complex<T>> = (expected.iter())
                 .map(|z| Complex::new(T::narrow(z.re), T::narrow(z.im)))
                 .collect();
-            let mut stack =
-                Stack::new::<T>(&device, &shape, Direction::ToImage, &polynomials, None);
+            let mut stack = Stack::new::<T>(&device, &shape, Direction::ToImage, None);
             if let Some(screen) = screen.clone() {
                 stack.set_screen::<T>(screen);
             }
@@ -464,13 +446,8 @@ mod tests {
             }
 
             let image: Vec<T> = numbers(pixels, 0.2).into_iter().map(T::narrow).collect();
-            let mut stack = Stack::new::<T>(
-                &device,
-                &shape,
-                Direction::ToGrid,
-                &polynomials,
-                Some(image.clone()),
-            );
+            let mut stack =
+                Stack::new::<T>(&device, &shape, Direction::ToGrid, Some(image.clone()));
             if let Some(screen) = screen {
                 stack.set_screen::<T>(screen);
             }
@@ -511,10 +488,10 @@ mod tests {
         let (cells, pixels) = ([64; 2], [1 << 20; 2]);
         let bytes = 4 * (2 * 2 * 64 * 64 + 3 * (1 << 40));
         assert_eq!(
-            Stack::check::<f32>(&device, cells, pixels, 4),
+            Stack::check::<f32>(&device, cells, pixels, 0, 0),
             Err(Error::Memory(bytes))
         );
-        assert_eq!(Stack::check::<f32>(&device, cells, cells, 4), Ok(()));
+        assert_eq!(Stack::check::<f32>(&device, cells, cells, 0, 0), Ok(()));
     }
 
     /// Grids one visibility onto four planes. Its value takes up `size` bytes, of which only the
@@ -525,7 +502,8 @@ mod tests {
             ..SHAPE
         };
         let polynomials = vec![vec![1.0; 8]; 4];
-        let stack = Stack::new::<f32>(device, &shape, Direction::ToImage, &polynomials, None);
+        let convolution = Convolution::new(device, &polynomials, false);
+        let stack = Stack::new::<f32>(device, &shape, Direction::ToImage, None);
         let mut batch = stack.upload(Samples {
             positions: device.staging::<[f32; 4]>(1),
             values: None,
@@ -537,7 +515,7 @@ mod tests {
         batch.values = device.client.empty(size);
         clear::<f32>(device, &batch.values, 0, 2);
         for plane in 0..4 {
-            stack.grid::<f32>(&batch, 0);
+            convolution.grid::<f32>(&stack, &batch, 0);
             stack.transform::<f32>(plane);
         }
         stack.image::<f32>().read(<[f32]>::to_vec)

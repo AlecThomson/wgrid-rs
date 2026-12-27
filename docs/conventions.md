@@ -66,6 +66,29 @@ Visibilities with zero weight, or excluded by the mask, are skipped and cost not
 Mask flagged visibilities even if they are zero. Gridding skips zeros, but a plan does not know about them, so
 predicting visibilities can take several times longer without a mask.
 
+## A-terms
+
+A-terms are responses of the stations that depend on direction, such as beams. A row between the stations
+$p$ and $q$ then measures
+
+$$V = \sum_{lm} A_p B A_q^H e^{-i\varphi},$$
+
+where $A$ is the 2 × 2 response of a station and $B$ the intensity times the identity matrix. Gridding is the adjoint.
+
+- Each visibility consists of two correlations, XX and YY or RR and LL. They are next to each other.
+- The image is the sum of both, so halve it for Stokes I.
+- A visibility still has one weight and one entry of the mask.
+- The two stations of a row can be in either order.
+
+`raster` gives the directions in which the responses are needed. They form an image of 32 × 32 pixels or a
+few more, about 1.25 times as wide as yours. Its argument `extent` is the largest distance in wavelengths by which
+the responses of two stations spread a visibility. For dishes, it is their diameter.
+
+Making a plan measures how much some of the responses spread, and fails if the result would miss the
+accuracy. A larger extent then helps. In single precision, the limit is about 5 × 10⁻⁵.
+
+Images for a point spread function need a plan without A-terms.
+
 ## Reusing plans
 
 Making a plan sorts the visibilities. The plan can then grid and degrid any number of times, and from

@@ -20,12 +20,13 @@ use rustfft::{Fft, FftDirection, FftPlanner};
 use super::tile::{STRIDE, Sample, edge, slot_len};
 use super::transform::Transform;
 use super::{Engine, kernels, transposed};
-use crate::correct::correct;
+use crate::correct::{Attenuation, correct};
 use crate::cost::smooth_at_least;
 use crate::index::{Key, Span, TILE, tile_origin};
 use crate::layout::{Axis, Layout, WPlanes};
 use crate::real::Internal;
 use crate::shared::Chunks;
+use crate::taper::Taper;
 use crate::{Error, Plan, Real};
 
 /// A 2×2 matrix over the two feeds of a station.
@@ -120,7 +121,7 @@ impl<'p, T: Real> SubgridPlan<'p, T> {
             shift: fine.shift,
         });
 
-        let taper = Taper::new(layout, epsilon);
+        let taper = Taper::unlimited(layout, 0.2 * epsilon);
         let screen = |plane: usize, x: [f64; 2]| {
             let turns = layout.w_planes.map_or(0.0, |fine| {
                 let [row, column] = [
@@ -518,7 +519,11 @@ impl<'p, T: Real> SubgridPlan<'p, T> {
     /// Undoes the kernel and the taper.
     fn correct(&self, image: &mut [T]) {
         let Layout { rows, columns, .. } = &self.towers;
-        correct(self.engine.layout, self.engine.kernel, image);
+        correct(
+            self.engine.layout,
+            Attenuation::Kernel(self.engine.kernel),
+            image,
+        );
         image
             .par_chunks_exact_mut(rows.pixels)
             .enumerate()
@@ -557,32 +562,6 @@ impl<T: Real> Buffers<T> {
             plane: vec![Complex::ZERO; area],
             scratch: vec![Complex::ZERO; scratch],
         }
-    }
-}
-
-/// The function `exp(β (√(1 − 4x²) − 1))` on `[−1/2, 1/2]`, the extent of a coarse image.
-#[derive(Debug, Clone, Copy)]
-struct Taper {
-    beta: f64,
-    /// Coordinate of the image edge.
-    edge: f64,
-}
-
-impl Taper {
-    fn new(layout: &Layout, epsilon: f64) -> Self {
-        let edge = [layout.rows, layout.columns]
-            .map(|axis| 0.5 * axis.pixels as f64 / axis.cells as f64)
-            .into_iter()
-            .fold(0.0, f64::max);
-        // The transform falls to exp(−β) of its peak. The final division amplifies this by the
-        // inverse of the taper, so their ratio has to reach epsilon.
-        let beta = -(0.2 * epsilon).ln() / (1.0 - 4.0 * edge * edge).sqrt();
-        Self { beta, edge }
-    }
-
-    fn evaluate(&self, x: f64) -> f64 {
-        let base = (1.0 - 4.0 * x * x).max(0.0);
-        (self.beta * (base.sqrt() - 1.0)).exp()
     }
 }
 

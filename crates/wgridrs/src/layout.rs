@@ -71,6 +71,16 @@ pub(crate) struct WPlanes {
 }
 
 impl WPlanes {
+    /// Planes around the middle of a range of w.
+    fn centred([low, high]: [f64; 2], step: f64, count: usize, shift: f64) -> Self {
+        Self {
+            first: f64::midpoint(low, high) - 0.5 * (count as f64 - 1.0) * step,
+            step,
+            count,
+            shift,
+        }
+    }
+
     pub(crate) fn position(&self, plane: usize) -> f64 {
         plane as f64 * self.step + self.first
     }
@@ -172,6 +182,15 @@ pub(crate) struct Placement {
     pub(crate) local: [f64; 3],
 }
 
+#[cfg(feature = "gpu")]
+impl RowFrame {
+    /// Position in grid cells and multiples of the distance between w-planes, from the origin of the
+    /// uvw-space.
+    pub(crate) fn position(&self, frequency: f64) -> [f64; 3] {
+        self.cells.map(|x| x * (frequency / SPEED_OF_LIGHT))
+    }
+}
+
 impl Layout {
     pub(crate) fn new(
         geometry: &Image,
@@ -201,12 +220,8 @@ impl Layout {
             WTerm::Correct { divide_by_n } => {
                 let step = curvature.step(oversampling);
                 let count = curvature.planes(w_extent, oversampling, support);
-                let planes = WPlanes {
-                    first: f64::midpoint(w_extent[0], w_extent[1]) - 0.5 * (count - 1.0) * step,
-                    step,
-                    count: to_count(count),
-                    shift: -0.5 * (curvature.low + curvature.high),
-                };
+                let shift = -0.5 * (curvature.low + curvature.high);
+                let planes = WPlanes::centred(w_extent, step, to_count(count), shift);
                 (Some(planes), divide_by_n)
             }
         };
@@ -217,6 +232,21 @@ impl Layout {
             w_planes,
             divide_by_n,
             support,
+        }
+    }
+
+    /// The layout with `count` w-planes, each in the middle of an equal part of a range of w.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn layered(&self, w_extent: [f64; 2], count: usize) -> Self {
+        let layers = self.w_planes.map(|planes| {
+            let step = (w_extent[1] - w_extent[0]) / count as f64;
+            // Without a range, any step will do.
+            let step = if step > 0.0 { step } else { planes.step };
+            WPlanes::centred(w_extent, step, count, planes.shift)
+        });
+        Self {
+            w_planes: layers,
+            ..*self
         }
     }
 

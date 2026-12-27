@@ -4,6 +4,9 @@ use std::ops::{Range, RangeInclusive};
 use num_complex::Complex;
 use rayon::prelude::*;
 
+#[cfg(feature = "gpu")]
+use crate::a_terms::Jones;
+use crate::a_terms::{ATerms, Raster};
 use crate::baselines::{Baselines, Coordinates};
 use crate::cost::{self, Workload};
 use crate::device::{Backend, Device};
@@ -13,6 +16,8 @@ use crate::image::{Image, WTerm};
 use crate::index::Index;
 use crate::kernel::{self, Parameters};
 use crate::layout::{Curvature, Extent, Layout, MAX_CELLS};
+#[cfg(feature = "gpu")]
+use crate::patches::{Accuracy, Subgrids};
 use crate::real::convert;
 use crate::visibilities::Visibilities;
 use crate::{Error, Real, cpu};
@@ -35,7 +40,11 @@ pub struct Options<'a, T: Real> {
     /// Relative accuracy, as the root mean square error over the result. 10⁻⁴ by default.
     pub epsilon: f64,
     /// Limits to the ratio of grid to image size. Lower values save memory. 1.1 to 2.6 by default.
+    /// With A-terms, the ratio is always about 1.25.
     pub oversampling: RangeInclusive<f64>,
+    /// Responses of the stations that depend on direction. They need a GPU for now, and give each
+    /// visibility two correlations.
+    pub a_terms: Option<ATerms<'a>>,
     /// Factor for each visibility, applied before gridding and after degridding. Visibilities with
     /// zero weight are not used.
     pub weights: Option<Cow<'a, [T]>>,
@@ -51,6 +60,7 @@ impl<T: Real> Default for Options<'_, T> {
             w_term: WTerm::Correct { divide_by_n: false },
             epsilon: 1e-4,
             oversampling: 1.1..=2.6,
+            a_terms: None,
             weights: None,
             mask: None,
             device: Device::Cpu,
@@ -68,46 +78,64 @@ pub struct Plan<'a, T: Real> {
     baselines: Coordinates<'a>,
     geometry: Image,
     weights: Option<Cow<'a, [T]>>,
+    a_terms: Option<ATerms<'a>>,
     /// Absent if no visibilities are used.
     work: Option<Work>,
 }
 
 #[derive(Debug, Clone)]
 struct Work {
-    backend: Backend,
-    kernel: Parameters,
     layout: Layout,
-    index: Index,
+    method: Method,
+}
+
+/// How visibilities get to the grid and back.
+#[derive(Debug, Clone)]
+enum Method {
+    /// Convolves each visibility with a kernel.
+    Kernel {
+        backend: Backend,
+        kernel: Parameters,
+        index: Index,
+    },
+    /// Collects visibilities in subgrids, for A-terms.
+    #[cfg(feature = "gpu")]
+    Subgrids {
+        device: wgridrs_gpu::Device,
+        subgrids: Subgrids,
+    },
 }
 
 impl<T: Real> Plan<'_, T> {
     #[cfg(feature = "subgrid-prototype")]
     pub(crate) fn cpu_engine(&self) -> Option<cpu::Engine<'_, T>> {
         let work = self.work.as_ref()?;
-        Some(work.cpu_engine(self.visibilities(work)))
+        match &work.method {
+            Method::Kernel { kernel, index, .. } => {
+                Some(cpu::Engine::new(self.access(work), index, kernel))
+            }
+            #[cfg(feature = "gpu")]
+            Method::Subgrids { .. } => None,
+        }
     }
 
-    fn visibilities<'p>(&'p self, work: &'p Work) -> Visibilities<'p, T> {
+    fn access<'p>(&'p self, work: &'p Work) -> Visibilities<'p, T> {
         Visibilities {
             baselines: &self.baselines,
             layout: &work.layout,
             weights: self.weights.as_deref(),
         }
     }
-}
 
-impl Work {
-    fn cpu_engine<'p, T: Real>(&'p self, visibilities: Visibilities<'p, T>) -> cpu::Engine<'p, T> {
-        cpu::Engine::new(visibilities, &self.index, &self.kernel)
+    /// Length of an array of all visibilities.
+    fn visibilities(&self) -> usize {
+        let correlations = if self.a_terms.is_some() { 2 } else { 1 };
+        correlations * self.baselines.visibilities()
     }
 
     #[cfg(feature = "gpu")]
-    const fn gpu_engine<'p, T: Real>(
-        &'p self,
-        device: &'p wgridrs_gpu::Device,
-        visibilities: Visibilities<'p, T>,
-    ) -> gpu::Engine<'p, T> {
-        gpu::Engine::new(device, visibilities, &self.index, &self.kernel)
+    fn responses(&self) -> &[Jones] {
+        (self.a_terms.as_ref()).map_or(&[], |a_terms| &a_terms.responses)
     }
 }
 
@@ -116,7 +144,8 @@ impl Work {
 /// # Errors
 ///
 /// Fails if the baselines, the image or the options are inconsistent or not finite, if the accuracy
-/// is out of reach, if the problem is too large to index, or if the device is missing or unsuitable.
+/// is out of reach, if the problem is too large to index, or if the device is missing or unsuitable. With
+/// A-terms, the accuracy is also out of reach if the responses change faster than their extent allows.
 pub fn plan<'a, T: Real>(
     baselines: Baselines<'a>,
     image: &Image,
@@ -129,6 +158,7 @@ pub fn plan<'a, T: Real>(
         w_term,
         epsilon,
         oversampling,
+        a_terms,
         weights,
         mask,
         device,
@@ -162,57 +192,160 @@ pub fn plan<'a, T: Real>(
             Extent::of_row(&baselines, row, |channel| selected(offset + channel))
         })
         .reduce(|| Extent::EMPTY, Extent::merge);
-    let kernels = kernel::candidates::<T>(
-        matches!(w_term, WTerm::Correct { .. }),
-        epsilon,
-        &oversampling,
-    )?;
-    if extent.visibilities == 0 {
-        return Ok(Plan {
-            baselines,
-            geometry,
-            weights,
-            work: None,
-        });
-    }
-
-    let backend = Backend::open(device)?;
-    let curvature = Curvature::new(&geometry);
-    let workload = Workload::new::<T>(&geometry, w_term, &curvature, &extent, device);
-    let choice = cost::cheapest(&workload, &kernels, |choice| {
-        if choice.planes > MAX_CELLS || choice.cells.iter().any(|&cells| cells as f64 > MAX_CELLS) {
-            return Err(Error::TooLarge("grid cells or w-planes"));
-        }
-        backend.check::<T>(choice.cells, geometry.size, choice.kernel.support)
-    })?;
-    let reach = (0..2).any(|i| {
-        let coordinate = extent.uv[i] + extent.w[1] * curvature.tilt()[i].abs();
-        coordinate * geometry.pixel_size[i] * choice.cells[i] as f64 > MAX_CELLS
-    });
-    if reach {
-        return Err(Error::Undersampled);
-    }
-    let layout = Layout::new(
-        &geometry,
+    let problem = Problem {
+        geometry,
         w_term,
-        &curvature,
-        extent.w,
-        choice.cells,
-        choice.kernel.support,
-        workload.prefers_transposed(choice.cells),
-    );
-    let index = Index::new(&baselines, &layout, selected);
+        device,
+        curvature: Curvature::new(&geometry),
+        extent,
+    };
+    let is_empty = extent.visibilities == 0;
+    let work = if let Some(a_terms) = &a_terms {
+        let raster = Raster::new(&geometry, a_terms.extent)?;
+        a_terms.check(&baselines, &raster)?;
+        (!is_empty)
+            .then(|| problem.with_subgrids::<T>(&baselines, a_terms, &raster, epsilon, selected))
+            .transpose()?
+    } else {
+        let w_correction = matches!(w_term, WTerm::Correct { .. });
+        let kernels = kernel::candidates::<T>(w_correction, epsilon, &oversampling)?;
+        (!is_empty)
+            .then(|| problem.with_kernel::<T>(&baselines, &kernels, selected))
+            .transpose()?
+    };
     Ok(Plan {
         baselines,
         geometry,
         weights,
-        work: Some(Work {
-            backend,
-            kernel: choice.kernel,
-            layout,
-            index,
-        }),
+        a_terms,
+        work,
     })
+}
+
+/// What decides how to calculate, besides the coordinates.
+struct Problem {
+    geometry: Image,
+    w_term: WTerm,
+    device: Device,
+    curvature: Curvature,
+    extent: Extent,
+}
+
+impl Problem {
+    /// Chooses a kernel, and sorts the visibilities for which `selected` is true.
+    fn with_kernel<T: Real>(
+        &self,
+        baselines: &Coordinates<'_>,
+        kernels: &[Parameters],
+        selected: impl Fn(usize) -> bool + Sync,
+    ) -> Result<Work, Error> {
+        let Self {
+            geometry,
+            curvature,
+            extent,
+            ..
+        } = self;
+        let backend = Backend::open(self.device)?;
+        let workload = Workload::new::<T>(geometry, self.w_term, curvature, extent, self.device);
+        let choice = cost::cheapest(&workload, kernels, |choice| {
+            if choice.planes > MAX_CELLS
+                || choice.cells.iter().any(|&cells| cells as f64 > MAX_CELLS)
+            {
+                return Err(Error::TooLarge("grid cells or w-planes"));
+            }
+            backend.check::<T>(choice.cells, geometry.size, choice.kernel.support)
+        })?;
+        self.check_reach(choice.cells)?;
+        let layout = Layout::new(
+            geometry,
+            self.w_term,
+            curvature,
+            extent.w,
+            choice.cells,
+            choice.kernel.support,
+            workload.prefers_transposed(choice.cells),
+        );
+        let index = Index::new(baselines, &layout, selected);
+        Ok(Work {
+            layout,
+            method: Method::Kernel {
+                backend,
+                kernel: choice.kernel,
+                index,
+            },
+        })
+    }
+
+    /// Divides the visibilities for which `selected` is true among subgrids.
+    #[cfg_attr(
+        not(feature = "gpu"),
+        expect(
+            clippy::extra_unused_type_parameters,
+            unused_variables,
+            reason = "only GPUs have A-terms"
+        )
+    )]
+    fn with_subgrids<T: Real>(
+        &self,
+        baselines: &Coordinates<'_>,
+        a_terms: &ATerms<'_>,
+        raster: &Raster,
+        epsilon: f64,
+        selected: impl Fn(usize) -> bool + Sync,
+    ) -> Result<Work, Error> {
+        match Backend::open(self.device)? {
+            Backend::Cpu => Err(Error::ATermDevice),
+            #[cfg(feature = "gpu")]
+            Backend::Gpu(device) => {
+                wgridrs_gpu::Stack::check::<T::Number>(
+                    &device,
+                    raster.cells,
+                    self.geometry.size,
+                    wgridrs_gpu::Subgridder::shared_memory::<T::Number>(raster.size),
+                    size_of_val::<[Jones]>(&a_terms.responses),
+                )?;
+                self.check_reach(raster.cells)?;
+                let planes = Layout::new(
+                    &self.geometry,
+                    self.w_term,
+                    &self.curvature,
+                    self.extent.w,
+                    raster.cells,
+                    1,
+                    true,
+                );
+                let (subgrids, layout) = Subgrids::new(
+                    baselines,
+                    &planes,
+                    a_terms,
+                    raster,
+                    self.extent.w,
+                    Accuracy {
+                        epsilon,
+                        precision: T::PRECISION,
+                    },
+                    selected,
+                )?;
+                Ok(Work {
+                    layout,
+                    method: Method::Subgrids { device, subgrids },
+                })
+            }
+        }
+    }
+
+    /// Checks that no visibility is too far from the origin of the uv-plane to index its cell.
+    fn check_reach(&self, cells: [usize; 2]) -> Result<(), Error> {
+        let too_far = (0..2).any(|i| {
+            let coordinate = self.extent.uv[i] + self.extent.w[1] * self.curvature.tilt()[i].abs();
+            coordinate * self.geometry.pixel_size[i] * cells[i] as f64 > MAX_CELLS
+        });
+        if too_far {
+            Err(Error::Undersampled)
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// Consecutive channels of one row, for which [`grid_from`] asks at once.
@@ -223,7 +356,8 @@ pub struct Run {
     pub row: usize,
     /// Channels within the band of the row.
     pub channels: Range<usize>,
-    /// Indices of the same visibilities in an array of all visibilities.
+    /// Indices of the same visibilities in an array of all visibilities. With A-terms, there are two for
+    /// each channel.
     pub indices: Range<usize>,
 }
 
@@ -259,7 +393,7 @@ pub fn grid_into<T: Real, V: Real>(
 ) -> Result<(), Error> {
     assert_eq!(
         visibilities.len(),
-        plan.baselines.visibilities(),
+        plan.visibilities(),
         "number of visibilities"
     );
     let read = |run: Run, values: &mut [Complex<T>]| {
@@ -291,12 +425,23 @@ pub fn grid_from<T: Real>(
     assert_eq!(image.len(), plan.geometry.pixels(), "number of pixels");
     image.fill(T::ZERO);
     if let Some(work) = &plan.work {
-        let visibilities = plan.visibilities(work);
-        match &work.backend {
-            Backend::Cpu => work.cpu_engine(visibilities).grid(&read, image),
+        let access = plan.access(work);
+        match &work.method {
+            Method::Kernel {
+                backend,
+                kernel,
+                index,
+            } => match backend {
+                Backend::Cpu => cpu::Engine::new(access, index, kernel).grid(&read, image),
+                #[cfg(feature = "gpu")]
+                Backend::Gpu(device) => wgridrs_gpu::with_stream(|| {
+                    gpu::Engine::new(device, access, index, kernel).grid(&read, image)
+                })?,
+            },
             #[cfg(feature = "gpu")]
-            Backend::Gpu(device) => wgridrs_gpu::with_stream(|| {
-                work.gpu_engine(device, visibilities).grid(&read, image)
+            Method::Subgrids { device, subgrids } => wgridrs_gpu::with_stream(|| {
+                gpu::subgrids::Engine::new(device, access, subgrids, plan.responses())
+                    .grid(&read, image)
             })?,
         }
     }
@@ -316,7 +461,7 @@ pub fn grid_from<T: Real>(
 /// Panics if the number of pixels does not match the plan.
 pub fn degrid<T: Real>(plan: &Plan<'_, T>, image: &[T]) -> Result<Vec<Complex<T>>, Error> {
     // In parallel, because the first access to new memory is slow.
-    let zeros = rayon::iter::repeat_n(Complex::ZERO, plan.baselines.visibilities());
+    let zeros = rayon::iter::repeat_n(Complex::ZERO, plan.visibilities());
     let mut visibilities: Vec<_> = zeros.collect();
     degrid_into(plan, image, &mut visibilities)?;
     Ok(visibilities)
@@ -340,16 +485,29 @@ pub fn degrid_into<T: Real, V: Real>(
     assert_eq!(image.len(), plan.geometry.pixels(), "number of pixels");
     assert_eq!(
         visibilities.len(),
-        plan.baselines.visibilities(),
+        plan.visibilities(),
         "number of visibilities"
     );
     if let Some(work) = &plan.work {
-        let access = plan.visibilities(work);
-        match &work.backend {
-            Backend::Cpu => work.cpu_engine(access).degrid(image, visibilities),
+        let access = plan.access(work);
+        match &work.method {
+            Method::Kernel {
+                backend,
+                kernel,
+                index,
+            } => match backend {
+                Backend::Cpu => {
+                    cpu::Engine::new(access, index, kernel).degrid(image, visibilities);
+                }
+                #[cfg(feature = "gpu")]
+                Backend::Gpu(device) => wgridrs_gpu::with_stream(|| {
+                    gpu::Engine::new(device, access, index, kernel).degrid(image, visibilities)
+                })?,
+            },
             #[cfg(feature = "gpu")]
-            Backend::Gpu(device) => wgridrs_gpu::with_stream(|| {
-                work.gpu_engine(device, access).degrid(image, visibilities)
+            Method::Subgrids { device, subgrids } => wgridrs_gpu::with_stream(|| {
+                gpu::subgrids::Engine::new(device, access, subgrids, plan.responses())
+                    .degrid(image, visibilities)
             })?,
         }
     }

@@ -15,7 +15,7 @@ use cubecl::server::Handle;
 
 use crate::arithmetic::{Pair, wrap};
 use crate::device::{Device, Real, Staging, UNITS, group, to_u32, workgroups};
-use crate::stack::{Batch, Shape};
+use crate::stack::{Batch, Stack};
 use num_complex::Complex;
 
 /// Edge length, in cells, of the tiles that visibilities are sorted into.
@@ -93,18 +93,25 @@ impl Kernel {
     }
 }
 
-/// Coefficients of the kernel's polynomials.
+/// Convolves visibilities with a kernel to put them on the grid, and to read them from it.
 #[derive(Debug, Clone)]
-pub(crate) struct Coefficients {
+pub struct Convolution {
     kernel: Kernel,
-    buffer: Handle,
+    /// Coefficients of the kernel's polynomials.
+    coefficients: Handle,
     /// Whether the device has an instruction for [`Native`].
     native: bool,
 }
 
-impl Coefficients {
-    /// Expects the polynomial of each cell under the kernel, by descending order.
-    pub(crate) fn new<T: Real>(device: &Device, polynomials: &[Vec<T>], deep: bool) -> Self {
+impl Convolution {
+    /// Expects the polynomial of each cell under the kernel, by descending order, and whether the
+    /// kernel also applies along w.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there are fewer than three polynomials.
+    #[must_use]
+    pub fn new<T: Real>(device: &Device, polynomials: &[Vec<T>], deep: bool) -> Self {
         let support = polynomials.len();
         let kernel = Kernel::new(support, polynomials[0].len(), deep);
         let zero = T::narrow(0.0);
@@ -117,41 +124,29 @@ impl Coefficients {
             .collect();
         Self {
             kernel,
-            buffer: device.upload(padded),
+            coefficients: device.upload(padded),
             native: device.adds_atomically::<T>(),
         }
     }
 
-    /// Bytes of memory that a workgroup shares.
-    pub(crate) const fn shared_memory<T>(support: usize) -> usize {
+    /// Bytes of memory that a workgroup shares, for [`Stack::check`].
+    #[must_use]
+    pub const fn shared_memory<T>(support: usize) -> usize {
         let kernel = Kernel::new(support, 0, true);
         (2 * kernel.cells() + kernel.units()) * size_of::<T>()
     }
 
-    /// Adds visibilities to `grid`. `depth` counts the planes from the first of the batch.
-    pub(crate) fn grid<T: Real>(
-        &self,
-        device: &Device,
-        shape: &Shape,
-        batch: &Batch,
-        depth: usize,
-        grid: &Handle,
-    ) {
+    /// Adds visibilities to the grid. `depth` counts the planes from the first of the batch.
+    pub fn grid<T: Real>(&self, stack: &Stack, batch: &Batch, depth: usize) {
         if self.native {
-            self.collect::<T, Native<T>>(device, shape, batch, depth, grid);
+            self.collect::<T, Native<T>>(stack, batch, depth);
         } else {
-            self.collect::<T, Exchange<T::Turns>>(device, shape, batch, depth, grid);
+            self.collect::<T, Exchange<T::Turns>>(stack, batch, depth);
         }
     }
 
-    fn collect<T: Real, A: Accumulate>(
-        &self,
-        device: &Device,
-        shape: &Shape,
-        batch: &Batch,
-        depth: usize,
-        grid: &Handle,
-    ) {
+    fn collect<T: Real, A: Accumulate>(&self, stack: &Stack, batch: &Batch, depth: usize) {
+        let shape = &stack.shape;
         let Kernel {
             support, groups, ..
         } = self.kernel;
@@ -159,7 +154,7 @@ impl Coefficients {
         // chunk, and cells below the size of the grid along both axes.
         unsafe {
             collect::launch_unchecked::<T, A>(
-                &device.client,
+                &stack.device.client,
                 workgroups(batch.chunks),
                 CubeDim::new_1d(to_u32(self.kernel.units())),
                 shape.addresses(),
@@ -167,8 +162,8 @@ impl Coefficients {
                 BufferArg::from_raw_parts(batch.origins.clone(), batch.chunks),
                 BufferArg::from_raw_parts(batch.positions.clone(), batch.count),
                 BufferArg::from_raw_parts(batch.values.clone(), batch.count),
-                BufferArg::from_raw_parts(self.buffer.clone(), support * groups),
-                BufferArg::from_raw_parts(grid.clone(), 2 * shape.cells[0] * shape.cells[1]),
+                BufferArg::from_raw_parts(self.coefficients.clone(), support * groups),
+                BufferArg::from_raw_parts(stack.grid.clone(), 2 * shape.cells[0] * shape.cells[1]),
                 batch.chunks,
                 shape.cells[0],
                 shape.cells[1],
@@ -178,22 +173,16 @@ impl Coefficients {
         }
     }
 
-    /// Adds what the visibilities read from `grid` to their values.
-    pub(crate) fn degrid<T: Real>(
-        &self,
-        device: &Device,
-        shape: &Shape,
-        batch: &Batch,
-        depth: usize,
-        grid: &Handle,
-    ) {
+    /// Adds what the visibilities read from the grid to their values.
+    pub fn degrid<T: Real>(&self, stack: &Stack, batch: &Batch, depth: usize) {
+        let shape = &stack.shape;
         let Kernel {
             support, groups, ..
         } = self.kernel;
         // SAFETY: As above.
         unsafe {
             interpolate::launch_unchecked::<T>(
-                &device.client,
+                &stack.device.client,
                 workgroups(batch.chunks),
                 CubeDim::new_1d(to_u32(UNITS)),
                 shape.addresses(),
@@ -201,8 +190,8 @@ impl Coefficients {
                 BufferArg::from_raw_parts(batch.origins.clone(), batch.chunks),
                 BufferArg::from_raw_parts(batch.positions.clone(), batch.count),
                 BufferArg::from_raw_parts(batch.values.clone(), batch.count),
-                BufferArg::from_raw_parts(self.buffer.clone(), support * groups),
-                BufferArg::from_raw_parts(grid.clone(), shape.cells[0] * shape.cells[1]),
+                BufferArg::from_raw_parts(self.coefficients.clone(), support * groups),
+                BufferArg::from_raw_parts(stack.grid.clone(), shape.cells[0] * shape.cells[1]),
                 batch.chunks,
                 shape.cells[0],
                 shape.cells[1],
@@ -215,7 +204,7 @@ impl Coefficients {
 
 /// Adds to numbers that several workgroups share.
 #[cube]
-trait Accumulate: Send + Sync + 'static {
+pub(crate) trait Accumulate: Send + Sync + 'static {
     /// How the device stores a number.
     type Cell: Scalar;
 
@@ -223,7 +212,7 @@ trait Accumulate: Send + Sync + 'static {
 }
 
 /// Adds with one instruction.
-struct Native<T>(PhantomData<T>);
+pub(crate) struct Native<T>(PhantomData<T>);
 
 #[cube]
 impl<T: Float> Accumulate for Native<T> {
@@ -235,7 +224,7 @@ impl<T: Float> Accumulate for Native<T> {
 }
 
 /// Exchanges the bits until no other workgroup has changed them in the meantime.
-struct Exchange<I>(PhantomData<I>);
+pub(crate) struct Exchange<I>(PhantomData<I>);
 
 #[cube]
 impl<I: Int> Accumulate for Exchange<I> {

@@ -109,6 +109,7 @@ fn make_plan<T: Real + Element>(
         w_term,
         epsilon,
         oversampling,
+        a_terms: None,
         weights: weights.map(Into::into),
         mask: mask.map(Into::into),
         device,

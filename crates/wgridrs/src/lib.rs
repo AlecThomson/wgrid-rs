@@ -42,6 +42,7 @@
 
 #![forbid(unsafe_code)]
 
+mod a_terms;
 mod baselines;
 mod correct;
 mod cost;
@@ -55,12 +56,17 @@ mod index;
 mod kernel;
 mod layout;
 mod memory;
+#[cfg(feature = "gpu")]
+mod patches;
 mod phasor;
 mod plan;
 mod real;
 mod shared;
+#[cfg(any(feature = "gpu", feature = "subgrid-prototype"))]
+mod taper;
 mod visibilities;
 
+pub use a_terms::{ATerms, raster};
 pub use baselines::{Bands, Baselines, SPEED_OF_LIGHT};
 #[cfg(feature = "subgrid-prototype")]
 #[doc(hidden)]

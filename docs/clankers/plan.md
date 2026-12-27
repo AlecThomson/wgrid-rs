@@ -22,8 +22,7 @@ loop over w-planes: gridding, FFT and w-screen.
 - Phase 4 works on an H100 with real data, but is not in WSClean yet. See [WSClean](wsclean.md).
 - Phase 5: releases are on PyPI, crates.io, GitHub and ghcr.io. The backend is not chosen
   automatically.
-- Phase 7 comes before phase 6. A prototype for GPUs is in the branch `a-term-prototype`, see
-  [below](#a-terms).
+- Phase 7 comes before phase 6. A-terms for total intensity work on GPUs, from Rust. See [below](#a-terms).
 
 ## Phases
 
@@ -86,12 +85,12 @@ After the first release:
 
 ## A-terms
 
-The prototype divides each baseline into patches that share their A-terms and fit into a subgrid of 32² cells.
+The gridder divides each baseline into patches that share their A-terms and fit into a subgrid of 32² cells.
 The GPU adds the visibilities of a patch directly to the pixels of its subgrid, multiplies these by the
 A-terms, and transforms them to cells of the main grid. A subgrid also covers a range of w, which leaves fewer
 w-planes for the main grid.
 
-Seconds on an H100, for 8192² pixels and 2.2 × 10⁶ simulated visibilities of 36 antennas in 97 integrations:
+A prototype, on whose design this is based, took these times in seconds on an H100, for 8192² pixels and 2.2 × 10⁶ simulated visibilities of 36 antennas in 97 integrations:
 
 | | w-planes | Gridding | Degridding |
 |---|---|---|---|
@@ -101,7 +100,28 @@ Seconds on an H100, for 8192² pixels and 2.2 × 10⁶ simulated visibilities of
 
 With A-terms, each visibility has two feeds. Errors against direct sums are below 10⁻⁶.
 
-- The margin of a subgrid follows from theory. In cells, it is 6.4 for a pair of 12 m dishes at 1.4 GHz and a field
-  of 5.7°, 2.5 for the taper, and up to 0.8 for each w-plane between the layers.
+- The grid is 1.25 times as large as the image, whatever the accuracy, so that `raster` needs only the image and the
+  extent. The taper at the edge of the image is then so low that dividing by it amplifies rounding errors. `Taper`
+  limits this to a share of the accuracy, which leaves about 5 × 10⁻⁵ in single precision.
+- Bounds for the margins that hold for any response are too large to be fast. `Probe` instead computes the error
+  for the responses of 16 rows. For a pair of 12 m dishes at 1.4 GHz and a field of 5.7°, this gives a margin of 12
+  of the 32 cells and four w-planes between the layers.
+- The extent only sets the size of the raster.
+- The kernels keep a subgrid in memory that a workgroup shares. NVIDIA GPUs have 48 KB of it, enough for
+  64² cells in single precision and 48² in double precision.
+- All responses are on the GPU at once, 64 KB for each station and set with 32² pixels.
 - The gain comes from the smaller number of w-planes, so the same code can serve phase 6.
-- Still to do: all four correlations, the CPU, the interface, and a comparison with IDG in WSClean.
+- Still to do, in this order: C, C++ and Python; the average beam, WSClean and a comparison with IDG; all four
+  correlations; the CPU.
+
+Decisions for what is still to do:
+
+- The other languages have the same function `raster` and the same fields. Python takes responses with the axes
+  set, station, l, m, feed and polarisation, and visibilities with a last axis for the correlations.
+- For all four correlations, `ATerms` gets a field for the polarisation. There are then four images: XX, Re XY, Im XY and
+  YY. Linear combinations of them give Stokes I, Q, U and V.
+- A function returns the average beam of a plan, the weighted sum of the squared responses, as an image. WSClean
+  divides by it.
+- In WSClean, each new time at which EveryBeam's `Calculate` returns true becomes a set. EveryBeam takes the raster as
+  its size, pixel size and shift, and stores m before l.
+- Responses do not vary within a band. WSClean uses one frequency for each output channel, too.
