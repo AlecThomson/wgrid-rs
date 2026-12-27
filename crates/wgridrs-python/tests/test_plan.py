@@ -208,13 +208,17 @@ def test_gpu() -> None:
 
 @pytest.mark.skipif("TEST_GPU" not in os.environ, reason="needs a GPU")
 def test_a_terms_on_gpu() -> None:
-    plan = wgridrs.plan(Baselines(UVW, FREQUENCIES), IMAGE, a_terms=A_TERMS, gpu=0)
+    weights = np.arange(240).reshape(40, 3, 2) % 5
+    mask = np.arange(240).reshape(40, 3, 2) % 7 != 0
+    plan = wgridrs.plan(
+        Baselines(UVW, FREQUENCIES), IMAGE, a_terms=A_TERMS, weights=weights, mask=mask, gpu=0
+    )
     assert plan.visibility_shape == (40, 3, 2)
     sets, stations = np.asarray(A_TERMS.set_of_row), np.asarray(A_TERMS.stations_of_row)
     first, second = (beams(IMAGE)[sets, stations[:, i]] for i in range(2))
     # From the intensity to XX and YY, with the axes l, m, visibility, correlation.
     products = np.moveaxis((first * second.conj()).sum(axis=-1), 0, 2).repeat(3, axis=2)
-    factors = products * PHASORS.conj()[..., None]
+    factors = products * PHASORS.conj()[..., None] * (weights * mask).reshape(120, 2)
     visibilities = np.stack([VISIBILITIES, 2j * VISIBILITIES], axis=-1)
     expected = np.einsum("lmvc,vc->lm", factors.conj(), visibilities.reshape(120, 2)).real
     assert error(grid(plan, visibilities), expected) < 1e-4
@@ -224,11 +228,11 @@ def test_a_terms_on_gpu() -> None:
 
 
 def test_weight_image() -> None:
-    weights = np.arange(40) % 5
+    weights = np.arange(80).reshape(40, 2) % 5
     sets, stations = np.asarray(A_TERMS.set_of_row), np.asarray(A_TERMS.stations_of_row)
     first, second = (beams(IMAGE)[sets, stations[:, i]] for i in range(2))
     powers = np.abs((first * second.conj()).sum(axis=-1)) ** 2
-    expected = np.einsum("r,rlmc->lm", weights, powers)
+    expected = np.einsum("rc,rlmc->lm", weights, powers)
     single = wgridrs.weight_image(IMAGE, A_TERMS, weights)
     assert_type(single, NDArray[np.float32])
     assert single.dtype == np.dtype(np.float32)

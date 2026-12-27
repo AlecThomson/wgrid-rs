@@ -77,7 +77,7 @@ where $A$ is the 2 × 2 response of a station and $B$ the intensity times the id
 
 - Each visibility consists of two correlations, XX and YY or RR and LL. They are next to each other.
 - The image is the sum over both.
-- A visibility still has one weight and one entry of the mask.
+- Weights and masks have an entry for each correlation, as the visibilities do.
 - The two stations of a row can be in either order.
 
 `raster` gives the directions in which the responses are needed. They form an image of 32 × 32 pixels or a
@@ -94,7 +94,7 @@ sum of weights, which `weight_image` computes. Other packages call this the aver
 square root instead gives an image with uniform noise, for example for deconvolution. Divide the model from
 such an image by the square root again before degridding.
 
-Images for a point spread function need a plan without A-terms.
+Images for a point spread function need a plan without A-terms, whose weights are the sums over both correlations.
 
 ## Reusing plans
 

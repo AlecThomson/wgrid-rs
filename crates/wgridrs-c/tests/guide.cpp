@@ -195,7 +195,7 @@ void test_a_terms() {
   std::vector<float> image(plan.pixels);
   wgridrs::grid(plan, both, image);
   // There are four channels, whose weights are one.
-  const std::vector<double> weight_of_row(1000, 4.0);
+  const std::vector<double> weight_of_row(2 * 1000, 4.0);
   std::vector<float> weights(plan.pixels);
   wgridrs::weight_image(geometry, a_terms, weight_of_row, weights);
   for (std::size_t pixel = 0; pixel < plan.pixels; ++pixel) image[pixel] /= weights[pixel];

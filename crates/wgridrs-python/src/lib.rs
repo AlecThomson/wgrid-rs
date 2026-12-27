@@ -302,7 +302,7 @@ fn weight_image(
     fn compute<T: Real + Element>(
         image: &Image,
         a_terms: &ATerms<'_>,
-        weight_of_row: &[f64],
+        weight_of_row: &[[f64; 2]],
         weights: &Bound<'_, PyArrayDyn<T>>,
     ) -> PyResult<()> {
         let result = (weights.py())
@@ -318,7 +318,7 @@ fn weight_image(
         pixel_size,
         centre,
     };
-    let (a_terms, weight_of_row) = (a_terms.view()?, weight_of_row.as_slice()?);
+    let (a_terms, weight_of_row) = (a_terms.view()?, weight_of_row.as_slice()?.as_chunks().0);
     match weights {
         Pixels::Single(weights) => compute(&image, &a_terms, weight_of_row, &weights),
         Pixels::Double(weights) => compute(&image, &a_terms, weight_of_row, &weights),

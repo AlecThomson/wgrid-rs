@@ -19,7 +19,7 @@ use crate::layout::{Curvature, Extent, Layout, MAX_CELLS};
 #[cfg(feature = "gpu")]
 use crate::patches::{Accuracy, Subgrids};
 use crate::real::convert;
-use crate::visibilities::Visibilities;
+use crate::visibilities::{Selection, Visibilities};
 use crate::{Error, Real, cpu};
 
 /// Accuracy and data selection of a [`Plan`].
@@ -47,8 +47,10 @@ pub struct Options<'a, T: Real> {
     pub a_terms: Option<ATerms<'a>>,
     /// Factor for each visibility, applied before gridding and after degridding. Visibilities with
     /// zero weight are not used.
+    ///
+    /// With A-terms, there is one for each correlation, as in the visibilities.
     pub weights: Option<Cow<'a, [T]>>,
-    /// Only visibilities whose entry is true are used.
+    /// Only visibilities whose entry is true are used. It is as long as the weights.
     pub mask: Option<Cow<'a, [bool]>>,
     /// Where the transforms run. The CPU by default.
     pub device: Device,
@@ -78,6 +80,7 @@ pub struct Plan<'a, T: Real> {
     baselines: Coordinates<'a>,
     geometry: Image,
     weights: Option<Cow<'a, [T]>>,
+    mask: Option<Cow<'a, [bool]>>,
     a_terms: Option<ATerms<'a>>,
     /// Absent if no visibilities are used.
     work: Option<Work>,
@@ -123,22 +126,28 @@ impl<T: Real> Plan<'_, T> {
         Visibilities {
             baselines: &self.baselines,
             layout: &work.layout,
-            weights: self.weights.as_deref(),
+            selection: Selection {
+                weights: self.weights.as_deref(),
+                mask: self.mask.as_deref(),
+            },
         }
     }
 
     /// Length of an array of all visibilities. With A-terms, there are two for each row and channel.
     #[must_use]
     pub fn visibilities(&self) -> usize {
-        let a_terms = self.a_terms.as_ref();
-        let correlations = a_terms.map_or(1, |a_terms| a_terms.polarisation.correlations());
-        correlations * self.baselines.visibilities()
+        correlations(self.a_terms.as_ref()) * self.baselines.visibilities()
     }
 
     #[cfg(feature = "gpu")]
     fn responses(&self) -> &[Jones] {
         (self.a_terms.as_ref()).map_or(&[], |a_terms| &a_terms.responses)
     }
+}
+
+/// Number of visibilities for each row and channel.
+fn correlations(a_terms: Option<&ATerms<'_>>) -> usize {
+    a_terms.map_or(1, |a_terms| a_terms.polarisation.correlations())
 }
 
 /// Chooses the kernel and grid size, and sorts the visibilities.
@@ -165,7 +174,8 @@ pub fn plan<'a, T: Real>(
         mask,
         device,
     } = options;
-    let expected = baselines.visibilities();
+    let correlations = correlations(a_terms.as_ref());
+    let expected = correlations * baselines.visibilities();
     for actual in [
         mask.as_deref().map(<[_]>::len),
         weights.as_deref().map(<[_]>::len),
@@ -181,11 +191,13 @@ pub fn plan<'a, T: Real>(
     if baselines.rows().max(channels.max().unwrap_or(0)) > u32::MAX as usize {
         return Err(Error::TooLarge("rows or channels"));
     }
+    let selection = Selection {
+        weights: weights.as_deref(),
+        mask: mask.as_deref(),
+    };
     let selected = |index: usize| {
-        mask.as_deref().is_none_or(|mask| mask[index])
-            && weights
-                .as_deref()
-                .is_none_or(|weights| weights[index] != T::ZERO)
+        let mut indices = correlations * index..correlations * (index + 1);
+        indices.any(|index| selection.contains(index))
     };
     let extent = (0..baselines.rows())
         .into_par_iter()
@@ -219,6 +231,7 @@ pub fn plan<'a, T: Real>(
         baselines,
         geometry,
         weights,
+        mask,
         a_terms,
         work,
     })

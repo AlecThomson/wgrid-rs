@@ -22,7 +22,7 @@ loop over w-planes: gridding, FFT and w-screen.
 - Phase 4 works on an H100 with real data, but is not in WSClean yet. See [WSClean](wsclean.md).
 - Phase 5: releases are on PyPI, crates.io, GitHub and ghcr.io. The backend is not chosen
   automatically.
-- Phase 7 comes before phase 6. A-terms for total intensity work on GPUs. See [below](#a-terms).
+- Phase 7 comes first, then phase 6 after the comparison with IDG in WSClean. A-terms for total intensity work on GPUs. See [below](#a-terms).
 
 ## Phases
 
@@ -111,18 +111,21 @@ With A-terms, each visibility has two correlations. Errors against direct sums a
   64² cells in single precision and 48² in double precision.
 - All responses are on the GPU at once, 64 KB for each station and set with 32² pixels.
 - The gain comes from the smaller number of w-planes, so the same code can serve phase 6.
-- Still to do, in this order: WSClean and a comparison with IDG; all four
-  correlations; the CPU.
+- Still to do, in this order: WSClean and a comparison with IDG; phase 6, subgrids without A-terms where they are
+  faster; all four correlations; the CPU.
 
 Decisions for what is still to do:
 
+- In WSClean, a gridder class of its own uses A-terms. The code that creates beams moves out of the IDG gridder, so
+  that both share it. The default size of the kernel follows from the diameter of the dishes, and
+  `-aterm-kernel-size` overrides it.
 - For all four correlations, the field `polarisation` of `ATerms` gets another value. There are then four images: XX,
   Re XY, Im XY and YY. Linear combinations of them give Stokes I, Q, U and V.
 - There is no mode for a single Stokes parameter other than I, or for a single correlation. Beams mix I into the
   others, and separating them takes all four images.
 - IDG gives WSClean images with uniform noise: gridded, divided by the square root of the average beam, and scaled to
   the intensity at the centre. It divides models by the same root. Our integration should do so with `weight_image`.
-  This takes the weights of the rows instead of a plan, because WSClean applies weights before the plan sees them.
+  This takes the weights of the rows, for each correlation, instead of a plan, because WSClean applies weights before the plan sees them.
 - In WSClean, each new time at which EveryBeam's `Calculate` returns true becomes a set. EveryBeam takes the raster as
   its size, pixel size and shift, and stores m before l.
 - Responses do not vary within a band. WSClean uses one frequency for each output channel, too.

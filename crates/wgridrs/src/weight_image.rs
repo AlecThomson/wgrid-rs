@@ -2,7 +2,6 @@
 
 use std::f64::consts::PI;
 
-use num_complex::Complex;
 use rayon::prelude::*;
 
 use crate::a_terms::{ATerms, Raster};
@@ -19,8 +18,8 @@ const JOB: usize = 1 << 6;
 /// does without A-terms. Dividing by its square root instead gives an image with uniform noise. Other
 /// packages call this the average beam.
 ///
-/// `weight_of_row` holds the sum of the weights of the visibilities in each row, without those that are not
-/// used. The weight images of several sets of rows can be added.
+/// `weight_of_row` holds the sum of the weights of each correlation in each row, without the visibilities
+/// that are not used. The weight images of several sets of rows can be added.
 ///
 /// This does not need a GPU. It runs on the current [`rayon`] pool.
 ///
@@ -30,7 +29,7 @@ const JOB: usize = 1 << 6;
 pub fn weight_image<T: Real>(
     image: &Image,
     a_terms: &ATerms<'_>,
-    weight_of_row: &[f64],
+    weight_of_row: &[[f64; 2]],
 ) -> Result<Vec<T>, Error> {
     let raster = Raster::new(image, a_terms.extent)?;
     a_terms.check(weight_of_row.len(), &raster)?;
@@ -63,14 +62,14 @@ pub fn weight_image<T: Real>(
 }
 
 /// The sums of weights in the directions of the raster, which has `area` pixels.
-fn coarse(a_terms: &ATerms<'_>, area: usize, weight_of_row: &[f64]) -> Vec<f64> {
-    let mut rows: Vec<([usize; 2], f64)> = (weight_of_row.par_iter().enumerate())
-        .filter(|&(_, &weight)| weight != 0.0)
-        .map(|(row, &weight)| {
-            // Reversing a baseline does not change its weight.
+fn coarse(a_terms: &ATerms<'_>, area: usize, weight_of_row: &[[f64; 2]]) -> Vec<f64> {
+    let mut rows: Vec<([usize; 2], [f64; 2])> = (weight_of_row.par_iter().enumerate())
+        .filter(|(_, weights)| weights.iter().any(|&weight| weight != 0.0))
+        .map(|(row, &weights)| {
+            // Reversing a baseline does not change its weights.
             let mut responses = a_terms.of_row(row);
             responses.sort_unstable();
-            (responses, weight)
+            (responses, weights)
         })
         .collect();
     rows.par_sort_by_key(|&(responses, _)| responses);
@@ -79,14 +78,15 @@ fn coarse(a_terms: &ATerms<'_>, area: usize, weight_of_row: &[f64]) -> Vec<f64> 
         .map(|baselines| {
             let mut sums = vec![0.0; area];
             for rows in baselines {
-                let weight: f64 = rows.iter().map(|(_, weight)| weight).sum();
+                let weights: [f64; 2] =
+                    std::array::from_fn(|feed| rows.iter().map(|(_, weights)| weights[feed]).sum());
                 let [p, q] = (rows[0].0)
                     .map(|response| &a_terms.responses[response * area..(response + 1) * area]);
                 for ((sum, p), q) in sums.iter_mut().zip(p).zip(q) {
-                    let power = |(p, q): (&[Complex<f32>; 2], &[Complex<f32>; 2])| {
-                        (p[0] * q[0].conj() + p[1] * q[1].conj()).norm_sqr()
-                    };
-                    *sum += weight * f64::from(p.iter().zip(q).map(power).sum::<f32>());
+                    for ((p, q), weight) in p.iter().zip(q).zip(weights) {
+                        let factor = p[0] * q[0].conj() + p[1] * q[1].conj();
+                        *sum += weight * f64::from(factor.norm_sqr());
+                    }
                 }
             }
             sums
@@ -185,16 +185,16 @@ mod tests {
             extent: EXTENT,
             ..ATerms::default()
         };
-        let weights = [1.0, 2.0, 3.0, 0.5, 0.0];
+        let weights = [[1.0, 0.5], [2.0, 0.0], [0.0, 3.0], [0.5, 0.5], [0.0; 2]];
         let expected = on_image(&IMAGE, |direction| {
-            let row = |(row, weight): (usize, f64)| {
+            let row = |(row, weights): (usize, [f64; 2])| {
                 let [p, q] = a_terms
                     .of_row(row)
                     .map(|station| response(station, direction));
                 let power = |feed: usize| {
                     (p[feed][0] * q[feed][0].conj() + p[feed][1] * q[feed][1].conj()).norm_sqr()
                 };
-                weight * (power(0) + power(1))
+                weights[0] * power(0) + weights[1] * power(1)
             };
             weights.into_iter().enumerate().map(row).sum::<f64>()
         });
