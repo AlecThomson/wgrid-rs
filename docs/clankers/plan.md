@@ -20,8 +20,10 @@ loop over w-planes: gridding, FFT and w-screen.
 
 - Phases 0 to 3 are done.
 - Phase 4 works on an H100 with real data, but is not in WSClean yet. See [WSClean](wsclean.md).
-- Phase 5: `0.1.2` is on PyPI, crates.io, GitHub and ghcr.io. The backend is not chosen
+- Phase 5: `0.1.3` is on PyPI, crates.io, GitHub and ghcr.io. The backend is not chosen
   automatically.
+- Phase 7 comes before phase 6. A prototype for GPUs is in the branch `a-term-prototype`, see
+  [below](#a-terms).
 
 ## Phases
 
@@ -39,6 +41,11 @@ loop over w-planes: gridding, FFT and w-screen.
 For phase 7, both gridders use the same A-terms and the same GPU, and the error is no larger than IDG's. The time to
 compute the A-terms is not included. IDG 1.3.0 allocates a far larger buffer than it needs, so compare with a
 version that has this fixed.
+
+IDG also leaves out visibilities without a warning if the first integrations of a baseline have zero
+coordinates. It then takes all channels to fit into one subgrid, and drops later integrations of long
+baselines. For 36 channels of a RACS observation, these were 24 % of the visibilities. Leave out such
+integrations in comparisons.
 
 Phase 3 goes in this order:
 
@@ -76,3 +83,25 @@ After the first release:
   more per 10⁶ visibilities. Try fewer threads for small images first, then gridding several facets together.
 - Place memory where the threads use it. On two AMD EPYC 7543 with eight NUMA nodes, gridding 4.1 × 10⁶
   visibilities to 2048² pixels took 342 ms, and 97 ms with `numactl --interleave=all`.
+
+## A-terms
+
+The prototype divides each baseline into patches that share their A-terms and fit into a subgrid of 32² cells.
+The GPU adds the visibilities of a patch directly to the pixels of its subgrid, multiplies these by the
+A-terms, and transforms them to cells of the main grid. A subgrid also covers a range of w, which leaves fewer
+w-planes for the main grid.
+
+Seconds on an H100, for 8192² pixels and 2.2 × 10⁶ simulated visibilities of 36 antennas in 97 integrations:
+
+| | w-planes | Gridding | Degridding |
+|---|---|---|---|
+| Without A-terms | all | 0.40 | 0.26 |
+| A-terms for every 30 integrations | 11 | 0.23 | 0.17 |
+| A-terms for every integration | 11 | 0.15 | 0.17 |
+
+With A-terms, each visibility has two feeds. Errors against direct sums are below 10⁻⁶.
+
+- The margin of a subgrid follows from theory. In cells, it is 6.4 for a pair of 12 m dishes at 1.4 GHz and a field
+  of 5.7°, 2.5 for the taper, and up to 0.8 for each w-plane between the layers.
+- The gain comes from the smaller number of w-planes, so the same code can serve phase 6.
+- Still to do: all four correlations, the CPU, the interface, and a comparison with IDG in WSClean.
