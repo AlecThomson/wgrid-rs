@@ -10,8 +10,9 @@
 - Weights, masks and shifted images
 - Rows with different channels, from baseline-dependent averaging
 - Python functions with the same arguments as those of `ducc0.wgridder`
+- A-terms on GPUs, from Rust and for total intensity only
 
-To do: w-towers and A-terms.
+To do: w-towers, and A-terms on CPUs, from the other languages and for all polarisations.
 
 ## Performance
 

@@ -64,6 +64,40 @@ pub enum Error {
         actual: usize,
     },
 
+    /// The CPU does not have A-terms yet.
+    #[error("A-terms need a GPU for now")]
+    ATermDevice,
+
+    /// Every row needs exactly one set of responses and one pair of stations.
+    #[error("{rows} rows but {actual} entries of the A-terms")]
+    ATermRows {
+        /// Number of rows.
+        rows: usize,
+        /// Number of entries supplied.
+        actual: usize,
+    },
+
+    /// The responses must be those of all stations in all directions of the raster, for each set.
+    #[error("{actual} responses are not a multiple of the {expected} in a set")]
+    Responses {
+        /// Number of responses in a set.
+        expected: usize,
+        /// Number of responses supplied.
+        actual: usize,
+    },
+
+    /// A row refers to a set or a station that does not exist.
+    #[error("row {row} refers to a missing response")]
+    UnknownResponse {
+        /// The offending row.
+        row: usize,
+    },
+
+    /// The extent of the responses must be finite, not negative, and small enough for the image. It must
+    /// be large enough for how fast the responses vary.
+    #[error("the extent {0} does not suit the image or the responses")]
+    Extent(f64),
+
     /// A baseline is too long for the pixel size.
     #[error("the pixels are too large for the longest baseline")]
     Undersampled,

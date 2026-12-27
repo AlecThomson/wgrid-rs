@@ -219,15 +219,8 @@ fn split_row(
             tile: [split_cell(first[0]).0, split_cell(first[1]).0],
         }
     };
-    let mut start = 0;
-    while start < frequencies.len() {
-        if !selected(offset + start) {
-            start += 1;
-            continue;
-        }
-        let end = (start + 1..frequencies.len())
-            .find(|&channel| !selected(offset + channel))
-            .unwrap_or(frequencies.len());
+    let channels = 0..frequencies.len();
+    for Range { mut start, end } in selected_runs(channels, |channel| selected(offset + channel)) {
         while start < end {
             // Every coordinate is monotonic in frequency, so equal keys are contiguous.
             let first = key(start);
@@ -243,6 +236,20 @@ fn split_row(
             start = next;
         }
     }
+}
+
+/// The longest runs of channels that are all selected.
+pub(crate) fn selected_runs(
+    channels: Range<usize>,
+    selected: impl Fn(usize) -> bool,
+) -> impl Iterator<Item = Range<usize>> {
+    let mut rest = channels;
+    std::iter::from_fn(move || {
+        let start = rest.find(|&channel| selected(channel))?;
+        let end = rest.end;
+        let end = rest.find(|&channel| !selected(channel)).unwrap_or(end);
+        Some(start..end)
+    })
 }
 
 /// Number of leading indices below `len` that satisfy `predicate`, which must not hold again
@@ -307,6 +314,20 @@ mod tests {
             expected.sort();
             assert_eq!(sort(parts), expected);
         }
+    }
+
+    #[test]
+    fn runs_are_as_long_as_possible() {
+        let runs = |pattern: &str| -> Vec<_> {
+            let selected = |i: usize| pattern.as_bytes()[i] == b'1';
+            let runs = selected_runs(0..pattern.len(), selected);
+            runs.map(|run| [run.start, run.end]).collect()
+        };
+        assert_eq!(runs(""), [[0; 2]; 0]);
+        assert_eq!(runs("00"), [[0; 2]; 0]);
+        assert_eq!(runs("111"), [[0, 3]]);
+        assert_eq!(runs("0110100"), [[1, 3], [4, 5]]);
+        assert_eq!(runs("10011"), [[0, 1], [3, 5]]);
     }
 
     #[test]

@@ -4,8 +4,8 @@ use std::error::Error;
 
 use num_complex::Complex;
 use wgridrs::{
-    Bands, Baselines, Device, Image, Options, Plan, Run, degrid, grid, grid_from, grid_into,
-    memory, plan,
+    ATerms, Bands, Baselines, Device, Image, Options, Plan, Run, degrid, grid, grid_from,
+    grid_into, memory, plan, raster,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -198,6 +198,53 @@ fn gpu() -> TestResult {
     let plan = plan(baselines, geometry, options)?;
     // End gpu
     example.check(&grid(&plan, &example.visibilities)?, 4000.0);
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(not(feature = "gpu"), ignore = "needs a GPU")]
+fn a_terms() -> TestResult {
+    let example = Example::new()?;
+    let (baselines, image) = (example.baselines(), &example.geometry);
+    let beam = |_station: usize, _direction: [f64; 2]| {
+        [[Complex::ONE, Complex::ZERO], [Complex::ZERO, Complex::ONE]]
+    };
+    let (dish_diameter, wavelength) = (25.0, 0.2);
+    let stations_of_row = vec![[0, 1]; example.uvw.len()];
+    // XX and YY of each visibility.
+    let visibilities: Vec<_> = (example.visibilities.iter())
+        .flat_map(|&visibility| [visibility; 2])
+        .collect();
+    // Begin a-terms
+    let extent = dish_diameter / wavelength;
+    let raster = raster(image, extent)?;
+    let (stations, size) = (2, raster.size);
+    let mut responses = Vec::new();
+    for station in 0..stations {
+        for pixel in 0..raster.pixels() {
+            let index = [pixel / size[1], pixel % size[1]];
+            let direction = std::array::from_fn(|i| {
+                raster.centre[i] + (index[i] as f64 - (size[i] / 2) as f64) * raster.pixel_size[i]
+            });
+            responses.push(beam(station, direction));
+        }
+    }
+    let a_terms = ATerms {
+        responses: responses.into(),
+        // One set of responses for all rows, for example because they are close in time.
+        set_of_row: vec![0; stations_of_row.len()].into(),
+        stations_of_row: stations_of_row.into(),
+        stations,
+        extent,
+    };
+    let options = Options {
+        a_terms: Some(a_terms),
+        device: Device::Gpu(0),
+        ..Options::default()
+    };
+    let plan = plan(baselines, image, options)?;
+    // End a-terms
+    example.check(&grid(&plan, &visibilities)?, 8000.0);
     Ok(())
 }
 

@@ -69,6 +69,12 @@ fastest. A number at the end limits the image size, here to 4096²:
 DUCC0_NUM_THREADS=0 RUSTFLAGS="-C target-cpu=native" cargo bench --package wgridrs-testkit --bench scaling --features cuda -- 4096
 ```
 
+Compare the run time with and without A-terms on a GPU, and check the results with direct sums:
+
+```bash
+cargo run --release --package wgridrs-testkit --example a_terms --features cuda
+```
+
 ## Crates
 
 | Crate | Purpose |

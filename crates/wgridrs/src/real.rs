@@ -64,6 +64,9 @@ mod internal {
         /// Kernels for `(u, v, w)`.
         const WIDE_KERNELS: &'static [Parameters];
 
+        /// Relative distance between adjacent numbers.
+        const PRECISION: f64;
+
         /// Converts without loss.
         fn to_f64_exact(self) -> f64;
 
@@ -76,6 +79,7 @@ mod internal {
 
     impl Internal for f32 {
         type Vector<S: Simd> = S::f32s;
+        const PRECISION: f64 = Self::EPSILON as f64;
         const FLAT_KERNELS: &'static [Parameters] = table::FLAT_SINGLE;
         const WIDE_KERNELS: &'static [Parameters] = table::WIDE_SINGLE;
 
@@ -98,6 +102,7 @@ mod internal {
 
     impl Internal for f64 {
         type Vector<S: Simd> = S::f64s;
+        const PRECISION: Self = Self::EPSILON;
         const FLAT_KERNELS: &'static [Parameters] = table::FLAT_DOUBLE;
         const WIDE_KERNELS: &'static [Parameters] = table::WIDE_DOUBLE;
 

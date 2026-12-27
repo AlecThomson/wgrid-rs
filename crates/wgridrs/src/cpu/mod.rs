@@ -7,7 +7,7 @@ use rayon::prelude::*;
 use rustfft::FftDirection;
 
 use crate::Real;
-use crate::correct::correct;
+use crate::correct::{Attenuation, correct};
 use crate::index::{Entries, Index, Span, TILE, split, split_cell};
 use crate::kernel::{Parameters, Polynomials};
 use crate::layout::Layout;
@@ -89,7 +89,7 @@ impl<'p, T: Real> Engine<'p, T> {
                     .filter(|(_, occupied)| **occupied)
                     .for_each(|(row, _)| row.fill(Complex::ZERO));
             }
-            correct(self.layout, self.kernel, image);
+            correct(self.layout, Attenuation::Kernel(self.kernel), image);
         });
     }
 
@@ -102,7 +102,7 @@ impl<'p, T: Real> Engine<'p, T> {
         } else {
             image.to_vec()
         };
-        correct(self.layout, self.kernel, &mut image);
+        correct(self.layout, Attenuation::Kernel(self.kernel), &mut image);
         let mut grid = vec![Complex::ZERO; rows.cells * columns.cells];
         let mut active = Vec::new();
         let sink = Chunks::new(visibilities, OUTPUT_CHUNK);
@@ -184,8 +184,9 @@ impl<'p, T: Real> Engine<'p, T> {
         values.clear();
         values.resize(frequencies.len(), Complex::ZERO);
         let skip_zeros = source.is_some_and(|source| {
+            let values = values.as_chunks_mut::<1>().0;
             self.visibilities.read(span, source, values);
-            values.contains(&Complex::ZERO)
+            values.contains(&[Complex::ZERO])
         });
         dispatch!(self.level, _ => {
             let sample = |(&value, &frequency): (&Complex<T>, &f64)| {
@@ -216,7 +217,7 @@ impl<'p, T: Real> Engine<'p, T> {
         for (_, span) in entries {
             let values = samples.by_ref().take(span.count as usize);
             self.visibilities
-                .write(*span, values.map(|sample| sample.value), sink);
+                .write(*span, values.map(|sample| [sample.value]), sink);
         }
     }
 }

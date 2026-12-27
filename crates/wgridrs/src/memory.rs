@@ -1,9 +1,12 @@
 //! Memory needed by plans and transforms.
 
+use crate::a_terms::{ATerms, Raster};
 #[cfg(feature = "gpu")]
 use crate::gpu;
 use crate::index::Index;
 use crate::layout::MAX_CELLS;
+#[cfg(feature = "gpu")]
+use crate::patches::Subgrids;
 use crate::{Device, Error, Image, Options, Real, WTerm, cost, cpu, kernel};
 
 /// Upper bounds to the memory needed for a problem, in bytes.
@@ -30,6 +33,9 @@ pub struct Memory {
 /// Fails if the image is not valid or too large, or if the accuracy is out of reach.
 pub fn memory<T: Real>(image: &Image, options: &Options<'_, T>) -> Result<Memory, Error> {
     image.check()?;
+    if let Some(a_terms) = &options.a_terms {
+        return with_a_terms::<T>(image, a_terms, options.device);
+    }
     let w_correction = matches!(options.w_term, WTerm::Correct { .. });
     let depth = |support| if w_correction { support } else { 1 };
     let kernels = kernel::candidates::<T>(w_correction, options.epsilon, &options.oversampling)?;
@@ -61,4 +67,30 @@ pub fn memory<T: Real>(image: &Image, options: &Options<'_, T>) -> Result<Memory
         memory.per_visibility = memory.per_visibility.max(per_visibility);
     }
     Ok(memory)
+}
+
+#[cfg_attr(
+    not(feature = "gpu"),
+    expect(
+        clippy::extra_unused_type_parameters,
+        reason = "only GPUs have A-terms"
+    )
+)]
+fn with_a_terms<T: Real>(
+    image: &Image,
+    a_terms: &ATerms<'_>,
+    device: Device,
+) -> Result<Memory, Error> {
+    Raster::new(image, a_terms.extent)?;
+    match device {
+        Device::Cpu => Err(Error::ATermDevice),
+        #[cfg(feature = "gpu")]
+        Device::Gpu(_) => Ok(Memory {
+            fixed: gpu::fixed_memory::<T>(image.size)
+                + gpu::subgrids::fixed_memory(&a_terms.responses),
+            per_visibility: Subgrids::PER_VISIBILITY + gpu::subgrids::per_visibility::<T>(),
+        }),
+        #[cfg(not(feature = "gpu"))]
+        Device::Gpu(index) => Err(Error::NoDevice(index)),
+    }
 }

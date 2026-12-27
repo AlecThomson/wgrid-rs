@@ -64,9 +64,12 @@ impl Backend {
         match self {
             Self::Cpu => Ok(()),
             #[cfg(feature = "gpu")]
-            Self::Gpu(device) => Ok(wgridrs_gpu::Stack::check::<T::Number>(
-                device, cells, pixels, support,
-            )?),
+            Self::Gpu(device) => {
+                let shared = wgridrs_gpu::Convolution::shared_memory::<T::Number>(support);
+                Ok(wgridrs_gpu::Stack::check::<T::Number>(
+                    device, cells, pixels, shared, 0,
+                )?)
+            }
         }
     }
 }
