@@ -103,6 +103,16 @@ def model(name):
         fits.writeto(f"{name}-{suffix}.fits", data, header, overwrite=True)
 
 
+def prediction(table):
+    """The model, with zeros in rows that WSClean has not written, such as autocorrelations."""
+    values = np.zeros(table.getcol("FLAG").shape, np.complex64)
+    rows = range(table.nrows())
+    written = np.array([table.iscelldefined("MODEL_DATA", row) for row in rows])
+    if written.any():
+        values[written] = table.selectrows(np.flatnonzero(written)).getcol("MODEL_DATA")
+    return values
+
+
 def check(ms, name, each=None):
     with fits.open(f"{name}-model.fits") as hdus:
         header, data = hdus[0].header, np.squeeze(hdus[0].data)
@@ -111,7 +121,7 @@ def check(ms, name, each=None):
     m = np.radians(header["CDELT2"]) * (y + 1 - header["CRPIX2"])
     n = np.sqrt(1 - l**2 - m**2)
     table = ct.table(ms, ack=False)
-    predicted = table.getcol("MODEL_DATA")
+    predicted = prediction(table)
     predicted = (predicted[..., 0] + predicted[..., -1]) / 2
     p, q, time = (table.getcol(c) for c in ("ANTENNA1", "ANTENNA2", "TIME"))
     frequencies = ct.table(f"{ms}::SPECTRAL_WINDOW", ack=False).getcol("CHAN_FREQ")[0]
@@ -139,7 +149,7 @@ def clear(ms):
 def zeros(ms):
     table = ct.table(ms, ack=False)
     cross = table.getcol("ANTENNA1") != table.getcol("ANTENNA2")
-    filled = table.getcol("MODEL_DATA")[cross][..., 0] != 0
+    filled = prediction(table)[cross][..., 0] != 0
     good = ~table.getcol("FLAG")[cross][..., 0]
     length = np.linalg.norm(table.getcol("UVW")[cross], axis=1)
     print(
