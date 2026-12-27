@@ -562,14 +562,14 @@ impl<T: Real> Buffers<T> {
 
 /// The function `exp(β (√(1 − 4x²) − 1))` on `[−1/2, 1/2]`, the extent of a coarse image.
 #[derive(Debug, Clone, Copy)]
-struct Taper {
+pub(crate) struct Taper {
     beta: f64,
     /// Coordinate of the image edge.
-    edge: f64,
+    pub(crate) edge: f64,
 }
 
 impl Taper {
-    fn new(layout: &Layout, epsilon: f64) -> Self {
+    pub(crate) fn new(layout: &Layout, epsilon: f64) -> Self {
         let edge = [layout.rows, layout.columns]
             .map(|axis| 0.5 * axis.pixels as f64 / axis.cells as f64)
             .into_iter()
@@ -580,7 +580,7 @@ impl Taper {
         Self { beta, edge }
     }
 
-    fn evaluate(&self, x: f64) -> f64 {
+    pub(crate) fn evaluate(&self, x: f64) -> f64 {
         let base = (1.0 - 4.0 * x * x).max(0.0);
         (self.beta * (base.sqrt() - 1.0)).exp()
     }
@@ -588,7 +588,7 @@ impl Taper {
 
 /// Smallest number of cells around zero that hold the transform of `f`, except for a part with a
 /// root mean square of `tolerance` in image space.
-fn spread(f: impl Fn([f64; 2]) -> Complex64, tolerance: f64) -> usize {
+pub(crate) fn spread(f: impl Fn([f64; 2]) -> Complex64, tolerance: f64) -> usize {
     let mut values: Vec<Complex64> = pixels(PROBE).map(f).collect();
     let fft = FftPlanner::new().plan_fft_forward(PROBE);
     let mut scratch = vec![Complex64::ZERO; fft.get_inplace_scratch_len()];
@@ -620,7 +620,7 @@ fn pixels(size: usize) -> impl Iterator<Item = [f64; 2]> {
 }
 
 /// Direction cosine at a coordinate in units of the grid's extent.
-fn direction(axis: &Axis, x: f64) -> f64 {
+pub(crate) fn direction(axis: &Axis, x: f64) -> f64 {
     axis.centre + x * axis.cells as f64 * axis.pixel_size
 }
 

@@ -87,6 +87,15 @@ impl<T: Real> Plan<'_, T> {
         Some(work.cpu_engine(self.visibilities(work)))
     }
 
+    #[cfg(all(feature = "gpu", feature = "subgrid-prototype"))]
+    pub(crate) fn gpu_parts(&self) -> Option<(&wgridrs_gpu::Device, Visibilities<'_, T>, &Index)> {
+        let work = self.work.as_ref()?;
+        match &work.backend {
+            Backend::Cpu => None,
+            Backend::Gpu(device) => Some((device, self.visibilities(work), &work.index)),
+        }
+    }
+
     fn visibilities<'p>(&'p self, work: &'p Work) -> Visibilities<'p, T> {
         Visibilities {
             baselines: &self.baselines,

@@ -50,6 +50,9 @@ mod device;
 mod error;
 #[cfg(feature = "gpu")]
 mod gpu;
+#[cfg(all(feature = "gpu", feature = "subgrid-prototype"))]
+#[doc(hidden)]
+pub mod gpu_subgrid;
 mod image;
 mod index;
 mod kernel;

@@ -172,6 +172,15 @@ pub(crate) struct Placement {
     pub(crate) local: [f64; 3],
 }
 
+#[cfg(all(feature = "gpu", feature = "subgrid-prototype"))]
+impl RowFrame {
+    /// Position in grid cells and w-planes at a frequency divided by the speed of light. The w-planes
+    /// count from `w = 0`.
+    pub(crate) fn at(&self, scale: f64) -> [f64; 3] {
+        self.cells.map(|x| x * scale)
+    }
+}
+
 impl Layout {
     pub(crate) fn new(
         geometry: &Image,

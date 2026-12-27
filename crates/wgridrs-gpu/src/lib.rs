@@ -21,9 +21,14 @@ mod fft;
 mod sampling;
 mod sky;
 mod stack;
+#[cfg(feature = "subgrid-prototype")]
+mod subgrid;
 
 pub use device::{Device, Download, Error, Precision, Real, Staging, with_stream};
 pub use fft::size_at_least;
 pub use sampling::{Chunk, MAX_CHUNK, Samples, TILE};
 pub use sky::{Sky, SkyBuffers};
 pub use stack::{Batch, Direction, Screen, Shape, Stack, Window};
+#[cfg(feature = "subgrid-prototype")]
+#[doc(hidden)]
+pub use subgrid::{Raster, Subgrid, SubgridSamples, Subgridder};

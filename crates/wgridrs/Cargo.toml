@@ -28,7 +28,7 @@ vulkan = ["gpu", "wgridrs-gpu/vulkan"]
 # Any of the above.
 gpu = ["dep:bytemuck", "dep:wgridrs-gpu", "num-complex/bytemuck"]
 # Tests the design for w-towers and A-terms. Not part of the interface, and never to be released.
-subgrid-prototype = []
+subgrid-prototype = ["wgridrs-gpu?/subgrid-prototype"]
 
 [lints]
 workspace = true

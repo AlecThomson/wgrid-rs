@@ -215,7 +215,7 @@ impl Coefficients {
 
 /// Adds to numbers that several workgroups share.
 #[cube]
-trait Accumulate: Send + Sync + 'static {
+pub(crate) trait Accumulate: Send + Sync + 'static {
     /// How the device stores a number.
     type Cell: Scalar;
 
@@ -223,7 +223,7 @@ trait Accumulate: Send + Sync + 'static {
 }
 
 /// Adds with one instruction.
-struct Native<T>(PhantomData<T>);
+pub(crate) struct Native<T>(PhantomData<T>);
 
 #[cube]
 impl<T: Float> Accumulate for Native<T> {
@@ -235,7 +235,7 @@ impl<T: Float> Accumulate for Native<T> {
 }
 
 /// Exchanges the bits until no other workgroup has changed them in the meantime.
-struct Exchange<I>(PhantomData<I>);
+pub(crate) struct Exchange<I>(PhantomData<I>);
 
 #[cube]
 impl<I: Int> Accumulate for Exchange<I> {

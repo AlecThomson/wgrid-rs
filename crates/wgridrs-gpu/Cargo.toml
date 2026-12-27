@@ -27,6 +27,8 @@ rustfft.workspace = true
 cuda = ["cubecl/cuda", "dep:llvm-sys"]
 hip = ["cubecl/hip", "dep:llvm-sys"]
 metal = ["cubecl/metal"]
+# Tests the design for A-terms. Never to be released.
+subgrid-prototype = []
 vulkan = ["cubecl/vulkan"]
 
 [lints]

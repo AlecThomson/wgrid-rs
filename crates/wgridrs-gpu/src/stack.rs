@@ -84,10 +84,10 @@ impl Batch {
 #[derive(Debug)]
 pub struct Stack {
     device: Device,
-    shape: Shape,
+    pub(crate) shape: Shape,
     coefficients: Coefficients,
     fft: Fft,
-    grid: Handle,
+    pub(crate) grid: Handle,
     scratch: Handle,
     image: Handle,
     /// Phase of the first plane in turns, and the step from one plane to the next.
