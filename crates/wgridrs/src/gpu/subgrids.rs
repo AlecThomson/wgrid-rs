@@ -117,7 +117,7 @@ impl<'p, T: Real> Engine<'p, T> {
 
     /// Subgrids that share a layer.
     fn layers(&self) -> impl Iterator<Item = &'p [Patch]> {
-        self.subgrids.patches.chunk_by(|a, b| a.layer == b.layer)
+        self.subgrids.patches().chunk_by(|a, b| a.layer == b.layer)
     }
 
     fn subgridder(&self) -> Subgridder {
@@ -141,7 +141,7 @@ impl<'p, T: Real> Engine<'p, T> {
     /// The grid rows from the first to the last that a subgrid covers.
     fn occupied_rows(&self) -> Window {
         let cells = self.visibilities.layout.rows.cells;
-        let centres = self.subgrids.patches.iter().map(|patch| patch.centre[0]);
+        let centres = self.subgrids.patches().iter().map(|patch| patch.centre[0]);
         let [low, high] = centres.fold([i32::MAX, i32::MIN], |[low, high], row| {
             [low.min(row), high.max(row)]
         });
@@ -230,7 +230,7 @@ impl<'p, T: Real> Engine<'p, T> {
         let [row, column] = patch.centre.map(f64::from);
         values.fill([Complex::ZERO; C]);
         let mut start = 0;
-        for span in &patch.spans {
+        for span in self.subgrids.spans(patch) {
             let end = start + span.count as usize;
             if let Some(source) = source {
                 self.visibilities
@@ -265,7 +265,7 @@ impl<'p, T: Real> Engine<'p, T> {
                 .with_min_len(JOB)
                 .for_each(|(patch, values)| {
                     let mut values = values.iter().copied();
-                    for span in &patch.spans {
+                    for span in self.subgrids.spans(patch) {
                         let part = values.by_ref().take(span.count as usize);
                         self.visibilities.write(*span, part, sink);
                     }

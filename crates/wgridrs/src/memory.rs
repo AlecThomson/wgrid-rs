@@ -69,7 +69,9 @@ pub fn memory<T: Real>(image: &Image, options: &Options<'_, T>) -> Result<Memory
     #[cfg(feature = "gpu")]
     if options.device != Device::Cpu && options.oversampling.contains(&Raster::OVERSAMPLING) {
         let per_visibility = Subgrids::PER_VISIBILITY + gpu::subgrids::per_visibility::<T>(1);
-        memory.per_visibility = memory.per_visibility.max(per_visibility);
+        memory.per_visibility = (memory.per_visibility)
+            .max(per_visibility)
+            .max(Subgrids::PEAK_BY_POSITION);
     }
     Ok(memory)
 }
@@ -95,8 +97,9 @@ fn with_a_terms<T: Real>(
         Device::Gpu(_) => Ok(Memory {
             fixed: gpu::fixed_memory::<T>(image.size)
                 + gpu::subgrids::fixed_memory(&a_terms.responses),
-            per_visibility: Subgrids::PER_VISIBILITY
-                + gpu::subgrids::per_visibility::<T>(correlations),
+            per_visibility: (Subgrids::PER_VISIBILITY
+                + gpu::subgrids::per_visibility::<T>(correlations))
+            .max(Subgrids::PEAK_BY_BASELINE),
         }),
         #[cfg(not(feature = "gpu"))]
         Device::Gpu(index) => Err(Error::NoDevice(index)),

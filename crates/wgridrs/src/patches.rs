@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use crate::Error;
 use crate::a_terms::{ATerms, Raster};
 use crate::baselines::Coordinates;
-use crate::index::{Entries, Index, Span, count, selected_runs, split};
+use crate::index::{Entries, Index, Span, selected_runs, split};
 use crate::layout::{Extent, Layout, MAX_CELLS, RowFrame, to_count};
 use crate::taper::{Probe, Taper};
 
@@ -56,16 +56,72 @@ pub(crate) struct Patch {
     pub(crate) centre: [i32; 2],
     /// Indices of the responses of the two stations. Not used without A-terms.
     pub(crate) responses: [u32; 2],
-    pub(crate) spans: Vec<Span>,
+    /// Indices of its spans.
+    spans: Range<usize>,
     /// Number of visibilities.
     pub(crate) count: usize,
+}
+
+/// Patches with their visibilities.
+#[derive(Debug, Clone, Default)]
+struct Patches {
+    list: Vec<Patch>,
+    /// The visibilities of all patches.
+    spans: Vec<Span>,
+}
+
+impl Patches {
+    fn with_capacity(patches: usize, spans: usize) -> Self {
+        Self {
+            list: Vec::with_capacity(patches),
+            spans: Vec::with_capacity(spans),
+        }
+    }
+
+    fn push(
+        &mut self,
+        layer: usize,
+        centre: [i32; 2],
+        responses: [u32; 2],
+        spans: impl Iterator<Item = Span>,
+    ) {
+        let first = self.spans.len();
+        self.spans.extend(spans);
+        self.list.push(Patch {
+            layer,
+            centre,
+            responses,
+            spans: first..self.spans.len(),
+            count: (self.spans[first..].iter())
+                .map(|span| span.count as usize)
+                .sum(),
+        });
+    }
+
+    /// Joins the patches of several parts.
+    fn concat(parts: Vec<Self>) -> Self {
+        let total = |length: fn(&Self) -> usize| parts.iter().map(length).sum();
+        let mut result = Self::with_capacity(
+            total(|part| part.list.len()),
+            total(|part| part.spans.len()),
+        );
+        for Self { list, spans } in parts {
+            let offset = result.spans.len();
+            result.spans.extend(spans);
+            result.list.extend(list.into_iter().map(|patch| Patch {
+                spans: patch.spans.start + offset..patch.spans.end + offset,
+                ..patch
+            }));
+        }
+        result
+    }
 }
 
 /// All visibilities, divided into patches.
 #[derive(Debug, Clone)]
 pub(crate) struct Subgrids {
     /// In ascending order of their layers.
-    pub(crate) patches: Vec<Patch>,
+    patches: Patches,
     /// Edge length of the subgrids in cells.
     pub(crate) size: usize,
     pub(crate) taper: Taper,
@@ -187,10 +243,32 @@ fn choose(
 }
 
 impl Subgrids {
-    /// Upper bound to the memory needed per visibility, in bytes, also while they are divided.
-    pub(crate) const PER_VISIBILITY: usize =
-        // Vectors can take up twice their length while they grow.
-        2 * (size_of::<Patch>() + size_of::<Span>()) + size_of::<Entry>();
+    /// Upper bound to the memory needed per visibility, in bytes.
+    pub(crate) const PER_VISIBILITY: usize = size_of::<Patch>() + size_of::<Span>();
+
+    /// The same while they are divided by baseline.
+    pub(crate) const PEAK_BY_BASELINE: usize =
+        // Vectors can take up twice their length while they grow, and are then joined.
+        3 * Self::PER_VISIBILITY + size_of::<Row>();
+
+    /// The same while they are divided by position.
+    pub(crate) const PEAK_BY_POSITION: usize = {
+        let joined = Index::PER_VISIBILITY + Self::PER_VISIBILITY;
+        if joined > Index::PEAK_PER_VISIBILITY {
+            joined
+        } else {
+            Index::PEAK_PER_VISIBILITY
+        }
+    };
+
+    pub(crate) fn patches(&self) -> &[Patch] {
+        &self.patches.list
+    }
+
+    /// The visibilities of a patch.
+    pub(crate) fn spans(&self, patch: &Patch) -> &[Span] {
+        &self.patches.spans[patch.spans.clone()]
+    }
 
     /// Divides the visibilities for which `selected`, given their index, is true.
     ///
@@ -216,18 +294,20 @@ impl Subgrids {
             selected: &selected,
             cells: division.cells as f64,
         };
-        let mut patches: Vec<Patch> = tracks(baselines, &layout, a_terms, &selected)
+        let parts = tracks(baselines, &layout, a_terms, &selected)
             .into_par_iter()
-            .flat_map_iter(|track| {
-                let mut patches = Vec::new();
+            .map(|track| {
+                let mut patches = Patches::default();
                 let channels = 0..track.frequencies.len();
                 divider.divide(&track, 0..track.rows.len(), channels, &mut patches);
                 patches
             })
             .collect();
-        patches.par_sort_unstable_by_key(|patch| {
+        let mut patches = Patches::concat(parts);
+        let Patches { list, spans } = &mut patches;
+        list.par_sort_unstable_by_key(|patch| {
             let tile = patch.centre.map(|cell| cell.div_euclid(TILE));
-            (patch.layer, tile, patch.spans[0])
+            (patch.layer, tile, spans[patch.spans.start])
         });
         Ok((
             Self {
@@ -277,34 +357,41 @@ impl Subgrids {
             .filter(|&(_, layers, _)| layers as f64 <= MAX_CELLS)
             .collect();
         divisions.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let index = |layout: &Layout, edge: i32| {
+            Index::new(baselines, layout, |cell| cell.div_euclid(edge), &selected)
+        };
+        // Holds the last index too, which is usually that of the best division. Keeping all of them would
+        // take more memory.
+        let mut last = None;
         let mut best = None;
         for (least, layers, division) in divisions {
             if least >= limit {
                 break;
             }
+            drop(last.take());
             let layout = layout.layered(extent.w, layers);
             let edge = to_cell(division.cells as f64);
-            let index = Index::new(baselines, &layout, |cell| cell.div_euclid(edge), &selected);
+            let index = index(&layout, edge);
             let time = time(layers, division.size, blocks(&index).count());
-            if time < limit {
+            let is_best = time < limit;
+            if is_best {
                 limit = time;
-                best = Some((index, layout, division));
+                best = Some((layout, edge, division));
             }
+            last = is_best.then_some(index);
         }
-        let (index, layout, division) = best?;
-        let edge = to_cell(division.cells as f64);
-        let patches = blocks(&index)
-            .map(|entries| {
-                let key = entries[0].0;
-                Patch {
-                    layer: key.plane as usize,
-                    centre: key.tile.map(|tile| tile * edge + edge / 2),
-                    responses: [0; 2],
-                    spans: entries.iter().map(|&(_, span)| span).collect(),
-                    count: count(entries),
-                }
-            })
-            .collect();
+        let (layout, edge, division) = best?;
+        let index = last.unwrap_or_else(|| index(&layout, edge));
+        let mut patches = Patches::with_capacity(blocks(&index).count(), index.len());
+        for entries in blocks(&index) {
+            let key = entries[0].0;
+            patches.push(
+                key.plane as usize,
+                key.tile.map(|tile| tile * edge + edge / 2),
+                [0; 2],
+                entries.iter().map(|&(_, span)| span),
+            );
+        }
         let subgrids = Self {
             patches,
             size: division.size,
@@ -386,7 +473,7 @@ impl<S: Fn(usize) -> bool> Divider<'_, S> {
         track: &Track<'_>,
         rows: Range<usize>,
         channels: Range<usize>,
-        patches: &mut Vec<Patch>,
+        patches: &mut Patches,
     ) {
         // Visibilities that are not used can be outside all layers.
         let is_used = track.rows[rows.clone()].iter().any(|row| {
@@ -409,26 +496,19 @@ impl<S: Fn(usize) -> bool> Divider<'_, S> {
             && length(row).max(length(column)) <= self.cells
             && distance <= REACH;
         if fits || count == 1 {
-            let spans: Vec<Span> = (track.rows[rows].iter())
-                .flat_map(|row| {
-                    let offset = self.baselines.visibility_range(row.index).start;
-                    selected_runs(channels.clone(), move |channel| {
-                        (self.selected)(offset + channel)
-                    })
-                    .map(|run| Span {
-                        row: to_u32(row.index),
-                        channel: to_u32(run.start),
-                        count: to_u32(run.len()),
-                    })
+            let spans = (track.rows[rows].iter()).flat_map(|row| {
+                let offset = self.baselines.visibility_range(row.index).start;
+                selected_runs(channels.clone(), move |channel| {
+                    (self.selected)(offset + channel)
                 })
-                .collect();
-            patches.push(Patch {
-                layer,
-                centre: [row, column].map(|[low, high]| to_cell(f64::midpoint(low, high))),
-                responses: track.responses,
-                count: spans.iter().map(|span| span.count as usize).sum(),
-                spans,
+                .map(|run| Span {
+                    row: to_u32(row.index),
+                    channel: to_u32(run.start),
+                    count: to_u32(run.len()),
+                })
             });
+            let centre = [row, column].map(|[low, high]| to_cell(f64::midpoint(low, high)));
+            patches.push(layer, centre, track.responses, spans);
             return;
         }
         // Splits the direction along which the patch is larger, relative to the limits.

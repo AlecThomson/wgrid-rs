@@ -143,7 +143,8 @@ typedef struct {
   double epsilon;
 
   /* Limits to the ratio of grid to image size. Lower values save memory. GPUs have a method that is
-   * faster for few visibilities and needs a ratio of 1.25 within the limits. Default: 1.1 and 2.6. */
+   * faster for few visibilities and needs a ratio of 1.25 within the limits. Default: 1.1 and 2.6.
+   */
   double oversampling[2];
 
   /* If not null, only visibilities whose entry is true are used. With A-terms, there is one for
