@@ -1,6 +1,14 @@
 //! Times the prototype of A-terms on a GPU, and compares it with direct sums.
 //!
-//! The arguments are the numbers of pixels, stations, integrations and channels.
+//! The arguments are the numbers of pixels, stations, integrations and channels. The field has the same
+//! size for any number of pixels, and so have the subgrids.
+
+#![expect(
+    clippy::print_stdout,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a program that prints measurements"
+)]
 
 use std::error::Error;
 use std::f64::consts::TAU;
@@ -15,9 +23,12 @@ use wgridrs_testkit::{Array, DEVICE, Observation, random_phasors, relative_l2};
 
 /// Relative accuracy apart from that of the A-terms.
 const EPSILON: f64 = 1e-4;
-/// Cells that a pair of responses extends a visibility by. The dishes have a diameter of 12 m, so this
-/// is about 6 for the default image.
-const SUPPORT: usize = 8;
+/// Edge length of the image in radians.
+const FIELD: f64 = 0.0993;
+/// Cells that a pair of responses extends a visibility by. Dishes with a diameter of 12 m need about 6.
+const SUPPORTS: [usize; 2] = [4, 8];
+/// Distances between layers in w-planes.
+const HEIGHTS: [f64; 3] = [1.0, 4.0, 8.0];
 /// Number of pixels to compare with direct sums.
 const SOURCES: usize = 12;
 
@@ -75,7 +86,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let baselines = observation.baselines();
     let geometry = Image {
         size: [pixels; 2],
-        pixel_size: [(2.5_f64 / 3600.0).to_radians(); 2],
+        pixel_size: [FIELD / pixels as f64; 2],
         ..Image::default()
     };
     let count = baselines.visibilities();
@@ -100,8 +111,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(|i| {
             let radius = 0.3 * pixels as f64 * (i as f64 + 0.5) / SOURCES as f64;
             let (y, x) = (2.4 * i as f64).sin_cos();
-            let index = |x: f64| (radius * x).round() as isize + pixels as isize / 2;
-            index(x) as usize * pixels + index(y) as usize
+            let index = |x: f64| (radius.mul_add(x, 0.5 * pixels as f64)).round() as usize;
+            index(x) * pixels + index(y)
         })
         .collect();
     let mut sky = vec![0.0_f32; pixels * pixels];
@@ -109,7 +120,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         sky[source] = 1.0;
     }
     println!(
-        "integrations  size  height |  subgrids layers margin | A-terms  prepare  grid  degrid | errors"
+        "integrations  size  support  height |  subgrids layers margin | A-terms  prepare  grid  degrid | errors"
     );
     for integrations in [30, 1] {
         let rows: Vec<RowATerms> = (observation.stations.iter())
@@ -124,12 +135,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             let start = Instant::now();
             let responses = respond(&plan, [slots, stations], size, response);
             let responding = start.elapsed().as_secs_f64();
-            for height in [1.0, 4.0, 8.0, 16.0] {
+            for (support, height) in SUPPORTS.iter().flat_map(|&s| HEIGHTS.map(|h| (s, h))) {
                 let a_terms = ATerms {
                     rows: &rows,
                     stations,
                     responses: &responses,
-                    support: SUPPORT,
+                    support,
                 };
                 let prepare = || GpuSubgridPlan::new(&plan, &a_terms, size, height, EPSILON);
                 let Ok((Some(subgrids), preparing)) = time(prepare) else {
@@ -144,7 +155,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .collect();
                 let [number, layers, margin] = subgrids.summary();
                 println!(
-                    "{integrations:12} {size:5} {height:7} | {number:9} {layers:6} {margin:6} | \
+                    "{integrations:12} {size:5} {support:8} {height:7} | {number:9} {layers:6} {margin:6} | \
                      {responding:7.3} {preparing:8.3} {gridding:5.3} {degridding:7.3} | {:.1e} {:.1e}",
                     relative_l2(&image, &exact.gridded),
                     relative_l2(&predicted, &exact.degridded),
