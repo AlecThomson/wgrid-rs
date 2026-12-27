@@ -236,6 +236,7 @@ fn a_terms() -> TestResult {
         stations_of_row: stations_of_row.into(),
         stations,
         extent,
+        ..ATerms::default()
     };
     let options = Options {
         a_terms: Some(a_terms),

@@ -26,6 +26,9 @@ int main(void) {
       .uvw = uvw, .rows = 2, .frequencies = frequencies, .channels = 2};
   const wgridrs_options options = wgridrs_options_default();
   wgridrs_image geometry = {.size = {8, 6}};
+  wgridrs_image raster;
+  wgridrs_a_terms a_terms = {0};
+  wgridrs_options with_a_terms = options;
 
   if (strncmp(wgridrs_version(), PACKAGE_VERSION, strlen(PACKAGE_VERSION)) != 0) {
     fprintf(stderr, "has version %s\n", wgridrs_version());
@@ -40,6 +43,19 @@ int main(void) {
   if (!wgridrs_memory_f32(&geometry, &options, &memory) || memory.fixed == 0 ||
       memory.per_visibility == 0) {
     fprintf(stderr, "does not estimate memory\n");
+    return 1;
+  }
+
+  if (wgridrs_raster(&geometry, -1.0, &raster) ||
+      strstr(wgridrs_last_error(), "extent -1") == NULL) {
+    fprintf(stderr, "accepts a negative extent\n");
+    return 1;
+  }
+  with_a_terms.a_terms = &a_terms;
+  a_terms.polarisation = (wgridrs_polarisation)1;
+  if (wgridrs_plan_new_f32(&baselines, &geometry, &with_a_terms, NULL) != NULL ||
+      strstr(wgridrs_last_error(), "polarisation 1") == NULL) {
+    fprintf(stderr, "accepts an unknown polarisation\n");
     return 1;
   }
 

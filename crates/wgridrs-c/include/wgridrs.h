@@ -64,6 +64,55 @@ typedef struct {
   double centre[2];
 } wgridrs_image;
 
+/* The directions in which A-terms need the responses, as the pixels of a coarse image.
+ *
+ * It is about 1.25 times as wide as `image`. `extent` is the largest distance on the uv-plane, in
+ * wavelengths, by which the responses of two stations spread a visibility. For dishes, it is their
+ * diameter. In double precision, a larger value than that allows for higher accuracies. In single
+ * precision, the limit is about 5e-5. Returns false on failure. */
+bool wgridrs_raster(const wgridrs_image *image, double extent, wgridrs_image *raster);
+
+/* Which correlations a plan with A-terms uses, and which images it has. */
+typedef enum {
+  /* The diagonal correlations, XX and YY or RR and LL, and the image that is the sum of both. */
+  WGRIDRS_INTENSITY = 0
+} wgridrs_polarisation;
+
+/* Responses of the stations that depend on direction.
+ *
+ * A row between the stations p and q measures V = sum over pixels of A_p B A_q^H exp(−i phase),
+ * where B is the intensity times the identity matrix. Plans with A-terms have two visibilities for
+ * each row and channel, one after the other: the diagonal elements of V. Weights and masks still
+ * have one entry for each row and channel.
+ *
+ * Initialise it with {0}, because later versions may add members. */
+typedef struct {
+  /* 2 × 2 matrices, with four elements each. Their axes are the set, the station, l and m of
+   * wgridrs_raster, the feed, and the polarisation of the sky. The last one varies fastest. A set
+   * can be a time interval, a frequency or a pointing. */
+  const wgridrs_complex_f32 *responses;
+
+  /* Number of matrices: sets times stations times pixels of the raster. */
+  size_t matrices;
+
+  /* Number of stations in each set. */
+  size_t stations;
+
+  /* Index of the set that each row uses. */
+  const size_t *set_of_row;
+
+  /* The stations p and q of each row, in either order. */
+  const size_t *stations_of_row;
+
+  /* Number of rows, as in the baselines. */
+  size_t rows;
+
+  /* The value that was given to wgridrs_raster. */
+  double extent;
+
+  wgridrs_polarisation polarisation;
+} wgridrs_a_terms;
+
 /* Accuracy and selection of the visibilities.
  *
  * Start from wgridrs_options_default(). */
@@ -90,6 +139,9 @@ typedef struct {
   /* Index of the GPU that runs the transforms, or -1 for the CPU. The library has to be built for
    * this kind of GPU. Default: -1. */
   int gpu;
+
+  /* If not null, the responses of the stations. They need a GPU for now. Default: null. */
+  const wgridrs_a_terms *a_terms;
 } wgridrs_options;
 
 wgridrs_options wgridrs_options_default(void);
@@ -125,11 +177,12 @@ typedef struct wgridrs_plan_f64 wgridrs_plan_f64;
 
 /* Makes a plan for calculations in single or double precision.
  *
- * If weights is not null, it has one entry per visibility. Visibilities are multiplied by their
- * weight before gridding and after degridding. Those with zero weight are not used.
+ * If weights is not null, it has one entry per visibility, or per pair of them with A-terms.
+ * Visibilities are multiplied by their weight before gridding and after degridding. Those with zero
+ * weight are not used.
  *
- * The arrays in baselines and options, and the weights, must stay valid and unchanged until the
- * plan is freed. Returns null on failure. */
+ * The arrays in baselines, options and A-terms, and the weights, must stay valid and unchanged
+ * until the plan is freed. Returns null on failure. */
 wgridrs_plan_f32 *wgridrs_plan_new_f32(const wgridrs_baselines *baselines,
                                        const wgridrs_image *image, const wgridrs_options *options,
                                        const float *weights);
@@ -170,7 +223,7 @@ typedef struct {
   /* Index of the first visibility in an array of all visibilities. */
   size_t index;
 
-  /* Number of channels. */
+  /* Number of visibilities: one for each channel, or two with A-terms. */
   size_t count;
 } wgridrs_run;
 

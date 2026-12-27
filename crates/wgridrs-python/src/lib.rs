@@ -6,11 +6,14 @@
 use std::ops::RangeInclusive;
 
 use num_complex::Complex;
-use numpy::{Element, PyArrayDyn, PyArrayMethods, PyReadonlyArrayDyn, PyReadwriteArrayDyn};
+use numpy::{
+    Element, PyArrayDyn, PyArrayMethods, PyReadonlyArrayDyn, PyReadwriteArrayDyn,
+    PyUntypedArrayMethods,
+};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuilder};
-use wgridrs::{Bands, Baselines, Device, Image, Memory, Options, Real, WTerm};
+use wgridrs::{ATerms, Bands, Baselines, Device, Image, Memory, Options, Real, WTerm};
 
 /// A plan of either precision.
 #[pyclass(frozen, module = "wgridrs._core")]
@@ -75,6 +78,42 @@ fn copy<T: Element + Copy>(array: &PyReadonlyArrayDyn<'_, T>) -> PyResult<Vec<T>
     Ok(array.as_slice()?.to_vec())
 }
 
+/// The attributes of `wgridrs.ATerms`.
+#[derive(FromPyObject)]
+struct PyATerms<'py> {
+    responses: PyReadonlyArrayDyn<'py, Complex<f32>>,
+    set_of_row: PyReadonlyArrayDyn<'py, usize>,
+    stations_of_row: PyReadonlyArrayDyn<'py, usize>,
+    extent: f64,
+}
+
+impl PyATerms<'_> {
+    fn view(&self) -> PyResult<ATerms<'_>> {
+        let responses = self.responses.as_slice()?;
+        Ok(ATerms {
+            responses: responses.as_chunks().0.as_chunks().0.into(),
+            set_of_row: self.set_of_row.as_slice()?.into(),
+            stations_of_row: self.stations_of_row.as_slice()?.as_chunks().0.into(),
+            // The axes are the set, the station, l, m, the feed and the polarisation.
+            stations: self.responses.shape()[1],
+            extent: self.extent,
+            ..ATerms::default()
+        })
+    }
+
+    fn copy(&self) -> PyResult<ATerms<'static>> {
+        let view = self.view()?;
+        Ok(ATerms {
+            responses: view.responses.into_owned().into(),
+            set_of_row: view.set_of_row.into_owned().into(),
+            stations_of_row: view.stations_of_row.into_owned().into(),
+            stations: view.stations,
+            extent: view.extent,
+            polarisation: view.polarisation,
+        })
+    }
+}
+
 /// The arguments of [`plan`] that do not depend on the precision.
 struct Description {
     baselines: Baselines<'static>,
@@ -82,6 +121,7 @@ struct Description {
     w_term: WTerm,
     epsilon: f64,
     oversampling: RangeInclusive<f64>,
+    a_terms: Option<ATerms<'static>>,
     mask: Option<Vec<bool>>,
     threads: usize,
     device: Device,
@@ -98,6 +138,7 @@ fn make_plan<T: Real + Element>(
         w_term,
         epsilon,
         oversampling,
+        a_terms,
         mask,
         threads,
         device,
@@ -109,7 +150,7 @@ fn make_plan<T: Real + Element>(
         w_term,
         epsilon,
         oversampling,
-        a_terms: None,
+        a_terms,
         weights: weights.map(Into::into),
         mask: mask.map(Into::into),
         device,
@@ -183,6 +224,7 @@ fn plan(
     divide_by_n: bool,
     epsilon: f64,
     oversampling: [f64; 2],
+    a_terms: Option<PyATerms<'_>>,
     weights: Option<&Bound<'_, PyAny>>,
     mask: Option<PyReadonlyArrayDyn<'_, bool>>,
     threads: usize,
@@ -207,6 +249,7 @@ fn plan(
         w_term: w_term(correct_w, divide_by_n),
         epsilon,
         oversampling: oversampling[0]..=oversampling[1],
+        a_terms: a_terms.as_ref().map(PyATerms::copy).transpose()?,
         mask: mask.as_ref().map(copy).transpose()?,
         threads,
         device: device(gpu),
@@ -218,14 +261,38 @@ fn plan(
     }))
 }
 
+/// Returns the size, pixel size and centre of the raster.
+#[pyfunction]
+fn raster(
+    size: [usize; 2],
+    pixel_size: [f64; 2],
+    centre: [f64; 2],
+    extent: f64,
+) -> PyResult<([usize; 2], [f64; 2], [f64; 2])> {
+    let image = Image {
+        size,
+        pixel_size,
+        centre,
+    };
+    let raster = wgridrs::raster(&image, extent).map_err(|error| value_error(&error))?;
+    Ok((raster.size, raster.pixel_size, raster.centre))
+}
+
 /// Returns upper bounds to the fixed memory and the memory for each visibility.
 #[pyfunction]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::needless_pass_by_value,
+    reason = "Python passes them by name, and PyO3 creates the arrays for the call"
+)]
 fn memory(
     double: bool,
     size: [usize; 2],
+    pixel_size: [f64; 2],
     correct_w: bool,
     epsilon: f64,
     oversampling: [f64; 2],
+    a_terms: Option<PyATerms<'_>>,
     threads: usize,
     gpu: Option<usize>,
 ) -> PyResult<(usize, usize)> {
@@ -234,12 +301,14 @@ fn memory(
         w_term: WTerm,
         epsilon: f64,
         [min, max]: [f64; 2],
+        a_terms: Option<ATerms<'_>>,
         gpu: Option<usize>,
     ) -> Result<Memory, wgridrs::Error> {
         let options = Options::<T> {
             w_term,
             epsilon,
             oversampling: min..=max,
+            a_terms,
             device: device(gpu),
             ..Options::default()
         };
@@ -248,18 +317,18 @@ fn memory(
 
     let image = Image {
         size,
-        // Does not matter.
-        pixel_size: [1.0; 2],
+        pixel_size,
         ..Image::default()
     };
     let w_term = w_term(correct_w, false);
+    let a_terms = a_terms.as_ref().map(PyATerms::view).transpose()?;
     let estimate = if double {
         estimate::<f64>
     } else {
         estimate::<f32>
     };
     let memory = install(make_pool(threads)?.as_ref(), || {
-        estimate(&image, w_term, epsilon, oversampling, gpu)
+        estimate(&image, w_term, epsilon, oversampling, a_terms, gpu)
     })
     .map_err(|error| value_error(&error))?;
     Ok((memory.fixed, memory.per_visibility))
@@ -300,7 +369,7 @@ fn degrid(
 #[pymodule]
 mod _core {
     #[pymodule_export]
-    use super::{Plan, degrid, grid, memory, plan};
+    use super::{Plan, degrid, grid, memory, plan, raster};
     #[pymodule_export]
     const VERSION: &str = wgridrs::VERSION;
 }

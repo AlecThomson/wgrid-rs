@@ -177,6 +177,16 @@ Run on a GPU, here the first one:
 :dedent:
 ```
 
+Apply the [responses of the stations](conventions.md#a-terms), which needs a GPU. Here `beam` is your
+function for the four elements of the response of a station in a direction:
+
+```{literalinclude} ../crates/wgridrs-c/tests/guide.cpp
+:language: c++
+:start-after: Begin a-terms
+:end-before: End a-terms
+:dedent:
+```
+
 A plan or estimate that cannot be made throws `std::invalid_argument` in C++. If a GPU fails while it
 grids or degrids, that throws `std::runtime_error`. In C, `wgridrs_plan_new_f32` returns null, the
 other functions that can fail return false, and `wgridrs_last_error` describes the reason.

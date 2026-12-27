@@ -1,6 +1,7 @@
 // Tests the code in docs/c.md, which continues examples/image.cpp.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -158,6 +159,42 @@ void test_gpu() {
   wgridrs::grid(plan, visibilities, image);
   check(has_source(image, 4000), "gpu");
 }
+
+// The responses of a feed to both polarisations of the sky are next to each other.
+std::array<std::complex<float>, 4> beam(std::size_t, double, double) { return {1, 0, 0, 1}; }
+
+void test_a_terms() {
+  const double dish_diameter = 25;
+  const double wavelength = 0.2;
+  const std::vector<std::size_t> set_of_row(1000);
+  std::vector<std::size_t> stations_of_row;
+  for (int row = 0; row < 1000; ++row) stations_of_row.insert(stations_of_row.end(), {0, 1});
+  wgridrs::Options options;
+  options.gpu = 0;
+  // Begin a-terms
+  const double extent = dish_diameter / wavelength;
+  const wgridrs::Image raster = wgridrs::raster(geometry, extent);
+  const std::size_t stations = 2;
+  std::vector<std::complex<float>> responses;
+  for (std::size_t station = 0; station < stations; ++station) {
+    for (std::size_t i = 0; i < raster.size[0]; ++i) {
+      for (std::size_t j = 0; j < raster.size[1]; ++j) {
+        const double l = raster.centre[0] + (i - raster.size[0] / 2.0) * raster.pixel_size[0];
+        const double m = raster.centre[1] + (j - raster.size[1] / 2.0) * raster.pixel_size[1];
+        for (const std::complex<float> element : beam(station, l, m)) responses.push_back(element);
+      }
+    }
+  }
+  const wgridrs::ATerms a_terms(responses, stations, set_of_row, stations_of_row, extent);
+  options.a_terms = &a_terms;
+  const auto plan = wgridrs::plan<float>(baselines, geometry, options);
+  // End a-terms
+  std::vector<std::complex<float>> both;
+  for (const std::complex<float> visibility : visibilities) both.insert(both.end(), 2, visibility);
+  std::vector<float> image(plan.pixels);
+  wgridrs::grid(plan, both, image);
+  check(has_source(image, 8000), "a-terms");
+}
 #endif
 
 }  // namespace
@@ -174,6 +211,7 @@ int main() {
   test_threads();
 #ifdef TEST_GPU
   test_gpu();
+  test_a_terms();
 #endif
   return failures == 0 ? 0 : 1;
 }

@@ -160,6 +160,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             stations_of_row: stations_of_row.as_slice().into(),
             stations,
             extent: EXTENT,
+            ..ATerms::default()
         };
         let options = Options {
             a_terms: Some(a_terms),

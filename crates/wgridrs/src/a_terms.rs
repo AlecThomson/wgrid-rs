@@ -8,6 +8,24 @@ use crate::baselines::Coordinates;
 use crate::layout::{MAX_CELLS, to_count};
 use crate::{Device, Error, Image};
 
+/// Which correlations a plan with [`ATerms`] uses, and which images it has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Polarisation {
+    /// The diagonal correlations, XX and YY or RR and LL, and the image that is the sum of both.
+    #[default]
+    Intensity,
+}
+
+impl Polarisation {
+    /// Number of visibilities for each row and channel.
+    pub(crate) const fn correlations(self) -> usize {
+        match self {
+            Self::Intensity => 2,
+        }
+    }
+}
+
 /// Response of a station in one direction, by feed and polarisation of the sky.
 #[cfg(feature = "gpu")]
 pub(crate) type Jones = [[Complex<f32>; 2]; 2];
@@ -41,6 +59,7 @@ pub(crate) type Jones = [[Complex<f32>; 2]; 2];
 ///     stations_of_row: vec![[0, 1]; 3].into(),
 ///     stations: 2,
 ///     extent,
+///     ..ATerms::default()
 /// };
 /// # Ok(())
 /// # }
@@ -60,6 +79,8 @@ pub struct ATerms<'a> {
     pub stations: usize,
     /// The value that was given to [`raster`].
     pub extent: f64,
+    /// Total intensity by default.
+    pub polarisation: Polarisation,
 }
 
 /// The directions in which [`ATerms`] need the responses.
@@ -192,6 +213,22 @@ mod tests {
         }
     }
 
+    /// Builds without support for GPUs give the same raster.
+    #[test]
+    fn raster_depends_on_the_grid_of_a_gpu() {
+        let image = Image {
+            size: [24, 1000],
+            pixel_size: [0.01, 0.001],
+            ..Image::default()
+        };
+        let raster = raster(&image, 4.0).expect("a valid extent");
+        assert_eq!(raster.size, [32, 32]);
+        let cells: [f64; 2] =
+            std::array::from_fn(|i| 32.0 * raster.pixel_size[i] / image.pixel_size[i]);
+        assert!((cells[0] - 64.0).abs() < 1e-9, "{cells:?}");
+        assert!((cells[1] - 1274.0).abs() < 1e-9, "{cells:?}");
+    }
+
     #[test]
     fn raster_grows_with_the_extent() {
         let size = |extent| raster(&IMAGE, extent).map(|raster| raster.size[0]);
@@ -219,7 +256,7 @@ mod tests {
             set_of_row: vec![0, 1].into(),
             stations_of_row: vec![[0, 1], [2, 0]].into(),
             stations: 3,
-            extent: 0.0,
+            ..ATerms::default()
         };
         let check = |a_terms: ATerms<'_>| a_terms.check(&baselines, &raster);
         assert_eq!(check(valid.clone()), Ok(()));

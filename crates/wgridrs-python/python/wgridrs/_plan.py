@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, NamedTuple, cast, overload
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast, overload
 
 import numpy as np
 
@@ -64,6 +64,37 @@ class Image:
 
 
 @dataclass(frozen=True, eq=False)
+class ATerms:
+    """Responses of the stations that depend on direction.
+
+    A row between the stations p and q measures the sum over all pixels of
+    ``A_p B A_qᴴ exp(−i phase)``, where B is the intensity times the identity matrix.
+
+    Parameters
+    ----------
+    responses
+        Responses in the directions of `raster`, with the axes set, station, l, m, feed, and
+        polarisation of the sky. A set can be a time interval, a frequency or a pointing.
+    set_of_row
+        Index of the set that each row uses.
+    stations_of_row
+        The stations p and q of each row, in either order, with the shape ``(rows, 2)``.
+    extent
+        The value that was given to `raster`.
+    polarisation
+        Which correlations the visibilities have, and which images. ``"intensity"`` stands for the
+        diagonal correlations, XX and YY or RR and LL, and the image that is the sum of both.
+
+    """
+
+    responses: ArrayLike
+    set_of_row: ArrayLike
+    stations_of_row: ArrayLike
+    extent: float
+    polarisation: Literal["intensity"] = "intensity"
+
+
+@dataclass(frozen=True, eq=False)
 class Plan[R: np.floating, C: np.complexfloating]:
     """Everything that does not depend on the visibilities or the image, made by `plan`.
 
@@ -74,10 +105,11 @@ class Plan[R: np.floating, C: np.complexfloating]:
     """Shape of the images, with l along the first axis."""
 
     visibility_shape: tuple[int, ...]
-    """Shape of the visibilities, weights and mask.
+    """Shape of the visibilities.
 
     It is ``(rows, channels)``. If rows differ in their channels, the visibilities of all rows
-    follow one another along a single axis.
+    follow one another along a single axis. With A-terms, there is another axis of length 2 for the
+    correlations, which weights and masks do not have.
     """
 
     _precision: _Precision[R, C] = field(repr=False)
@@ -99,12 +131,36 @@ class Memory:
     """Memory for each visibility that is used."""
 
 
+def raster(image: Image, extent: float) -> Image:
+    """Return the directions in which `ATerms` need the responses.
+
+    They are the pixels of a coarse image that is about 1.25 times as wide as `image`.
+
+    Parameters
+    ----------
+    image
+        Position of the pixels.
+    extent
+        Largest distance on the uv-plane, in wavelengths, by which the responses of two stations
+        spread a visibility. For dishes, it is their diameter. In double precision, a larger value
+        than that allows for higher accuracies. In single precision, the limit is about 5e-5.
+
+    Raises
+    ------
+    ValueError
+        If the image is not valid or the extent does not suit it.
+
+    """
+    return Image(*_core.raster(image.size, image.pixel_size, image.centre, extent))
+
+
 def memory(
     image: Image,
     *,
     correct_w: bool = True,
     epsilon: float = 1e-4,
     oversampling: tuple[float, float] = (1.1, 2.6),
+    a_terms: ATerms | None = None,
     dtype: type[np.float32 | np.float64] = np.float32,
     threads: int = 0,
     gpu: int | None = None,
@@ -124,9 +180,11 @@ def memory(
     fixed, per_visibility = _core.memory(
         double=_precision_of(dtype) is _DOUBLE,
         size=image.size,
+        pixel_size=image.pixel_size,
         correct_w=correct_w,
         epsilon=epsilon,
         oversampling=oversampling,
+        a_terms=None if a_terms is None else _convert_a_terms(a_terms, image),
         threads=threads,
         gpu=gpu,
     )
@@ -143,6 +201,7 @@ def plan(  # type: ignore[overload-overlap]
     divide_by_n: bool = False,
     epsilon: float = 1e-4,
     oversampling: tuple[float, float] = (1.1, 2.6),
+    a_terms: ATerms | None = None,
     weights: ArrayLike | None = None,
     mask: ArrayLike | None = None,
     dtype: type[np.float64],
@@ -160,6 +219,7 @@ def plan(
     divide_by_n: bool = False,
     epsilon: float = 1e-4,
     oversampling: tuple[float, float] = (1.1, 2.6),
+    a_terms: ATerms | None = None,
     weights: ArrayLike | None = None,
     mask: ArrayLike | None = None,
     dtype: type[np.float32] = np.float32,
@@ -176,6 +236,7 @@ def plan(
     divide_by_n: bool = False,
     epsilon: float = 1e-4,
     oversampling: tuple[float, float] = (1.1, 2.6),
+    a_terms: ATerms | None = None,
     weights: ArrayLike | None = None,
     mask: ArrayLike | None = None,
     dtype: type[np.float32 | np.float64] = np.float32,
@@ -200,7 +261,10 @@ def plan(
     epsilon
         Relative accuracy, as the root mean square error over the result.
     oversampling
-        Limits to the ratio of grid to image size. Lower values save memory.
+        Limits to the ratio of grid to image size. Lower values save memory. Has no effect with
+        A-terms.
+    a_terms
+        Responses of the stations that depend on direction. They need a GPU for now.
     weights
         Factor for each visibility, applied before gridding and after degridding. Visibilities with
         zero weight are not used.
@@ -255,12 +319,14 @@ def plan(
         divide_by_n=divide_by_n,
         epsilon=epsilon,
         oversampling=oversampling,
+        a_terms=None if a_terms is None else _convert_a_terms(a_terms, image, len(uvw)),
         weights=None if weights is None else _convert("weights", weights, precision.real, shape),
         mask=None if mask is None else _convert("mask", np.not_equal(mask, 0), np.bool, shape),
         threads=threads,
         gpu=gpu,
     )
-    return Plan(image.size, shape, precision, compiled)
+    visibility_shape = shape if a_terms is None else (*shape, 2)
+    return Plan(image.size, visibility_shape, precision, compiled)
 
 
 def grid[R: np.floating, C: np.complexfloating](
@@ -379,6 +445,24 @@ def _convert[T: np.generic](
         raise ValueError(message)
     # This allows a loss of precision, but no other loss, like that of an imaginary part.
     return converted.astype(dtype, order="C", casting="same_kind", copy=False)
+
+
+def _convert_a_terms(a_terms: ATerms, image: Image, rows: int | None = None) -> ATerms:
+    """Return A-terms with the arrays that the compiled part expects."""
+    if a_terms.polarisation != "intensity":
+        message = f"polarisation must be 'intensity', not {a_terms.polarisation!r}"
+        raise ValueError(message)
+    size = raster(image, a_terms.extent).size
+    responses = _convert("responses", a_terms.responses, np.complex64, (None, None, *size, 2, 2))
+    set_of_row = _convert("set_of_row", a_terms.set_of_row, np.intp, (rows,))
+    stations = _convert("stations_of_row", a_terms.stations_of_row, np.intp, (rows, 2))
+    return replace(
+        a_terms,
+        responses=responses,
+        # The compiled part rejects indices that are too large, which negative ones become.
+        set_of_row=set_of_row.astype(np.uintp),
+        stations_of_row=stations.astype(np.uintp),
+    )
 
 
 def _output[T: np.generic](

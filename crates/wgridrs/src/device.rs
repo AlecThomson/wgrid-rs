@@ -1,8 +1,6 @@
 //! Choice of the device that runs the transforms.
 
 use crate::cost::smooth_at_least;
-#[cfg(feature = "gpu")]
-use crate::gpu;
 use crate::{Error, Real};
 
 /// Where [`grid`](crate::grid) and [`degrid`](crate::degrid) run.
@@ -80,14 +78,46 @@ impl Device {
     pub(crate) fn cells_at_least(self, minimum: usize) -> usize {
         match self {
             Self::Cpu => 2 * smooth_at_least(minimum.div_ceil(2).max(8)),
-            #[cfg(feature = "gpu")]
             // Plans reject the largest number.
-            Self::Gpu(_) => {
-                wgridrs_gpu::size_at_least(minimum.max(gpu::MIN_CELLS)).unwrap_or(usize::MAX)
-            }
-            #[cfg(not(feature = "gpu"))]
-            Self::Gpu(_) => minimum,
+            Self::Gpu(_) => gpu_cells_at_least(minimum).unwrap_or(usize::MAX),
         }
+    }
+}
+
+/// Like `wgridrs_gpu::size_at_least`, but also available in builds that do not support GPUs, because
+/// the directions of [`raster`](crate::raster) depend on it.
+fn gpu_cells_at_least(minimum: usize) -> Option<usize> {
+    /// Leaves room for a tile and the kernel.
+    const MIN_CELLS: usize = 64;
+    const MAX_CELLS: usize = 1 << 16;
+    /// Sizes of butterflies, of which each axis takes four.
+    const RADICES: [usize; 10] = [1, 2, 3, 4, 5, 7, 8, 11, 13, 16];
+    fn is_product(size: usize, factors: usize) -> bool {
+        let divides = |radix: &&usize| size.is_multiple_of(**radix);
+        size == 1
+            || factors > 0
+                && (RADICES.iter().filter(divides))
+                    .any(|radix| is_product(size / radix, factors - 1))
+    }
+    let first = minimum.max(MIN_CELLS).checked_next_multiple_of(2)?;
+    (first..=MAX_CELLS)
+        .step_by(2)
+        .find(|&size| is_product(size, 4))
+}
+
+#[cfg(all(test, feature = "gpu"))]
+mod tests {
+    use super::gpu_cells_at_least;
+
+    #[test]
+    fn grid_sizes_suit_the_transforms_of_gpus() {
+        let mut minimum = 64;
+        while let Some(size) = gpu_cells_at_least(minimum) {
+            assert_eq!(wgridrs_gpu::size_at_least(minimum), Some(size));
+            minimum = size + 1;
+        }
+        assert_eq!(wgridrs_gpu::size_at_least(minimum), None);
+        assert_eq!(gpu_cells_at_least(usize::MAX), None);
     }
 }
 

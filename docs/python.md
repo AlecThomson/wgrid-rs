@@ -111,6 +111,16 @@ Run on a GPU, here the first one:
 :dedent:
 ```
 
+Apply the [responses of the stations](conventions.md#a-terms), which needs a GPU. Here `beam` is your
+function for the 2 × 2 responses of a station in a grid of directions:
+
+```{literalinclude} ../crates/wgridrs-python/tests/test_guide.py
+:language: python
+:start-after: Begin a-terms
+:end-before: End a-terms
+:dedent:
+```
+
 Arrange an image as in a FITS file. The reference pixel, counted from one, is then `width / 2` along
 the first FITS axis and `height / 2 + 1` along the second, with a negative `CDELT1`:
 
@@ -149,6 +159,10 @@ differ from those of ducc:
 .. autoclass:: wgridrs.Baselines
 
 .. autoclass:: wgridrs.Image
+
+.. autoclass:: wgridrs.ATerms
+
+.. autofunction:: wgridrs.raster
 
 .. autofunction:: wgridrs.plan
 

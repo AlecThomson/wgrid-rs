@@ -394,6 +394,7 @@ mod tests {
             stations_of_row: vec![[0, 0]].into(),
             stations: 1,
             extent: 0.0,
+            ..ATerms::default()
         };
         choose(&layout, &a_terms, &raster, accuracy)
     }

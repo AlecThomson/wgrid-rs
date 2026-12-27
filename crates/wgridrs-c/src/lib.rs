@@ -6,13 +6,13 @@
 #![expect(unsafe_code, reason = "C passes arrays as pointers")]
 
 use std::cell::RefCell;
-use std::ffi::{CString, c_char, c_int, c_void};
+use std::ffi::{CString, c_char, c_int, c_uint, c_void};
 use std::fmt::Display;
 use std::sync::LazyLock;
 
 use num_complex::Complex;
 use rayon::{ThreadPool, ThreadPoolBuildError, ThreadPoolBuilder};
-use wgridrs::{Bands, Device, Memory, Plan, Real, Run, WTerm};
+use wgridrs::{Bands, Device, Memory, Plan, Polarisation, Real, Run, WTerm};
 
 thread_local! {
     static LAST_ERROR: RefCell<CString> = RefCell::default();
@@ -24,6 +24,8 @@ enum Error {
     Problem(#[from] wgridrs::Error),
     #[error("cannot start threads: {0}")]
     Threads(#[from] ThreadPoolBuildError),
+    #[error("unknown polarisation {0}")]
+    Polarisation(c_uint),
 }
 
 /// Returns the value, or keeps the message for [`wgridrs_last_error`].
@@ -58,6 +60,35 @@ pub struct Image {
     centre: [f64; 2],
 }
 
+impl From<wgridrs::Image> for Image {
+    fn from(image: wgridrs::Image) -> Self {
+        let wgridrs::Image {
+            size,
+            pixel_size,
+            centre,
+        } = image;
+        Self {
+            size,
+            pixel_size,
+            centre,
+        }
+    }
+}
+
+/// Mirrors `wgridrs_a_terms`.
+#[repr(C)]
+#[derive(Debug)]
+pub struct ATerms {
+    responses: *const [[Complex<f32>; 2]; 2],
+    matrices: usize,
+    stations: usize,
+    set_of_row: *const usize,
+    stations_of_row: *const [usize; 2],
+    rows: usize,
+    extent: f64,
+    polarisation: c_uint,
+}
+
 /// Mirrors `wgridrs_options`.
 #[repr(C)]
 #[derive(Debug)]
@@ -69,6 +100,7 @@ pub struct Options {
     mask: *const bool,
     threads: usize,
     gpu: c_int,
+    a_terms: *const ATerms,
 }
 
 /// Mirrors `wgridrs_run`.
@@ -104,7 +136,6 @@ pub struct RawMemory {
 #[derive(Debug)]
 pub struct Handle<T: Real> {
     plan: Plan<'static, T>,
-    visibilities: usize,
     pixels: usize,
     /// Absent if the plan uses the threads that all plans share.
     pool: Option<ThreadPool>,
@@ -141,8 +172,34 @@ const fn read_image(image: &Image) -> wgridrs::Image {
     }
 }
 
+/// # Safety
+///
+/// The arrays must have the documented lengths, and stay unchanged while the result exists.
+unsafe fn read_a_terms(a_terms: &ATerms) -> Result<wgridrs::ATerms<'static>, Error> {
+    let polarisation = match a_terms.polarisation {
+        0 => Polarisation::Intensity,
+        unknown => return Err(Error::Polarisation(unknown)),
+    };
+    // SAFETY: guaranteed by the caller.
+    Ok(unsafe {
+        wgridrs::ATerms {
+            responses: slice(a_terms.responses, a_terms.matrices).into(),
+            set_of_row: slice(a_terms.set_of_row, a_terms.rows).into(),
+            stations_of_row: slice(a_terms.stations_of_row, a_terms.rows).into(),
+            stations: a_terms.stations,
+            extent: a_terms.extent,
+            polarisation,
+        }
+    })
+}
+
 /// Leaves out the mask, whose length depends on the baselines.
-fn read_options<T: Real>(options: &Options) -> wgridrs::Options<'static, T> {
+///
+/// # Safety
+///
+/// The A-terms must be null or valid. Their arrays must have the documented lengths, and stay unchanged
+/// while the result exists.
+unsafe fn read_options<T: Real>(options: &Options) -> Result<wgridrs::Options<'static, T>, Error> {
     let w_term = if options.correct_w {
         WTerm::Correct {
             divide_by_n: options.divide_by_n,
@@ -150,13 +207,21 @@ fn read_options<T: Real>(options: &Options) -> wgridrs::Options<'static, T> {
     } else {
         WTerm::Neglect
     };
-    wgridrs::Options {
+    // SAFETY: guaranteed by the caller.
+    let a_terms = unsafe {
+        options
+            .a_terms
+            .as_ref()
+            .map(|a_terms| read_a_terms(a_terms))
+    };
+    Ok(wgridrs::Options {
         w_term,
         epsilon: options.epsilon,
         oversampling: options.oversampling[0]..=options.oversampling[1],
+        a_terms: a_terms.transpose()?,
         device: usize::try_from(options.gpu).map_or(Device::Cpu, Device::Gpu),
         ..wgridrs::Options::default()
-    }
+    })
 }
 
 /// The given number of threads, or none to use those that all plans share.
@@ -166,9 +231,13 @@ fn make_pool(threads: usize) -> Result<Option<ThreadPool>, ThreadPoolBuildError>
         .transpose()
 }
 
-fn estimate_memory<T: Real>(image: &Image, options: &Options) -> Result<Memory, Error> {
+/// # Safety
+///
+/// As for [`read_options`].
+unsafe fn estimate_memory<T: Real>(image: &Image, options: &Options) -> Result<Memory, Error> {
     let (image, pool) = (read_image(image), make_pool(options.threads)?);
-    let options = read_options::<T>(options);
+    // SAFETY: guaranteed by the caller.
+    let options = unsafe { read_options::<T>(options)? };
     Ok(install(pool.as_ref(), || {
         wgridrs::memory(&image, &options)
     })?)
@@ -198,12 +267,12 @@ unsafe fn make_plan<T: Real>(
     let options = wgridrs::Options {
         weights,
         mask,
-        ..read_options(options)
+        // SAFETY: guaranteed by the caller.
+        ..unsafe { read_options(options)? }
     };
     let plan = install(pool.as_ref(), || wgridrs::plan(baselines, &image, options))?;
     Ok(Handle {
         plan,
-        visibilities,
         pixels: image.pixels(),
         pool,
     })
@@ -220,7 +289,7 @@ unsafe fn grid<T: Real, V: Real>(
     // SAFETY: guaranteed by the caller.
     let (visibilities, image) = unsafe {
         (
-            slice(visibilities, handle.visibilities),
+            slice(visibilities, handle.plan.visibilities()),
             slice_mut(image, handle.pixels),
         )
     };
@@ -265,7 +334,7 @@ unsafe fn degrid<T: Real, V: Real>(
     let (image, visibilities) = unsafe {
         (
             slice(image, handle.pixels),
-            slice_mut(visibilities, handle.visibilities),
+            slice_mut(visibilities, handle.plan.visibilities()),
         )
     };
     let result = install(handle.pool.as_ref(), || {
@@ -337,7 +406,15 @@ pub const extern "C" fn wgridrs_options_default() -> Options {
         mask: std::ptr::null(),
         threads: 0,
         gpu: -1,
+        a_terms: std::ptr::null(),
     }
+}
+
+/// The directions in which A-terms need the responses. Returns false on failure.
+#[unsafe(no_mangle)]
+pub extern "C" fn wgridrs_raster(image: &Image, extent: f64, raster: &mut Image) -> bool {
+    let result = record(wgridrs::raster(&read_image(image), extent));
+    result.map(|result| *raster = result.into()).is_some()
 }
 
 /// The version of the library.
@@ -357,13 +434,19 @@ pub extern "C" fn wgridrs_last_error() -> *const c_char {
 macro_rules! define {
     ($type:ty, $memory:ident, $new:ident, $free:ident, $grid:ident, $grid_from:ident, $degrid:ident) => {
         /// Estimates the memory of plans. Returns false on failure.
+        ///
+        /// # Safety
+        ///
+        /// The A-terms must be null or valid, and their arrays must have the documented lengths.
         #[unsafe(no_mangle)]
-        pub extern "C" fn $memory(
+        pub unsafe extern "C" fn $memory(
             image: &Image,
             options: &Options,
             memory: &mut RawMemory,
         ) -> bool {
-            let estimate = record(estimate_memory::<$type>(image, options)).map(|estimate| {
+            // SAFETY: guaranteed by the caller.
+            let estimate = unsafe { estimate_memory::<$type>(image, options) };
+            let estimate = record(estimate).map(|estimate| {
                 *memory = RawMemory {
                     fixed: estimate.fixed,
                     per_visibility: estimate.per_visibility,
