@@ -25,7 +25,7 @@ use crate::visibilities::{OUTPUT_CHUNK, Visibilities};
 use crate::{Error, Plan, Real};
 
 /// Number of pixels of all subgrids that are worked on at a time.
-const BATCH_PIXELS: usize = 1 << 25;
+const BATCH_PIXELS: usize = 1 << 23;
 
 /// Number of visibilities that are worked on at a time, unless one subgrid has more.
 const BATCH: usize = 1 << 22;
