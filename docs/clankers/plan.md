@@ -90,14 +90,13 @@ The GPU adds the visibilities of a patch directly to the pixels of its subgrid, 
 A-terms, and transforms them to cells of the main grid. A subgrid also covers a range of w, which leaves fewer
 w-planes for the main grid.
 
-A prototype took these times in seconds on an H100, for 8192² pixels and 2.2 × 10⁶ simulated visibilities of
-36 antennas in 97 integrations:
+Seconds on an H100, for 8192² pixels and 2.2 × 10⁶ simulated visibilities of 36 antennas in 97 integrations:
 
 | | w-planes | Gridding | Degridding |
 |---|---|---|---|
-| Without A-terms | all | 0.40 | 0.26 |
-| A-terms for every 30 integrations | 11 | 0.23 | 0.17 |
-| A-terms for every integration | 11 | 0.15 | 0.17 |
+| Without A-terms | all | 0.39 | 0.26 |
+| A-terms for every 30 integrations | 11 | 0.10 | 0.08 |
+| A-terms for every integration | 11 | 0.12 | 0.11 |
 
 With A-terms, each visibility has two correlations. Errors against direct sums are below 10⁻⁶.
 
