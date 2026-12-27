@@ -30,6 +30,8 @@ the node has several NUMA nodes. On the machine with the H100, ducc then took up
 
 ## Releases
 
+- The documentation names no current version, so that a release does not have to change it. It says `{version}`
+  and links to the list of releases.
 - PyPI and crates.io never let a version be replaced, so CD publishes only after everything is built and
   tested.
 - CD has no cache on purpose, so that no earlier run can affect what is published.
