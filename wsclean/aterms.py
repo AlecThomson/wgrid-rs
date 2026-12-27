@@ -1,6 +1,6 @@
 """Makes A-terms for WSClean, and checks its predictions with them against direct sums.
 
-    aterms.py images <ms> <name> <degrees> <integrations per A-term>
+    aterms.py images <ms> <name> <degrees> <integrations per A-term> [<pixels>]
     aterms.py small <ms> <copy> <integrations>
     aterms.py model <name>
     aterms.py check <ms> <name> [<integrations per A-term>]
@@ -129,7 +129,7 @@ def check(ms, name, each=None):
 if __name__ == "__main__":
     command, *arguments = sys.argv[1:]
     if command == "images":
-        images(arguments[0], arguments[1], float(arguments[2]), int(arguments[3]))
+        images(*arguments[:2], float(arguments[2]), *map(int, arguments[3:]))
     elif command == "small":
         small(*arguments)
     elif command == "model":
