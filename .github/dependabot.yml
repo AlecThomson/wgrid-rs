@@ -29,3 +29,10 @@ updates:
     directory: /
     schedule:
       interval: monthly
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: weekly
+    allow:
+      # The others follow releases, which are chosen by hand.
+      - dependency-name: wsclean/vendor

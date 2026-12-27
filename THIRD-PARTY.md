@@ -30,6 +30,15 @@ Only the tests and benchmarks link to ducc0. `wgridrs` follows its algorithm, an
 
 Only the tests link to it. `wgridrs` contains no code from it.
 
+## WSClean
+
+- Source: <https://gitlab.com/aroffringa/wsclean>, included as the submodule `wsclean/vendor` from a copy
+  that can use `wgridrs`
+- Copyright: André Offringa and the other authors that its `git` history names
+- Licence: GPL version 3, see `wsclean/vendor/LICENSE`
+
+Only its tests use it. `wgridrs` contains no code from it.
+
 ## Rust dependencies
 
 Cargo downloads these, so their code and licence texts are not part of this repository.

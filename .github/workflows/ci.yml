@@ -131,6 +131,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> build/cargo
+          shared-key: c-vulkan
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: sudo apt-get update && sudo apt-get install --yes mesa-vulkan-drivers
       - run: cmake -S crates/wgridrs-c -B build -DWGRIDRS_GPU=vulkan
@@ -142,6 +143,55 @@ jobs:
         working-directory: crates/wgridrs-python
         env:
           TEST_GPU: 1
+
+  # WSClean with this version of the library, and with IDG for its A-terms.
+  wsclean:
+    # The cached dependencies need this version.
+    runs-on: ubuntu-24.04
+    env:
+      # As in gpu-bindings, whose compiled dependencies this uses.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/build/cargo
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      PREFIX: ${{ github.workspace }}/dependencies
+      MEASUREMENT_SET: ${{ github.workspace }}/LOFAR_3C196.ms
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - run: >-
+          sudo apt-get update && sudo apt-get install --yes bison flex gfortran libboost-filesystem-dev
+          libboost-program-options-dev libcfitsio-dev libdeflate-dev libfftw3-dev libgsl-dev libhdf5-dev
+          liblapack-dev libopenmpi-dev mesa-vulkan-drivers ninja-build pybind11-dev python3-dev wcslib-dev
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: dependencies
+        with:
+          path: dependencies
+          key: wsclean-ubuntu-24.04-${{ hashFiles('wsclean/dependencies.sh') }}
+      - run: bash wsclean/dependencies.sh "$PREFIX"
+        if: steps.dependencies.outputs.cache-hit != 'true'
+      # Saves them even if a later step fails.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.dependencies.outputs.cache-hit != 'true'
+        with:
+          path: dependencies
+          key: ${{ steps.dependencies.outputs.cache-primary-key }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> build/cargo
+          shared-key: c-vulkan
+          save-if: false
+      - run: cmake -S crates/wgridrs-c -B build -DWGRIDRS_GPU=vulkan -DCMAKE_INSTALL_PREFIX=installed
+      - run: cmake --build build
+      - run: cmake --install build
+      - uses: mozilla-actions/sccache-action@fd02668681acd5f960e1372061bee5e3e987195c # v0.0.11
+      # The runners that share the cache have different processors.
+      - run: >-
+          bash wsclean/build.sh "$PREFIX" "$PWD/installed"
+          -DTARGET_CPU=haswell -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+      - run: curl --location --silent --show-error --fail https://support.astron.nl/software/ci_data/wsclean/LOFAR_3C196.ms.tar.bz2 | tar -xj
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: PATH=$PWD/wsclean/build:$PATH uv run --no-project --with astropy,python-casacore,pytest pytest wsclean/test_wsclean.py
 
   docs:
     runs-on: ubuntu-latest
