@@ -34,8 +34,8 @@ pub(crate) type Jones = [[Complex<f32>; 2]; 2];
 /// A row between the stations `p` and `q` measures `V = ∑ A_p B A_qᴴ exp(−i phase)` over the pixels, where
 /// `B` is the intensity times the identity matrix. A plan with A-terms has two visibilities for each row
 /// and channel, one after the other: the diagonal elements of `V`, that is XX and YY or RR and LL. The
-/// image that [`grid`](crate::grid) computes is the sum of both. Weights and masks still have one entry for
-/// each row and channel.
+/// image that [`grid`](crate::grid) computes is the sum of both. Weights and masks have an entry for each
+/// of them.
 ///
 /// ```
 /// use num_complex::Complex;

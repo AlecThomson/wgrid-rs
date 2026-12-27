@@ -17,6 +17,21 @@ pub(crate) type Source<'s, T> = dyn Fn(Run, &mut [Complex<T>]) + Sync + 's;
 /// Number of consecutive visibilities that share a lock when they are written.
 pub(crate) const OUTPUT_CHUNK: usize = 1024;
 
+/// Which visibilities are used, and their weights.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Selection<'p, T> {
+    pub(crate) weights: Option<&'p [T]>,
+    pub(crate) mask: Option<&'p [bool]>,
+}
+
+impl<T: Real> Selection<'_, T> {
+    /// Whether the visibility with this index is used.
+    pub(crate) fn contains(&self, index: usize) -> bool {
+        self.mask.is_none_or(|mask| mask[index])
+            && self.weights.is_none_or(|weights| weights[index] != T::ZERO)
+    }
+}
+
 /// Converts visibilities to and from the gridded half of the uvw-space, with the image centre as
 /// their phase centre and their weights applied.
 ///
@@ -26,7 +41,8 @@ pub(crate) const OUTPUT_CHUNK: usize = 1024;
 pub(crate) struct Visibilities<'p, T> {
     pub(crate) baselines: &'p Coordinates<'p>,
     pub(crate) layout: &'p Layout,
-    pub(crate) weights: Option<&'p [T]>,
+    /// Has one entry for each correlation. A span has channels of which at least one is used.
+    pub(crate) selection: Selection<'p, T>,
 }
 
 impl<'p, T: Real> Visibilities<'p, T> {
@@ -57,6 +73,18 @@ impl<'p, T: Real> Visibilities<'p, T> {
             indices: C * indices.start..C * indices.end,
         };
         source(run, values.as_flattened_mut());
+        if C > 1 {
+            // They need not be finite, so that a zero weight is not enough.
+            for (value, index) in values
+                .as_flattened_mut()
+                .iter_mut()
+                .zip(C * indices.start..)
+            {
+                if !self.selection.contains(index) {
+                    *value = Complex::ZERO;
+                }
+            }
+        }
         if (values.as_flattened().iter()).all(|&value| value == Complex::ZERO) {
             return;
         }
@@ -70,9 +98,10 @@ impl<'p, T: Real> Visibilities<'p, T> {
                 *value = value.map(|value| value * phasor);
             }
         }
-        if let Some(weights) = self.weights {
-            for (value, &weight) in values.iter_mut().zip(&weights[indices]) {
-                *value = value.map(|value| value * weight);
+        if let Some(weights) = self.selection.weights {
+            let weights = &weights[C * indices.start..C * indices.end];
+            for (value, &weight) in values.as_flattened_mut().iter_mut().zip(weights) {
+                *value *= weight;
             }
         }
     }
@@ -105,11 +134,16 @@ impl<'p, T: Real> Visibilities<'p, T> {
                     let phasor = T::phasor(-Layout::phase(&frame, frequencies[channel]));
                     value = value.map(|value| value * phasor);
                 }
-                if let Some(weights) = self.weights {
-                    let weight = weights[offset + channel];
-                    value = value.map(|value| value * weight);
+                let index = C * (offset + channel);
+                for ((output, mut value), index) in output.iter_mut().zip(value).zip(index..) {
+                    if C > 1 && !self.selection.contains(index) {
+                        continue;
+                    }
+                    if let Some(weights) = self.selection.weights {
+                        value *= weights[index];
+                    }
+                    *output = convert(conjugate_if(value, frame.conjugate));
                 }
-                *output = value.map(|value| convert(conjugate_if(value, frame.conjugate)));
             }
             drop(lock);
             channels.start = end;

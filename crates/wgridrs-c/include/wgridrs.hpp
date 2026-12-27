@@ -80,15 +80,17 @@ inline void check(bool succeeded) {
   if (!succeeded) throw std::runtime_error(wgridrs_last_error());
 }
 
-inline std::size_t count_visibilities(const wgridrs_baselines &baselines) {
-  if (baselines.band_of_row == nullptr) return baselines.rows * baselines.channels;
+inline std::size_t count_visibilities(const wgridrs_baselines &baselines,
+                                      const wgridrs_options &options) {
+  const std::size_t correlations = options.a_terms == nullptr ? 1 : 2;
+  if (baselines.band_of_row == nullptr) return correlations * baselines.rows * baselines.channels;
   std::size_t count = 0;
   for (std::size_t row = 0; row < baselines.rows; ++row) {
     const std::size_t band = baselines.band_of_row[row];
     // Making the plan reports other bands.
     if (band < baselines.bands) count += baselines.band_sizes[band];
   }
-  return count;
+  return correlations * count;
 }
 
 }  // namespace internal
@@ -169,7 +171,7 @@ internal::IfContainers<const WeightOfRow, Weights> weight_image(const wgridrs_im
                                                                 const wgridrs_a_terms &a_terms,
                                                                 const WeightOfRow &weight_of_row,
                                                                 Weights &&weights) {
-  weight_image(image, a_terms, internal::data("weight_of_row", weight_of_row, a_terms.rows),
+  weight_image(image, a_terms, internal::data("weight_of_row", weight_of_row, 2 * a_terms.rows),
                internal::data("weights", weights, image.size[0] * image.size[1]));
 }
 
@@ -207,11 +209,9 @@ Memory memory(const wgridrs_image &image, const wgridrs_options &options = Optio
 template <typename T>
 Plan<T> plan(const wgridrs_baselines &baselines, const wgridrs_image &image,
              const wgridrs_options &options = Options(), const T *weights = nullptr) {
-  const std::size_t correlations = options.a_terms == nullptr ? 1 : 2;
   Plan<T> result{decltype(Plan<T>::handle)(
                      internal::Interface<T>::create(&baselines, &image, &options, weights)),
-                 correlations * internal::count_visibilities(baselines),
-                 image.size[0] * image.size[1]};
+                 internal::count_visibilities(baselines, options), image.size[0] * image.size[1]};
   if (!result.handle) throw std::invalid_argument(wgridrs_last_error());
   return result;
 }
@@ -219,7 +219,8 @@ Plan<T> plan(const wgridrs_baselines &baselines, const wgridrs_image &image,
 template <typename T, typename Weights, typename = internal::IfContainers<Weights>>
 Plan<T> plan(const wgridrs_baselines &baselines, const wgridrs_image &image,
              const wgridrs_options &options, const Weights &weights) {
-  const T *data = internal::data("weights", weights, internal::count_visibilities(baselines));
+  const T *data =
+      internal::data("weights", weights, internal::count_visibilities(baselines, options));
   return plan<T>(baselines, image, options, data);
 }
 

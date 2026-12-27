@@ -72,9 +72,9 @@ struct Case {
     response: fn(usize, usize, [f64; 2]) -> Jones,
     extent: f64,
     epsilon: f64,
-    /// Skips every seventh visibility and most channels if set, so that the others have a smaller range
-    /// of w.
-    masked: bool,
+    /// Gives the correlations different weights if set, and skips some of them, both, and most channels,
+    /// so that the others have a smaller range of w.
+    weighted: bool,
 }
 
 const CASE: Case = Case {
@@ -83,7 +83,7 @@ const CASE: Case = Case {
     response: smooth,
     extent: SPREAD,
     epsilon: 1e-4,
-    masked: false,
+    weighted: false,
 };
 
 /// Evaluates the responses as a user would.
@@ -125,15 +125,25 @@ fn a_terms_of(case: &Case, observation: &Observation) -> Result<ATerms<'static>,
 fn check<T: Narrow>(case: &Case) -> TestResult {
     let observation = observation();
     let baselines = observation.baselines();
-    let count = baselines.visibilities();
+    let count = 2 * baselines.visibilities();
     let mask: Vec<bool> = (0..count)
-        .map(|i| !case.masked || (i % 7 != 0 && i % CHANNELS < 10))
+        .map(|i| i % 7 != 0 && i / 2 % 5 != 0 && i / 2 % CHANNELS < 10)
+        .collect();
+    let weights: Vec<T> = (0..count).map(|i| T::narrow((i % 4) as f64)).collect();
+    // The weight of each visibility, or zero if it is not used.
+    let factors: Vec<f64> = (weights.iter().zip(&mask))
+        .map(|(&weight, &used)| match (case.weighted, used) {
+            (false, _) => 1.0,
+            (true, true) => weight.into(),
+            (true, false) => 0.0,
+        })
         .collect();
     let options = Options {
         w_term: case.w_term,
         epsilon: case.epsilon,
         device: DEVICE,
-        mask: case.masked.then(|| mask.as_slice().into()),
+        mask: case.weighted.then(|| mask.as_slice().into()),
+        weights: case.weighted.then(|| weights.as_slice().into()),
         a_terms: Some(a_terms_of(case, &observation)?),
         ..Options::default()
     };
@@ -143,20 +153,27 @@ fn check<T: Narrow>(case: &Case) -> TestResult {
         response: case.response,
     };
 
-    let visibilities = random_phasors(2 * count, 7);
-    let jones: Vec<Jones> = (visibilities.as_chunks::<2>().0.iter().zip(&mask))
-        .map(|(&[x, y], &used)| {
-            let used = Complex64::from(f64::from(u8::from(used)));
-            Jones([[x * used, Complex64::ZERO], [Complex64::ZERO, y * used]])
-        })
+    let visibilities = random_phasors(count, 7);
+    let weighted: Vec<Complex64> = (visibilities.iter().zip(&factors))
+        .map(|(v, f)| v * f)
+        .collect();
+    let jones: Vec<Jones> = (weighted.as_chunks::<2>().0.iter())
+        .map(|&[x, y]| Jones([[x, Complex64::ZERO], [Complex64::ZERO, y]]))
         .collect();
     let expected: Vec<f64> =
         a_terms::grid(&baselines, &case.image, case.w_term, &reference, &jones)
             .iter()
             .map(|b| b.0[0][0].re + b.0[1][1].re)
             .collect();
-    let visibilities: Vec<Complex<T>> = visibilities
-        .iter()
+    // Those that are not used can have any value.
+    let visibilities: Vec<Complex<T>> = (visibilities.iter().zip(&factors))
+        .map(|(z, &factor)| {
+            if factor == 0.0 {
+                Complex64::from(f64::NAN)
+            } else {
+                *z
+            }
+        })
         .map(|z| Complex::new(T::narrow(z.re), T::narrow(z.im)))
         .collect();
     let error = relative_l2(&grid(&plan, &visibilities)?, &expected);
@@ -176,8 +193,9 @@ fn check<T: Narrow>(case: &Case) -> TestResult {
         &coherencies,
     )
     .iter()
-    .zip(&mask)
-    .flat_map(|(v, &used)| [v.0[0][0], v.0[1][1]].map(|v| if used { v } else { Complex64::ZERO }))
+    .flat_map(|v| [v.0[0][0], v.0[1][1]])
+    .zip(&factors)
+    .map(|(v, factor)| v * factor)
     .collect();
     let image: Vec<T> = image.into_iter().map(T::narrow).collect();
     let error = relative_l2(&degrid(&plan, &image)?, &expected);
@@ -200,10 +218,10 @@ fn flat_responses_match_the_direct_sums() -> TestResult {
 }
 
 #[test]
-fn masks_and_division_by_n_match_the_direct_sums() -> TestResult {
+fn weights_masks_and_division_by_n_match_the_direct_sums() -> TestResult {
     check::<f32>(&Case {
         w_term: WTerm::Correct { divide_by_n: true },
-        masked: true,
+        weighted: true,
         ..CASE
     })
 }
@@ -237,16 +255,18 @@ fn double_precision_matches_the_direct_sums() -> TestResult {
     })
 }
 
-/// Predicting a source and gridding it again multiplies it by the sum of weights of its pixel.
+/// Predicting a source and gridding it again multiplies it by the sum of the squared weights of its pixel.
 #[test]
 fn weight_image_is_what_unit_sources_return() -> TestResult {
     let observation = observation();
     let a_terms = a_terms_of(&CASE, &observation)?;
     let rows = observation.stations.len();
-    let weights = weight_image::<f32>(&CASE.image, &a_terms, &vec![CHANNELS as f64; rows])?;
+    let of_row = [1.0, 4.0].map(|square| CHANNELS as f64 * square);
+    let weights = weight_image::<f32>(&CASE.image, &a_terms, &vec![of_row; rows])?;
     let options = Options {
         device: DEVICE,
         a_terms: Some(a_terms),
+        weights: Some([1.0, 2.0].repeat(rows * CHANNELS).into()),
         ..Options::default()
     };
     let plan = wgridrs::plan::<f32>(observation.baselines(), &CASE.image, options)?;

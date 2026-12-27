@@ -120,9 +120,9 @@ typedef struct {
  * of weights does without A-terms. Dividing by its square root instead gives an image with uniform
  * noise. Other packages call this the average beam.
  *
- * weight_of_row holds the sum of the weights of the visibilities in each row, without those that
- * are not used. `weights` has the size of the image. The results for several sets of rows can be
- * added. This does not need a GPU. Returns false on failure. */
+ * weight_of_row has two entries for each row, the sums of the weights of both correlations without
+ * the visibilities that are not used. `weights` has the size of the image. The results for several
+ * sets of rows can be added. This does not need a GPU. Returns false on failure. */
 bool wgridrs_weight_image_f32(const wgridrs_image *image, const wgridrs_a_terms *a_terms,
                               const double *weight_of_row, float *weights);
 bool wgridrs_weight_image_f64(const wgridrs_image *image, const wgridrs_a_terms *a_terms,
@@ -145,7 +145,8 @@ typedef struct {
   /* Limits to the ratio of grid to image size. Lower values save memory. Default: 1.1 and 2.6. */
   double oversampling[2];
 
-  /* If not null, only visibilities whose entry is true are used. */
+  /* If not null, only visibilities whose entry is true are used. With A-terms, there is one for
+   * each correlation, as in the visibilities. */
   const bool *mask;
 
   /* Number of threads, or zero for one per processor. Default: zero. */
@@ -192,9 +193,9 @@ typedef struct wgridrs_plan_f64 wgridrs_plan_f64;
 
 /* Makes a plan for calculations in single or double precision.
  *
- * If weights is not null, it has one entry per visibility, or per pair of them with A-terms.
- * Visibilities are multiplied by their weight before gridding and after degridding. Those with zero
- * weight are not used.
+ * If weights is not null, visibilities are multiplied by their weight before gridding and after
+ * degridding. Those with zero weight are not used. With A-terms, there is one for each correlation,
+ * as in the visibilities.
  *
  * The arrays in baselines, options and A-terms, and the weights, must stay valid and unchanged
  * until the plan is freed. Returns null on failure. */

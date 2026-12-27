@@ -85,15 +85,13 @@ struct Observation {
     return options;
   }
 
-  // Calls f(pixel, visibility, phasor), with the phasor divided by n if requested, for all pairs
-  // with a visibility that is used.
+  // Calls f(pixel, visibility, phasor), with the phasor divided by n if requested, for all pairs.
   template <typename F>
   void for_each(bool divide_by_n, F f) const {
     for (std::size_t pixel = 0; pixel < geometry.size[0] * geometry.size[1]; ++pixel) {
       const auto [l, m] = direction_of(geometry, pixel);
       const double n = std::sqrt(1 - l * l - m * m);
       for (std::size_t i = 0; i < visibilities.size(); ++i) {
-        if (!mask[i]) continue;
         const auto [frequency, row] = visibilities[i];
         const double turns = frequency / 299792458.0 *
                              (uvw[3 * row] * l - uvw[3 * row + 1] * m - uvw[3 * row + 2] * (n - 1));
@@ -139,6 +137,7 @@ void test_results(const Observation &observation, double epsilon, bool divide_by
   std::vector<std::complex<double>> exact_visibilities(count);
   observation.for_each(
       divide_by_n, [&](std::size_t pixel, std::size_t i, std::complex<double> phasor) {
+        if (!observation.mask[i]) return;
         const std::complex<double> factor = phasor * double(weights[i]);
         exact_image[pixel] += (std::complex<double>(visibilities[i]) * factor).real();
         exact_visibilities[i] += double(image[pixel]) * std::conj(factor);
@@ -287,7 +286,13 @@ void test_a_terms(const Observation &observation) {
   wgridrs::Options options = observation.options();
   options.a_terms = &a_terms;
   const std::size_t count = observation.visibilities.size();
-  const std::vector<float> weights(count, 2.0f);
+  std::vector<float> weights(2 * count);
+  const auto mask = std::make_unique<bool[]>(weights.size());
+  for (std::size_t i = 0; i < weights.size(); ++i) {
+    weights[i] = 1 + i % 2;
+    mask[i] = i % 7 != 0;
+  }
+  options.mask = mask.get();
   const auto plan =
       wgridrs::plan<float>(observation.baselines(), observation.geometry, options, weights);
   check(plan.visibilities == 2 * count, "number of visibilities with A-terms");
@@ -303,10 +308,11 @@ void test_a_terms(const Observation &observation) {
   observation.for_each(false, [&](std::size_t pixel, std::size_t i, std::complex<double> phasor) {
     const auto direction = direction_of(observation.geometry, pixel);
     for (std::size_t feed = 0; feed < 2; ++feed) {
-      const std::complex<double> factor =
-          2.0 * std::conj(phasor) *
-          beams.factor(observation.visibilities[i].second, direction, feed);
       const std::size_t index = 2 * i + feed;
+      if (!mask[index]) continue;
+      const std::complex<double> factor =
+          double(weights[index]) * std::conj(phasor) *
+          beams.factor(observation.visibilities[i].second, direction, feed);
       exact_visibilities[index] += double(model[pixel]) * factor;
       exact_image[pixel] += (std::complex<double>(visibilities[index]) * std::conj(factor)).real();
     }
@@ -344,14 +350,14 @@ void test_weight_image(const Observation &observation) {
   const Beams beams(observation);
   const wgridrs::Image &geometry = observation.geometry;
   std::vector<double> weight_of_row;
-  for (std::size_t row = 0; row < beams.set_of_row.size(); ++row) weight_of_row.push_back(row % 5);
+  for (std::size_t i = 0; i < beams.stations_of_row.size(); ++i) weight_of_row.push_back(i % 5);
   std::vector<double> expected;
   for (std::size_t pixel = 0; pixel < geometry.size[0] * geometry.size[1]; ++pixel) {
     double sum = 0;
-    for (std::size_t row = 0; row < weight_of_row.size(); ++row) {
+    for (std::size_t row = 0; row < beams.set_of_row.size(); ++row) {
       for (std::size_t feed = 0; feed < 2; ++feed) {
         const auto direction = direction_of(geometry, pixel);
-        sum += weight_of_row[row] * std::norm(beams.factor(row, direction, feed));
+        sum += weight_of_row[2 * row + feed] * std::norm(beams.factor(row, direction, feed));
       }
     }
     expected.push_back(sum);
@@ -362,7 +368,7 @@ void test_weight_image(const Observation &observation) {
   weight_of_row.pop_back();
   check(message_of([&] {
           wgridrs::weight_image(geometry, beams.a_terms(), weight_of_row, weights);
-        }) == "weight_of_row has 39 elements instead of 40",
+        }) == "weight_of_row has 79 elements instead of 80",
         "size of weight_of_row");
 }
 

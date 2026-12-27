@@ -109,7 +109,7 @@ class Plan[R: np.floating, C: np.complexfloating]:
 
     It is ``(rows, channels)``. If rows differ in their channels, the visibilities of all rows
     follow one another along a single axis. With A-terms, there is another axis of length 2 for the
-    correlations, which weights and masks do not have.
+    correlations. Weights and masks have the same shape.
     """
 
     _precision: _Precision[R, C] = field(repr=False)
@@ -194,7 +194,8 @@ def weight_image(
     a_terms
         Responses of the stations.
     weight_of_row
-        Sum of the weights of the visibilities in each row, without those that are not used.
+        Sums of the weights of both correlations in each row, with the shape ``(rows, 2)``, without
+        the visibilities that are not used.
     dtype
         Precision of the result.
 
@@ -204,7 +205,7 @@ def weight_image(
         If the image or the A-terms are not valid, or do not match each other or the weights.
 
     """
-    weights = _convert("weight_of_row", weight_of_row, np.float64, (None,))
+    weights = _convert("weight_of_row", weight_of_row, np.float64, (None, 2))
     result = np.empty(image.size, _precision_of(dtype).real)
     converted = _convert_a_terms(a_terms, image, len(weights))
     _core.weight_image(image.size, image.pixel_size, image.centre, converted, weights, result)
@@ -323,8 +324,8 @@ def plan(
     a_terms
         Responses of the stations that depend on direction. They need a GPU for now.
     weights
-        Factor for each visibility, applied before gridding and after degridding. Visibilities with
-        zero weight are not used.
+        Factor for each visibility, applied before gridding and after degridding, with the shape of
+        the visibilities. Those with zero weight are not used.
     mask
         Which visibilities to use. Those whose entry is false or zero are not used.
     dtype
@@ -362,6 +363,8 @@ def plan(
         frequencies = np.concatenate([np.empty(0), *bands])
         band_of_row, band_sizes = rows.astype(np.uintp), [len(band) for band in bands]
         shape = (int(np.array(band_sizes, np.intp)[rows].sum()),)
+    if a_terms is not None:
+        shape = (*shape, 2)
     compiled = _core.plan(
         double=precision is _DOUBLE,
         uvw=uvw,
@@ -382,8 +385,7 @@ def plan(
         threads=threads,
         gpu=gpu,
     )
-    visibility_shape = shape if a_terms is None else (*shape, 2)
-    return Plan(image.size, visibility_shape, precision, compiled)
+    return Plan(image.size, shape, precision, compiled)
 
 
 def grid[R: np.floating, C: np.complexfloating](

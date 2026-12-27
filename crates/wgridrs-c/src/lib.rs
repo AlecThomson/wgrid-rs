@@ -226,7 +226,7 @@ unsafe fn read_options<T: Real>(options: &Options) -> Result<wgridrs::Options<'s
 
 /// # Safety
 ///
-/// The arrays of the A-terms must have the documented lengths. There must be a weight for each of their
+/// The arrays of the A-terms must have the documented lengths. There must be two weights for each of their
 /// rows, and `result` must have the number of pixels of the image.
 unsafe fn weight_image<T: Real>(
     image: &Image,
@@ -237,7 +237,7 @@ unsafe fn weight_image<T: Real>(
     let image = read_image(image);
     // SAFETY: guaranteed by the caller.
     let weights = unsafe {
-        let weight_of_row = slice(weight_of_row, a_terms.rows);
+        let weight_of_row = slice(weight_of_row.cast(), a_terms.rows);
         wgridrs::weight_image(&image, &read_a_terms(a_terms)?, weight_of_row)?
     };
     // SAFETY: guaranteed by the caller. The image is valid, so the number of pixels does not overflow.
@@ -276,7 +276,8 @@ unsafe fn make_plan<T: Real>(
     // SAFETY: guaranteed by the caller.
     let baselines = unsafe { read_baselines(baselines) };
     let image = read_image(image);
-    let visibilities = baselines.visibilities();
+    let correlations = if options.a_terms.is_null() { 1 } else { 2 };
+    let visibilities = correlations * baselines.visibilities();
     // SAFETY: guaranteed by the caller.
     let (weights, mask) = unsafe {
         (
@@ -458,7 +459,7 @@ macro_rules! define {
         ///
         /// # Safety
         ///
-        /// The arrays of the A-terms must have the documented lengths. There must be a weight for each
+        /// The arrays of the A-terms must have the documented lengths. There must be two weights for each
         /// of their rows, and `weights` must have the number of pixels of the image.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $weight_image(
