@@ -10,13 +10,17 @@ use rayon::prelude::*;
 use crate::Error;
 use crate::a_terms::{ATerms, Raster};
 use crate::baselines::Coordinates;
-use crate::index::{Span, selected_runs};
-use crate::layout::{Layout, MAX_CELLS, RowFrame, to_count};
+use crate::index::{Entries, Index, Span, count, selected_runs, split};
+use crate::layout::{Extent, Layout, MAX_CELLS, RowFrame, to_count};
 use crate::taper::{Probe, Taper};
 
-/// Largest distance of a visibility from its layer, relative to that between layers. A half is the least
-/// that covers all visibilities. More leaves patches in one piece that would be split at a border.
+/// Largest distance of a visibility from its layer with A-terms, relative to that between layers. It leaves
+/// patches in one piece that would be split at a border.
 const REACH: f64 = 0.75;
+
+/// The least such distance that covers all visibilities. Without A-terms, different baselines share a
+/// subgrid, and each visibility goes to the nearest layer.
+const LEAST_REACH: f64 = 0.5;
 
 /// Largest number of visibilities in a patch, which bounds the rounding error in single precision.
 const MAX_VISIBILITIES: usize = 1 << 12;
@@ -31,13 +35,26 @@ pub(crate) struct Accuracy {
     pub(crate) precision: f64,
 }
 
+/// How to look for the fastest subgrids.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Search<'s, F> {
+    /// Numbers of cells along each axis of a subgrid to try.
+    pub(crate) sizes: &'s [usize],
+    pub(crate) accuracy: Accuracy,
+    /// Estimates the run time from the numbers of layers, of cells along each axis of a subgrid, and of
+    /// subgrids.
+    pub(crate) time: F,
+    /// The run time has to be below this.
+    pub(crate) limit: f64,
+}
+
 /// Visibilities that share a subgrid.
 #[derive(Debug, Clone)]
 pub(crate) struct Patch {
     pub(crate) layer: usize,
     /// Row and column of the cell at the centre. They are not wrapped to the grid.
     pub(crate) centre: [i32; 2],
-    /// Indices of the responses of the two stations.
+    /// Indices of the responses of the two stations. Not used without A-terms.
     pub(crate) responses: [u32; 2],
     pub(crate) spans: Vec<Span>,
     /// Number of visibilities.
@@ -70,17 +87,27 @@ struct Row {
 type Entry = ((usize, [u32; 2]), Row);
 
 /// How the visibilities can be divided.
+#[derive(Debug, Clone, Copy)]
 struct Division {
+    /// Edge length of the subgrids in cells.
+    size: usize,
     taper: Taper,
-    /// Largest extent of a patch in cells.
-    cells: f64,
+    /// Largest extent of a patch in cells. It is odd, so that there is a cell in the middle.
+    cells: usize,
     /// Largest distance of a visibility from its layer in w-planes.
     offset: f64,
 }
 
 impl Division {
-    /// Finds the best division for an accuracy, if there is one.
-    fn new(layout: &Layout, probe: &Probe, epsilon: f64, precision: f64) -> Option<Self> {
+    /// Finds the best division for an accuracy, if there is one. The margins between the visibilities and
+    /// the edge of a subgrid are in cells.
+    fn new(
+        layout: &Layout,
+        probe: &Probe,
+        epsilon: f64,
+        precision: f64,
+        margins: impl IntoIterator<Item = usize>,
+    ) -> Option<Self> {
         /// Largest distance from a layer to try, in w-planes, and the number of steps by √2 below it.
         const FARTHEST: f64 = 16.0;
         const STEPS: i32 = 12;
@@ -91,32 +118,45 @@ impl Division {
         let offsets: Vec<f64> = (0..STEPS)
             .map(|i| FARTHEST * 0.5_f64.powf(0.5 * f64::from(i)))
             .collect();
-        let usual = to_count(Raster::MARGIN * probe.size as f64);
         // A larger margin leaves less room for visibilities, but allows for fewer layers. The product
         // of both should be as large as possible.
-        [usual, usize::midpoint(usual, probe.size / 2)]
+        margins
             .into_iter()
             .filter_map(|margin| {
                 let first =
                     offsets.partition_point(|&offset| probe.error(&pixels, margin, offset) > limit);
                 Some(Self {
+                    size: probe.size,
                     taper,
                     // The centre of a patch is rounded to a cell.
-                    cells: (probe.size - 2 * margin - 1) as f64,
+                    cells: probe.size - 2 * margin - 1,
                     offset: *offsets.get(first)?,
                 })
             })
-            .max_by(|a, b| (a.cells * a.offset).total_cmp(&(b.cells * b.offset)))
+            .max_by(|a, b| {
+                let volume = |division: &Self| division.cells as f64 * division.offset;
+                volume(a).total_cmp(&volume(b))
+            })
     }
 
-    /// The least number of layers for a range of w in w-planes.
-    fn layers(&self, range: f64) -> usize {
+    /// The least number of layers for a range of w in w-planes, if visibilities are up to `reach` times the
+    /// distance between layers away from theirs.
+    fn layers(&self, range: f64, reach: f64) -> usize {
         if 0.5 * range <= self.offset {
             1
         } else {
-            to_count((REACH * range / self.offset).ceil())
+            to_count((reach * range / self.offset).ceil())
         }
     }
+}
+
+/// Limits to the accuracies of subgrids.
+const FINEST: f64 = 1e-7;
+const COARSEST: f64 = 0.1;
+
+/// Range of w in w-planes.
+fn w_range(layout: &Layout, [low, high]: [f64; 2]) -> f64 {
+    (layout.w_planes).map_or(0.0, |planes| (high - low) / planes.step)
 }
 
 /// Fails if no division reaches the accuracy.
@@ -126,11 +166,10 @@ fn choose(
     raster: &Raster,
     Accuracy { epsilon, precision }: Accuracy,
 ) -> Result<Division, Error> {
-    /// Limits to the accuracies that are tried.
-    const FINEST: f64 = 1e-7;
-    const COARSEST: f64 = 0.1;
-    let probe = Probe::new(a_terms, raster, layout);
-    let division = |epsilon: f64| Division::new(layout, &probe, epsilon, precision);
+    let probe = Probe::of_responses(a_terms, raster, layout);
+    let usual = to_count(Raster::MARGIN * raster.size as f64);
+    let margins = [usual, usize::midpoint(usual, raster.size / 2)];
+    let division = |epsilon: f64| Division::new(layout, &probe, epsilon, precision, margins);
     if epsilon >= FINEST
         && let Some(division) = division(epsilon.min(COARSEST))
     {
@@ -166,9 +205,7 @@ impl Subgrids {
         selected: impl Fn(usize) -> bool + Sync,
     ) -> Result<(Self, Layout), Error> {
         let division = choose(layout, a_terms, raster, accuracy)?;
-        let range =
-            (layout.w_planes).map_or(0.0, |planes| (w_extent[1] - w_extent[0]) / planes.step);
-        let layers = division.layers(range);
+        let layers = division.layers(w_range(layout, w_extent), REACH);
         if layers as f64 > MAX_CELLS {
             return Err(Error::TooLarge("w-layers"));
         }
@@ -177,7 +214,7 @@ impl Subgrids {
             baselines,
             layout: &layout,
             selected: &selected,
-            cells: division.cells,
+            cells: division.cells as f64,
         };
         let mut patches: Vec<Patch> = tracks(baselines, &layout, a_terms, &selected)
             .into_par_iter()
@@ -192,16 +229,97 @@ impl Subgrids {
             let tile = patch.centre.map(|cell| cell.div_euclid(TILE));
             (patch.layer, tile, patch.spans[0])
         });
-        let size = raster.size;
         Ok((
             Self {
                 patches,
-                size,
+                size: division.size,
                 taper: division.taper,
             },
             layout,
         ))
     }
+
+    /// Without A-terms, divides the visibilities for which `selected`, given their index, is true, in the
+    /// way that takes the least time.
+    ///
+    /// Returns nothing if this is too slow, or if the accuracy is out of reach.
+    pub(crate) fn cheapest(
+        baselines: &Coordinates<'_>,
+        layout: &Layout,
+        extent: &Extent,
+        search: Search<'_, impl Fn(usize, usize, usize) -> f64 + Sync>,
+        selected: impl Fn(usize) -> bool + Sync,
+    ) -> Option<(Self, Layout)> {
+        /// Margins relative to the size of a subgrid.
+        const MARGINS: [f64; 4] = [0.25, 0.3125, 0.375, 0.4375];
+        let Search {
+            sizes,
+            accuracy: Accuracy { epsilon, precision },
+            time,
+            mut limit,
+        } = search;
+        if epsilon < FINEST {
+            return None;
+        }
+        // The fewest subgrids that hold the visibilities.
+        let fewest = extent.visibilities.div_ceil(MAX_VISIBILITIES);
+        let mut divisions: Vec<_> = (sizes.par_iter())
+            .filter(|&&size| time(1, size, fewest) < limit)
+            .filter_map(|&size| {
+                let probe = Probe::uniform(size, layout);
+                let margins = MARGINS.map(|margin| to_count(margin * size as f64));
+                Division::new(layout, &probe, epsilon.min(COARSEST), precision, margins)
+            })
+            .map(|division| {
+                let layers = division.layers(w_range(layout, extent.w), LEAST_REACH);
+                (time(layers, division.size, fewest), layers, division)
+            })
+            .filter(|&(_, layers, _)| layers as f64 <= MAX_CELLS)
+            .collect();
+        divisions.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut best = None;
+        for (least, layers, division) in divisions {
+            if least >= limit {
+                break;
+            }
+            let layout = layout.layered(extent.w, layers);
+            let edge = to_cell(division.cells as f64);
+            let index = Index::new(baselines, &layout, |cell| cell.div_euclid(edge), &selected);
+            let time = time(layers, division.size, blocks(&index).count());
+            if time < limit {
+                limit = time;
+                best = Some((index, layout, division));
+            }
+        }
+        let (index, layout, division) = best?;
+        let edge = to_cell(division.cells as f64);
+        let patches = blocks(&index)
+            .map(|entries| {
+                let key = entries[0].0;
+                Patch {
+                    layer: key.plane as usize,
+                    centre: key.tile.map(|tile| tile * edge + edge / 2),
+                    responses: [0; 2],
+                    spans: entries.iter().map(|&(_, span)| span).collect(),
+                    count: count(entries),
+                }
+            })
+            .collect();
+        let subgrids = Self {
+            patches,
+            size: division.size,
+            taper: division.taper,
+        };
+        Some((subgrids, layout))
+    }
+}
+
+/// Visibilities that share a tile and a layer. There are more than [`MAX_VISIBILITIES`] only if a row has
+/// more channels than that.
+fn blocks(index: &Index) -> impl Iterator<Item = Entries<'_>> {
+    (index.planes())
+        .flat_map(|entries| entries.chunk_by(|a, b| a.0 == b.0))
+        .flat_map(|block| split(block, MAX_VISIBILITIES))
 }
 
 /// Groups the rows that are used by what the visibilities of a subgrid have to share.
@@ -405,7 +523,7 @@ mod tests {
             precision: f64::from(f32::EPSILON),
         };
         let division = divide(size, accuracy).expect("within reach");
-        division.layers(100.0)
+        division.layers(100.0, REACH)
     }
 
     #[test]

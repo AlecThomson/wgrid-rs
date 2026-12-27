@@ -12,7 +12,7 @@
 - Python functions with the same arguments as those of `ducc0.wgridder`
 - [A-terms](conventions.md#a-terms) on GPUs, for total intensity
 
-To do: w-towers, and A-terms on CPUs and for all polarisations.
+To do: w-towers on CPUs, and A-terms on CPUs and for all polarisations.
 
 ## Performance
 

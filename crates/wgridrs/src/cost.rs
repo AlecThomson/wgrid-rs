@@ -100,7 +100,7 @@ impl Workload {
     }
 
     /// Estimated run time. Only its ratios matter.
-    fn time(&self, choice: &Choice) -> f64 {
+    pub(crate) fn time(&self, choice: &Choice) -> f64 {
         match self.device {
             Device::Cpu => self.cpu_time(choice),
             Device::Gpu(_) => self.gpu_time(choice),
@@ -115,6 +115,26 @@ impl Workload {
         let samples = self.extent.visibilities as f64 * (depth * support * support) as f64;
         let cells = choice.cells[0] as f64 * choice.cells[1] as f64;
         choice.planes.mul_add(cells, samples)
+    }
+
+    /// In the units of [`Self::gpu_time`], for a number of subgrids with `size` cells along each axis.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn subgrid_time(
+        &self,
+        cells: [usize; 2],
+        layers: usize,
+        size: usize,
+        subgrids: usize,
+    ) -> f64 {
+        /// For a visibility and a pixel of its subgrid, estimated from the number of operations.
+        const PER_PIXEL: f64 = 0.025;
+        /// For a pixel of a subgrid and a cell of a row or column, from timings on an NVIDIA H100.
+        const PER_TERM: f64 = 0.08;
+        let size = size as f64;
+        let pixels = self.extent.visibilities as f64 * size.powi(2);
+        let terms = subgrids as f64 * size.powi(3);
+        let transforms = layers as f64 * cells[0] as f64 * cells[1] as f64;
+        PER_PIXEL.mul_add(pixels, PER_TERM.mul_add(terms, transforms))
     }
 
     /// The constants were fitted to timings on a 2.3 GHz Xeon. Only their ratios matter.

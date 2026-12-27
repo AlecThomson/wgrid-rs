@@ -123,9 +123,7 @@ impl Raster {
         /// Margin in cells that the taper and the w-term need besides the responses.
         const REST: f64 = 4.0;
         image.check()?;
-        let cells = image
-            .size
-            .map(|pixels| Device::Gpu(0).cells_at_least(pixels.saturating_mul(5).div_ceil(4)));
+        let cells = Self::cells(image);
         if cells.iter().any(|&cells| cells as f64 > MAX_CELLS) {
             return Err(Error::TooLarge("grid cells"));
         }
@@ -139,6 +137,15 @@ impl Raster {
             .filter(|size| extent >= 0.0 && cells.iter().all(|cells| size <= cells))
             .ok_or(Error::Extent(extent))?;
         Ok(Self { cells, size })
+    }
+
+    /// Ratio of grid to image size, before the grid is rounded up to a size that is fast to transform.
+    pub(crate) const OVERSAMPLING: f64 = 1.25;
+
+    /// Number of cells along u and v of the grid for an image.
+    pub(crate) fn cells(image: &Image) -> [usize; 2] {
+        (image.size)
+            .map(|pixels| Device::Gpu(0).cells_at_least(pixels.saturating_mul(5).div_ceil(4)))
     }
 
     /// Usual margin of the visibilities in a subgrid, relative to its size. It leaves a quarter of the

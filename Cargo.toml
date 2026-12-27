@@ -14,7 +14,7 @@ categories = ["science"]
 publish = false
 
 [workspace.dependencies]
-bytemuck = { version = "1.25", features = ["extern_crate_alloc"] }
+bytemuck = { version = "1.25", features = ["extern_crate_alloc", "min_const_generics"] }
 cc = { version = "1.15", features = ["parallel"] }
 criterion = "0.8"
 cubecl = { version = "0.11.4", default-features = false, features = ["std"] }

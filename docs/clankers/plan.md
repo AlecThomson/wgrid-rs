@@ -22,7 +22,11 @@ loop over w-planes: gridding, FFT and w-screen.
 - Phase 4 works on an H100 with real data, but only in our copy of WSClean. See [WSClean](wsclean.md).
 - Phase 5: releases are on PyPI, crates.io, GitHub and ghcr.io. The backend is not chosen
   automatically.
-- Phase 7 comes first, then phase 6 after the comparison with IDG in WSClean. A-terms for total intensity work on GPUs. See [below](#a-terms).
+- Phases 6 and 7 share their code. What remains of them, in this order:
+  1. Phase 6: subgrids without A-terms, where they are faster.
+  2. Phase 7: A-terms for all polarisations. Only total intensity works so far.
+  3. Phase 7: A-terms on the CPU. They need a GPU so far.
+  4. Benchmarks of all of this, with a comparison with IDG in WSClean on real data.
 
 ## Phases
 
@@ -35,7 +39,7 @@ loop over w-planes: gridding, FFT and w-screen.
 | 4 | WSClean integration | Images match those of its current wgridder |
 | 5 | Automatic backend choice, from how run times scale; packages | First release |
 | 6 | w-towers | Accuracy follows from the request; used where it is faster |
-| 7 | A-terms | Images match WSClean's IDG gridder, and gridding and degridding are each faster |
+| 7 | A-terms, for all polarisations and on CPUs and GPUs | Images match WSClean's IDG gridder, and gridding and degridding are each faster |
 
 For phase 7, both gridders use the same A-terms and the same GPU, and the error is no larger than IDG's. The time to
 compute the A-terms is not included. IDG 1.3.0 allocates a far larger buffer than it needs, so compare with a
@@ -110,9 +114,10 @@ With A-terms, each visibility has two correlations. Errors against direct sums a
 - The kernels keep a subgrid in memory that a workgroup shares. NVIDIA GPUs have 48 KB of it, enough for
   64² cells in single precision and 48² in double precision.
 - All responses are on the GPU at once, 64 KB for each station and set with 32² pixels.
-- The gain comes from the smaller number of w-planes, so the same code can serve phase 6.
-- Still to do, in this order: a comparison with IDG in WSClean on real data; phase 6, subgrids without A-terms where they are
-  faster; all four correlations; the CPU.
+- The gain comes from the smaller number of w-planes, so the same code serves phase 6. Without A-terms, the visibilities
+  are grouped by position instead of baseline, and `cost.rs` estimates whether this is faster than a kernel. Its
+  constants for subgrids come from the times above and from counting operations. The benchmarks have to check them:
+  `examples/a_terms.rs` times both methods.
 
 Decisions for what is still to do:
 
