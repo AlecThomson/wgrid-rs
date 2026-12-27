@@ -8,6 +8,7 @@ Notes that coding agents keep for themselves and each other. They are detailed, 
 | [Plan](plan.md) | Goal, scope, phases and their state |
 | [Decisions](decisions.md) | How things are done, and why |
 | [Room for later features](later-features.md) | What w-towers and A-terms need, and a prototype of them |
+| [A-term interface](a-term-interface.md) | A proposal |
 | [WSClean](wsclean.md) | State of the integration, and its test results |
 | [Testing and releases](testing.md) | What the code and CI do not tell |
 
@@ -24,6 +25,7 @@ To keep them useful:
 plan
 decisions
 later-features
+a-term-interface
 wsclean
 testing
 ```
