@@ -187,6 +187,15 @@ function for the four elements of the response of a station in a direction:
 :dedent:
 ```
 
+Then divide the image by the sum of weights of each pixel:
+
+```{literalinclude} ../crates/wgridrs-c/tests/guide.cpp
+:language: c++
+:start-after: Begin weight image
+:end-before: End weight image
+:dedent:
+```
+
 A plan or estimate that cannot be made throws `std::invalid_argument` in C++. If a GPU fails while it
 grids or degrids, that throws `std::runtime_error`. In C, `wgridrs_plan_new_f32` returns null, the
 other functions that can fail return false, and `wgridrs_last_error` describes the reason.

@@ -1,0 +1,215 @@
+//! The sum of weights of each pixel with A-terms.
+
+use std::f64::consts::PI;
+
+use num_complex::Complex;
+use rayon::prelude::*;
+
+use crate::a_terms::{ATerms, Raster};
+use crate::taper::Taper;
+use crate::{Error, Image, Real};
+
+/// Number of baselines that a thread adds up at a time.
+const JOB: usize = 1 << 6;
+
+/// Computes the sum of weights of each pixel for an image with A-terms.
+///
+/// This is `∑ weight ∑ |A_p A_qᴴ|²` over all rows and the correlations that a plan with these A-terms uses.
+/// Dividing the result of [`grid`](crate::grid) by it gives the intensity, as dividing by the sum of weights
+/// does without A-terms. Dividing by its square root instead gives an image with uniform noise. Other
+/// packages call this the average beam.
+///
+/// `weight_of_row` holds the sum of the weights of the visibilities in each row, without those that are not
+/// used. The weight images of several sets of rows can be added.
+///
+/// This does not need a GPU. It runs on the current [`rayon`] pool.
+///
+/// # Errors
+///
+/// Fails if the image or the A-terms are not valid, or do not match each other or the weights.
+pub fn weight_image<T: Real>(
+    image: &Image,
+    a_terms: &ATerms<'_>,
+    weight_of_row: &[f64],
+) -> Result<Vec<T>, Error> {
+    let raster = Raster::new(image, a_terms.extent)?;
+    a_terms.check(weight_of_row.len(), &raster)?;
+    let coarse = coarse(a_terms, raster.area(), weight_of_row);
+    let [rows, columns] =
+        std::array::from_fn(|i| interpolation(image.size[i], raster.cells[i], raster.size));
+    // By raster columns, so that the innermost loop runs along the image.
+    let columns: Vec<T> = (0..raster.size)
+        .flat_map(|i| columns.iter().skip(i).step_by(raster.size))
+        .map(|&factor| T::from_f64_lossy(factor))
+        .collect();
+    let mut result = vec![T::ZERO; image.pixels()];
+    (result.par_chunks_exact_mut(image.size[1]))
+        .zip(rows.par_chunks_exact(raster.size))
+        .for_each(|(pixels, factors)| {
+            for (i, column) in columns.chunks_exact(image.size[1]).enumerate() {
+                let values = coarse[i..].iter().step_by(raster.size);
+                let value = factors.iter().zip(values).map(|(a, b)| a * b).sum();
+                let value = T::from_f64_lossy(value);
+                for (pixel, &factor) in pixels.iter_mut().zip(column) {
+                    *pixel += value * factor;
+                }
+            }
+            // The interpolation can overshoot next to zeros.
+            for pixel in pixels {
+                *pixel = T::from_f64_lossy(pixel.to_f64_exact().max(0.0));
+            }
+        });
+    Ok(result)
+}
+
+/// The sums of weights in the directions of the raster, which has `area` pixels.
+fn coarse(a_terms: &ATerms<'_>, area: usize, weight_of_row: &[f64]) -> Vec<f64> {
+    let mut rows: Vec<([usize; 2], f64)> = (weight_of_row.par_iter().enumerate())
+        .filter(|&(_, &weight)| weight != 0.0)
+        .map(|(row, &weight)| {
+            // Reversing a baseline does not change its weight.
+            let mut responses = a_terms.of_row(row);
+            responses.sort_unstable();
+            (responses, weight)
+        })
+        .collect();
+    rows.par_sort_by_key(|&(responses, _)| responses);
+    let baselines: Vec<_> = rows.chunk_by(|a, b| a.0 == b.0).collect();
+    let parts: Vec<Vec<f64>> = (baselines.par_chunks(JOB))
+        .map(|baselines| {
+            let mut sums = vec![0.0; area];
+            for rows in baselines {
+                let weight: f64 = rows.iter().map(|(_, weight)| weight).sum();
+                let [p, q] = (rows[0].0)
+                    .map(|response| &a_terms.responses[response * area..(response + 1) * area]);
+                for ((sum, p), q) in sums.iter_mut().zip(p).zip(q) {
+                    let power = |(p, q): (&[Complex<f32>; 2], &[Complex<f32>; 2])| {
+                        (p[0] * q[0].conj() + p[1] * q[1].conj()).norm_sqr()
+                    };
+                    *sum += weight * f64::from(p.iter().zip(q).map(power).sum::<f32>());
+                }
+            }
+            sums
+        })
+        .collect();
+    let mut total = vec![0.0; area];
+    for part in parts {
+        for (total, value) in total.iter_mut().zip(part) {
+            *total += value;
+        }
+    }
+    total
+}
+
+/// Factors with which the `size` pixels of the raster contribute to each pixel along an axis, one image pixel
+/// after the other.
+///
+/// The raster samples a band-limited function, but not a periodic one. A taper makes it periodic before the
+/// interpolation, and is divided out afterwards.
+fn interpolation(pixels: usize, cells: usize, size: usize) -> Vec<f64> {
+    const EPSILON: f64 = 1e-4;
+    let taper = Taper::up_to(0.5 * pixels as f64 / cells as f64, EPSILON);
+    let position = |index: usize, count: usize| index as f64 - (count / 2) as f64;
+    (0..pixels)
+        .flat_map(|pixel| {
+            let x = position(pixel, pixels) / cells as f64;
+            (0..size).map(move |i| {
+                let sample = position(i, size) / size as f64;
+                taper.evaluate(sample) / taper.evaluate(x) * periodic_sinc(x - sample, size as f64)
+            })
+        })
+        .collect()
+}
+
+/// Interpolates a function with period 1 from `count` samples.
+fn periodic_sinc(x: f64, count: f64) -> f64 {
+    let tangent = (PI * x).tan();
+    if tangent == 0.0 {
+        1.0
+    } else {
+        (PI * count * x).sin() / (count * tangent)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use num_complex::Complex64;
+
+    use super::*;
+    use crate::raster;
+    use crate::real::convert;
+
+    const IMAGE: Image = Image {
+        size: [48, 96],
+        pixel_size: [4e-3, 2e-3],
+        centre: [0.05, -0.02],
+    };
+    const EXTENT: f64 = 12.0;
+
+    /// The response of a dish that points at the phase centre, with some leakage.
+    fn response(station: usize, [l, m]: [f64; 2]) -> [[Complex64; 2]; 2] {
+        let station = station as f64;
+        let width = 0.01f64.mul_add(station, 0.09);
+        let gain = Complex64::from_polar(
+            (-(l * l + 1.2 * m * m) / (2.0 * width * width)).exp(),
+            3.0 * station * l,
+        );
+        [[gain, gain.conj() * 0.1], [gain * 0.05, gain * 0.9]]
+    }
+
+    fn on_image<R>(image: &Image, f: impl Fn([f64; 2]) -> R) -> Vec<R> {
+        (0..image.pixels())
+            .map(|pixel| {
+                let index = [pixel / image.size[1], pixel % image.size[1]];
+                f(std::array::from_fn(|i| {
+                    (index[i] as f64 - (image.size[i] / 2) as f64)
+                        .mul_add(image.pixel_size[i], image.centre[i])
+                }))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn weights_match_the_responses() {
+        let raster = raster(&IMAGE, EXTENT).expect("a valid extent");
+        let responses = (0..4)
+            .flat_map(|station| on_image(&raster, |direction| response(station, direction)))
+            .map(|response| response.map(|feed| feed.map(convert)))
+            .collect();
+        // Two sets of two stations.
+        let a_terms = ATerms {
+            responses,
+            set_of_row: vec![0, 0, 1, 1, 1].into(),
+            stations_of_row: vec![[0, 1], [1, 0], [0, 1], [0, 0], [1, 1]].into(),
+            stations: 2,
+            extent: EXTENT,
+            ..ATerms::default()
+        };
+        let weights = [1.0, 2.0, 3.0, 0.5, 0.0];
+        let expected = on_image(&IMAGE, |direction| {
+            let row = |(row, weight): (usize, f64)| {
+                let [p, q] = a_terms
+                    .of_row(row)
+                    .map(|station| response(station, direction));
+                let power = |feed: usize| {
+                    (p[feed][0] * q[feed][0].conj() + p[feed][1] * q[feed][1].conj()).norm_sqr()
+                };
+                weight * (power(0) + power(1))
+            };
+            weights.into_iter().enumerate().map(row).sum::<f64>()
+        });
+        let peak = expected.iter().copied().fold(0.0, f64::max);
+        let actual = weight_image::<f64>(&IMAGE, &a_terms, &weights).expect("valid A-terms");
+        for (actual, expected) in actual.iter().zip(&expected) {
+            assert!(
+                (actual - expected).abs() < 1e-3 * peak,
+                "{actual} {expected}"
+            );
+        }
+
+        assert_eq!(
+            weight_image::<f32>(&IMAGE, &a_terms, &weights[..4]),
+            Err(Error::ATermRows { rows: 4, actual: 5 })
+        );
+    }
+}

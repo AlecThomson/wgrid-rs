@@ -7,7 +7,7 @@ from numpy.typing import NDArray
 
 from wgridrs._plan import ATerms
 
-__all__ = ["VERSION", "Plan", "degrid", "grid", "memory", "plan", "raster"]
+__all__ = ["VERSION", "Plan", "degrid", "grid", "memory", "plan", "raster", "weight_image"]
 
 type _Real = NDArray[np.float32] | NDArray[np.float64]
 type _Complex = NDArray[np.complex64 | np.complex128]
@@ -43,6 +43,14 @@ def raster(
     centre: tuple[float, float],
     extent: float,
 ) -> tuple[tuple[int, int], tuple[float, float], tuple[float, float]]: ...
+def weight_image(
+    size: tuple[int, int],
+    pixel_size: tuple[float, float],
+    centre: tuple[float, float],
+    a_terms: ATerms,
+    weight_of_row: NDArray[np.float64],
+    weights: _Real,
+) -> None: ...
 def memory(
     double: bool,
     size: tuple[int, int],

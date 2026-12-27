@@ -330,6 +330,42 @@ void test_a_terms(const Observation &observation) {
 }
 #endif
 
+template <typename F>
+std::string message_of(F f) {
+  try {
+    f();
+  } catch (const std::invalid_argument &error) {
+    return error.what();
+  }
+  return "";
+}
+
+void test_weight_image(const Observation &observation) {
+  const Beams beams(observation);
+  const wgridrs::Image &geometry = observation.geometry;
+  std::vector<double> weight_of_row;
+  for (std::size_t row = 0; row < beams.set_of_row.size(); ++row) weight_of_row.push_back(row % 5);
+  std::vector<double> expected;
+  for (std::size_t pixel = 0; pixel < geometry.size[0] * geometry.size[1]; ++pixel) {
+    double sum = 0;
+    for (std::size_t row = 0; row < weight_of_row.size(); ++row) {
+      for (std::size_t feed = 0; feed < 2; ++feed) {
+        const auto direction = direction_of(geometry, pixel);
+        sum += weight_of_row[row] * std::norm(beams.factor(row, direction, feed));
+      }
+    }
+    expected.push_back(sum);
+  }
+  std::vector<double> weights(expected.size());
+  wgridrs::weight_image(geometry, beams.a_terms(), weight_of_row, weights);
+  check(error(weights, expected) < 1e-3, "weight image");
+  weight_of_row.pop_back();
+  check(message_of([&] {
+          wgridrs::weight_image(geometry, beams.a_terms(), weight_of_row, weights);
+        }) == "weight_of_row has 39 elements instead of 40",
+        "size of weight_of_row");
+}
+
 void test_memory(const Observation &observation) {
   const wgridrs::Image &geometry = observation.geometry;
   wgridrs::Options options = observation.options();
@@ -341,16 +377,6 @@ void test_memory(const Observation &observation) {
   check(twice.per_visibility > single.per_visibility, "memory per visibility");
   options.threads = 4;
   check(wgridrs::memory<float>(geometry, options).fixed > single.fixed, "memory of threads");
-}
-
-template <typename F>
-std::string message_of(F f) {
-  try {
-    f();
-  } catch (const std::invalid_argument &error) {
-    return error.what();
-  }
-  return "";
 }
 
 void test_sizes(const Observation &observation) {
@@ -454,6 +480,7 @@ int main() {
   test_results<float>(observation, 1e-4, true, "single");
   test_results<double>(observation, 1e-9, false, "double");
   test_mixed_precision(observation);
+  test_weight_image(observation);
   test_memory(observation);
   test_sizes(observation);
   test_errors(observation);

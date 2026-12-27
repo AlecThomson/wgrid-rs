@@ -76,7 +76,7 @@ $$V = \sum_{lm} A_p B A_q^H e^{-i\varphi},$$
 where $A$ is the 2 × 2 response of a station and $B$ the intensity times the identity matrix. Gridding is the adjoint.
 
 - Each visibility consists of two correlations, XX and YY or RR and LL. They are next to each other.
-- The image is the sum of both, so halve it for Stokes I.
+- The image is the sum over both.
 - A visibility still has one weight and one entry of the mask.
 - The two stations of a row can be in either order.
 
@@ -88,6 +88,11 @@ Making a plan measures how much some of the responses spread, and fails if the r
 accuracy. A larger extent then helps. In single precision, the limit is about 5 × 10⁻⁵.
 
 For now, A-terms need a GPU, and only total intensity is available.
+
+Without A-terms, dividing an image by the sum of weights gives the intensity. With them, each pixel has its own
+sum of weights, which `weight_image` computes. Other packages call this the average beam. Dividing by its
+square root instead gives an image with uniform noise, for example for deconvolution. Divide the model from
+such an image by the square root again before degridding.
 
 Images for a point spread function need a plan without A-terms.
 

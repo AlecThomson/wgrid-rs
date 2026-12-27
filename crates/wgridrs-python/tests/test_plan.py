@@ -223,6 +223,23 @@ def test_a_terms_on_gpu() -> None:
     assert wgridrs.memory(IMAGE, a_terms=A_TERMS, gpu=0) != wgridrs.memory(IMAGE, gpu=0)
 
 
+def test_weight_image() -> None:
+    weights = np.arange(40) % 5
+    sets, stations = np.asarray(A_TERMS.set_of_row), np.asarray(A_TERMS.stations_of_row)
+    first, second = (beams(IMAGE)[sets, stations[:, i]] for i in range(2))
+    powers = np.abs((first * second.conj()).sum(axis=-1)) ** 2
+    expected = np.einsum("r,rlmc->lm", weights, powers)
+    single = wgridrs.weight_image(IMAGE, A_TERMS, weights)
+    assert_type(single, NDArray[np.float32])
+    assert single.dtype == np.dtype(np.float32)
+    assert error(single, expected) < 1e-3
+    double = wgridrs.weight_image(IMAGE, A_TERMS, weights, dtype=np.float64)
+    assert_type(double, NDArray[np.float64])
+    assert error(double, single) < 1e-6
+    with pytest.raises(ValueError, match="set_of_row must have the shape"):
+        wgridrs.weight_image(IMAGE, A_TERMS, weights[1:])
+
+
 def test_a_term_errors() -> None:
     baselines = Baselines(UVW, FREQUENCIES)
     with pytest.raises(ValueError, match="need a GPU"):

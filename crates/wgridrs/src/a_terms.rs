@@ -4,7 +4,6 @@ use std::borrow::Cow;
 
 use num_complex::Complex;
 
-use crate::baselines::Coordinates;
 use crate::layout::{MAX_CELLS, to_count};
 use crate::{Device, Error, Image};
 
@@ -154,8 +153,7 @@ impl Raster {
 
 impl ATerms<'_> {
     /// Fails if the arrays do not match each other, the rows or the raster.
-    pub(crate) fn check(&self, baselines: &Coordinates<'_>, raster: &Raster) -> Result<(), Error> {
-        let rows = baselines.rows();
+    pub(crate) fn check(&self, rows: usize, raster: &Raster) -> Result<(), Error> {
         for actual in [self.set_of_row.len(), self.stations_of_row.len()] {
             if actual != rows {
                 return Err(Error::ATermRows { rows, actual });
@@ -181,7 +179,6 @@ impl ATerms<'_> {
 }
 
 /// How the visibilities of a row use the responses.
-#[cfg(feature = "gpu")]
 impl ATerms<'_> {
     /// Indices of the responses of the two stations of a row.
     pub(crate) fn of_row(&self, row: usize) -> [usize; 2] {
@@ -193,7 +190,6 @@ impl ATerms<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Baselines;
 
     const IMAGE: Image = Image {
         size: [1024, 512],
@@ -243,12 +239,6 @@ mod tests {
 
     #[test]
     fn rejects_inconsistent_arrays() {
-        let baselines = Coordinates::new(Baselines {
-            uvw: vec![[1.0; 3]; 2].into(),
-            frequencies: vec![1e8].into(),
-            ..Baselines::default()
-        })
-        .expect("valid baselines");
         let raster = Raster::new(&IMAGE, 0.0).expect("a valid extent");
         let expected = 3 * raster.area();
         let valid = ATerms {
@@ -258,7 +248,7 @@ mod tests {
             stations: 3,
             ..ATerms::default()
         };
-        let check = |a_terms: ATerms<'_>| a_terms.check(&baselines, &raster);
+        let check = |a_terms: ATerms<'_>| a_terms.check(2, &raster);
         assert_eq!(check(valid.clone()), Ok(()));
         assert_eq!(
             check(ATerms {

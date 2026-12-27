@@ -113,6 +113,15 @@ function for the 2 × 2 response of a station in a direction:
 :dedent:
 ```
 
+Then divide the image by the sum of weights of each pixel:
+
+```{literalinclude} ../crates/wgridrs/tests/guide.rs
+:language: rust
+:start-after: Begin weight image
+:end-before: End weight image
+:dedent:
+```
+
 Keep a plan in a struct. Plans borrow the arrays that describe them. If you pass owned arrays instead,
 the plan is a `Plan<'static, f32>`:
 
