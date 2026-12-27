@@ -1,9 +1,16 @@
 # WSClean
 
 The change to WSClean is on the branch [`wgridrs`](https://github.com/AlecThomson/wsclean/tree/wgridrs) of a copy on
-GitHub, to be proposed to its developers. That is the submodule `wsclean/vendor`, which CI builds and tests
-with `wsclean/test_wsclean.py`. Changes to WSClean go there, and tests of wgridrs stay here. Keep the branch on top of
-WSClean's `master` and small, so that it can be merged there. Add commits instead of rewriting it. It has two commits on top of `860601a`:
+GitHub. It is the submodule `wsclean/vendor`, which CI builds and tests with `wsclean/test_wsclean.py`. Changes to
+WSClean go there, and tests of wgridrs stay here. Keep the difference from WSClean's `master` small, so that it can be
+merged there, but propose nothing to its developers before the maintainer says so. Add commits instead of rewriting
+the branch, which the copy forbids.
+
+A job in the copy merges WSClean's `master` into `wgridrs` every day, so fetch before you push. It does not build WSClean.
+Dependabot then proposes to move the submodule here, and CI tests that. The branch `master` of the copy is identical to
+WSClean's, and new branches for WSClean start there. The default branch `main` only adds the job.
+
+The branch `wgridrs` adds two commits:
 
 - The first moves the corrections of visibilities out of the ducc wrapper, so that both gridders
   can use them. It does not change the images.
