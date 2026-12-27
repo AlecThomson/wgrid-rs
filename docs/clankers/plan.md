@@ -34,7 +34,11 @@ loop over w-planes: gridding, FFT and w-screen.
 | 4 | WSClean integration | Images match those of its current wgridder |
 | 5 | Automatic backend choice, from how run times scale; packages | First release |
 | 6 | w-towers | Accuracy follows from the request; used where it is faster |
-| 7 | A-terms | Images match WSClean's IDG gridder |
+| 7 | A-terms | Images match WSClean's IDG gridder, and gridding and degridding are each faster |
+
+For phase 7, both gridders use the same A-terms and the same GPU, and the error is no larger than IDG's. The time to
+compute the A-terms is not included. IDG 1.3.0 allocates a far larger buffer than it needs, so compare with a
+version that has this fixed.
 
 Phase 3 goes in this order:
 
