@@ -127,9 +127,11 @@ impl<T: Real> Plan<'_, T> {
         }
     }
 
-    /// Length of an array of all visibilities.
-    fn visibilities(&self) -> usize {
-        let correlations = if self.a_terms.is_some() { 2 } else { 1 };
+    /// Length of an array of all visibilities. With A-terms, there are two for each row and channel.
+    #[must_use]
+    pub fn visibilities(&self) -> usize {
+        let a_terms = self.a_terms.as_ref();
+        let correlations = a_terms.map_or(1, |a_terms| a_terms.polarisation.correlations());
         correlations * self.baselines.visibilities()
     }
 

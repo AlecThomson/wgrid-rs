@@ -66,7 +66,7 @@ mod shared;
 mod taper;
 mod visibilities;
 
-pub use a_terms::{ATerms, raster};
+pub use a_terms::{ATerms, Polarisation, raster};
 pub use baselines::{Bands, Baselines, SPEED_OF_LIGHT};
 #[cfg(feature = "subgrid-prototype")]
 #[doc(hidden)]

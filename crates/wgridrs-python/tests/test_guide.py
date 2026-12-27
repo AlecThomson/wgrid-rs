@@ -5,6 +5,9 @@ import os
 import numpy as np
 import pytest
 import wgridrs
+from numpy.typing import NDArray
+
+type Array = NDArray[np.number]
 
 rows = np.arange(1000)
 length = 3.0 * rows
@@ -81,6 +84,30 @@ def test_gpu() -> None:
     plan = wgridrs.plan(baselines, geometry, gpu=0)
     # End gpu
     assert wgridrs.grid(plan, visibilities)[300, 200] == SUM
+
+
+@pytest.mark.skipif("TEST_GPU" not in os.environ, reason="needs a GPU")
+def test_a_terms_on_gpu() -> None:
+    def beam(_station: int, l: Array, m: Array) -> Array:  # noqa: E741
+        return np.broadcast_to(np.eye(2), (*np.broadcast_shapes(l.shape, m.shape), 2, 2))
+
+    dish_diameter, wavelength = 25, 0.2
+    set_of_row = np.zeros(1000, int)
+    stations_of_row = np.tile([0, 1], (1000, 1))
+    # Begin a-terms
+    extent = dish_diameter / wavelength
+    raster = wgridrs.raster(geometry, extent)
+    l, m = (  # noqa: E741
+        centre + (np.arange(size) - size // 2) * pixel
+        for size, pixel, centre in zip(raster.size, raster.pixel_size, raster.centre, strict=True)
+    )
+    # One set of responses for all rows, for example because they are close in time.
+    responses = np.stack([beam(station, l[:, None], m) for station in range(2)])[None]
+    a_terms = wgridrs.ATerms(responses, set_of_row, stations_of_row, extent)
+    plan = wgridrs.plan(baselines, geometry, a_terms=a_terms, gpu=0)
+    # End a-terms
+    both = np.stack([visibilities, visibilities], axis=-1)
+    assert wgridrs.grid(plan, both)[300, 200] == pytest.approx(4 * visibilities.size, rel=1e-3)
 
 
 def test_threads() -> None:

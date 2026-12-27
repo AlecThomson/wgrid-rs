@@ -30,6 +30,17 @@ void check(bool passed, const std::string &name) {
   }
 }
 
+// Direction cosines of a pixel.
+std::array<double, 2> direction_of(const wgridrs::Image &image, std::size_t pixel) {
+  const std::array<std::size_t, 2> index{pixel / image.size[1], pixel % image.size[1]};
+  std::array<double, 2> direction;
+  for (int axis = 0; axis < 2; ++axis) {
+    const double offset = double(index[axis]) - double(image.size[axis] / 2);
+    direction[axis] = image.centre[axis] + offset * image.pixel_size[axis];
+  }
+  return direction;
+}
+
 // Coordinates, weights and mask of visibilities whose rows differ in their channels.
 struct Observation {
   wgridrs::Image geometry{{24, 36}, {0.02, 0.01}, {0.1, -0.2}};
@@ -79,13 +90,7 @@ struct Observation {
   template <typename F>
   void for_each(bool divide_by_n, F f) const {
     for (std::size_t pixel = 0; pixel < geometry.size[0] * geometry.size[1]; ++pixel) {
-      const std::array<std::size_t, 2> index{pixel / geometry.size[1], pixel % geometry.size[1]};
-      std::array<double, 2> direction;
-      for (int axis = 0; axis < 2; ++axis) {
-        const double offset = double(index[axis]) - double(geometry.size[axis] / 2);
-        direction[axis] = geometry.centre[axis] + offset * geometry.pixel_size[axis];
-      }
-      const auto [l, m] = direction;
+      const auto [l, m] = direction_of(geometry, pixel);
       const double n = std::sqrt(1 - l * l - m * m);
       for (std::size_t i = 0; i < visibilities.size(); ++i) {
         if (!mask[i]) continue;
@@ -225,6 +230,106 @@ void test_mixed_precision(const Observation &observation) {
   check(error(image, expected) < 1e-12, "mixed gridding with pointers");
 }
 
+// Two sets of responses of three stations. They differ between all axes.
+struct Beams {
+  static constexpr double kExtent = 4;
+  static constexpr std::size_t kStations = 3;
+  std::vector<std::complex<float>> responses;
+  std::vector<std::size_t> set_of_row;
+  std::vector<std::size_t> stations_of_row;
+
+  explicit Beams(const Observation &observation) {
+    const wgridrs::Image raster = wgridrs::raster(observation.geometry, kExtent);
+    for (std::size_t response = 0; response < 2 * kStations; ++response) {
+      for (std::size_t pixel = 0; pixel < raster.size[0] * raster.size[1]; ++pixel) {
+        for (std::size_t element = 0; element < 4; ++element) {
+          responses.emplace_back(evaluate(response, direction_of(raster, pixel), element));
+        }
+      }
+    }
+    for (std::size_t row = 0; row < observation.band_of_row.size(); ++row) {
+      set_of_row.push_back(row / 25);
+      stations_of_row.push_back(row % 3);
+      stations_of_row.push_back((row + 1) % 3);
+    }
+  }
+
+  static std::complex<double> evaluate(std::size_t response, std::array<double, 2> direction,
+                                       std::size_t element) {
+    const auto [l, m] = direction;
+    const double amplitude = element == 0 || element == 3 ? 1 : 0.2;
+    return std::polar(amplitude * (1 - l * l), double(response) * l - 2.0 * double(element) * m);
+  }
+
+  wgridrs::ATerms a_terms() const {
+    return {responses, kStations, set_of_row, stations_of_row, kExtent};
+  }
+
+  // Factor from the intensity to XX or YY.
+  std::complex<double> factor(std::size_t row, std::array<double, 2> direction,
+                              std::size_t feed) const {
+    std::complex<double> sum;
+    for (std::size_t element = 2 * feed; element < 2 * feed + 2; ++element) {
+      const auto response = [&](int i) {
+        const std::size_t station = stations_of_row[2 * row + i];
+        return evaluate(set_of_row[row] * kStations + station, direction, element);
+      };
+      sum += response(0) * std::conj(response(1));
+    }
+    return sum;
+  }
+};
+
+#ifdef TEST_GPU
+void test_a_terms(const Observation &observation) {
+  const Beams beams(observation);
+  const wgridrs::ATerms a_terms = beams.a_terms();
+  wgridrs::Options options = observation.options();
+  options.a_terms = &a_terms;
+  const std::size_t count = observation.visibilities.size();
+  const std::vector<float> weights(count, 2.0f);
+  const auto plan =
+      wgridrs::plan<float>(observation.baselines(), observation.geometry, options, weights);
+  check(plan.visibilities == 2 * count, "number of visibilities with A-terms");
+
+  std::mt19937 random(3);
+  std::uniform_real_distribution<float> value(-1, 1);
+  std::vector<std::complex<float>> visibilities(plan.visibilities);
+  for (auto &visibility : visibilities) visibility = {value(random), value(random)};
+  std::vector<float> model(plan.pixels);
+  for (float &pixel : model) pixel = value(random);
+  std::vector<double> exact_image(plan.pixels);
+  std::vector<std::complex<double>> exact_visibilities(plan.visibilities);
+  observation.for_each(false, [&](std::size_t pixel, std::size_t i, std::complex<double> phasor) {
+    const auto direction = direction_of(observation.geometry, pixel);
+    for (std::size_t feed = 0; feed < 2; ++feed) {
+      const std::complex<double> factor =
+          2.0 * std::conj(phasor) *
+          beams.factor(observation.visibilities[i].second, direction, feed);
+      const std::size_t index = 2 * i + feed;
+      exact_visibilities[index] += double(model[pixel]) * factor;
+      exact_image[pixel] += (std::complex<double>(visibilities[index]) * std::conj(factor)).real();
+    }
+  });
+
+  const std::vector<float> expected_image(exact_image.begin(), exact_image.end());
+  std::vector<float> image(plan.pixels);
+  wgridrs::grid(plan, visibilities, image);
+  check(error(image, expected_image) < options.epsilon, "gridding with A-terms");
+  const auto read = [&](const wgridrs::Run &run, std::complex<float> *output) {
+    std::copy_n(&visibilities[run.index], run.count, output);
+  };
+  wgridrs::grid_from(plan, read, image);
+  check(error(image, expected_image) < options.epsilon, "gridding from a function with A-terms");
+  const std::vector<std::complex<float>> expected_visibilities(exact_visibilities.begin(),
+                                                               exact_visibilities.end());
+  std::vector<std::complex<float>> predicted(plan.visibilities);
+  wgridrs::degrid(plan, model, predicted);
+  check(error(predicted, expected_visibilities) < options.epsilon, "degridding with A-terms");
+  check(wgridrs::memory<float>(observation.geometry, options).fixed > 0, "memory with A-terms");
+}
+#endif
+
 void test_memory(const Observation &observation) {
   const wgridrs::Image &geometry = observation.geometry;
   wgridrs::Options options = observation.options();
@@ -259,6 +364,17 @@ void test_sizes(const Observation &observation) {
                              observation.band_sizes);
         }) == "band_of_row has 39 elements instead of 40",
         "size of band_of_row");
+
+  const Beams beams(observation);
+  check(message_of([&] {
+          wgridrs::ATerms(std::vector<std::complex<float>>(6), 3, beams.set_of_row,
+                          beams.stations_of_row, 1);
+        }) == "responses has 6 elements instead of 4",
+        "size of responses");
+  check(message_of([&] {
+          wgridrs::ATerms(beams.responses, 3, beams.set_of_row, beams.set_of_row, 1);
+        }) == "stations_of_row has 40 elements instead of 80",
+        "size of stations_of_row");
 
   const wgridrs::Baselines baselines = observation.baselines();
   const wgridrs::Image &geometry = observation.geometry;
@@ -305,6 +421,15 @@ void test_errors(const Observation &observation) {
   message = message_of([&] { wgridrs::plan<float>(baselines, observation.geometry, options); });
   check(message.find("GPU with index 1000") != std::string::npos, "message for a missing GPU");
 
+  const Beams beams(observation);
+  const wgridrs::ATerms a_terms = beams.a_terms();
+  options.gpu = -1;
+  options.a_terms = &a_terms;
+  message = message_of([&] { wgridrs::plan<float>(baselines, observation.geometry, options); });
+  check(message.find("need a GPU") != std::string::npos, "message for A-terms on the CPU");
+  message = message_of([&] { wgridrs::raster(observation.geometry, -1); });
+  check(message.find("extent -1") != std::string::npos, "message for a negative extent");
+
   const auto plan = wgridrs::plan<float>(baselines, observation.geometry);
   std::vector<float> image(plan.pixels);
   message.clear();
@@ -336,6 +461,7 @@ int main() {
   observation.gpu = 0;
   test_results<float>(observation, 1e-4, true, "single on a GPU");
   test_results<double>(observation, 1e-9, false, "double on a GPU");
+  test_a_terms(observation);
 #endif
   return failures == 0 ? 0 : 1;
 }

@@ -123,6 +123,35 @@ struct Image : wgridrs_image {
       : wgridrs_image{{size[0], size[1]}, {pixel_size[0], pixel_size[1]}, {centre[0], centre[1]}} {}
 };
 
+// The directions in which A-terms need the responses. See wgridrs_raster. Throws
+// std::invalid_argument on failure.
+inline Image raster(const wgridrs_image &image, double extent) {
+  Image result({}, {});
+  if (!wgridrs_raster(&image, extent, &result)) throw std::invalid_argument(wgridrs_last_error());
+  return result;
+}
+
+// Responses of the stations that depend on direction, for Options::a_terms. Refers to arrays, which
+// must outlive it and the plans made from it.
+struct ATerms : wgridrs_a_terms {
+  ATerms() : wgridrs_a_terms{} {}
+
+  // The responses are std::complex<float>, with four elements for each 2 × 2 matrix.
+  template <typename Responses, typename SetOfRow, typename StationsOfRow>
+  ATerms(const Responses &responses, std::size_t stations, const SetOfRow &set_of_row,
+         const StationsOfRow &stations_of_row, double extent)
+      : ATerms() {
+    this->matrices = std::size(responses) / 4;
+    const std::complex<float> *elements = internal::data("responses", responses, 4 * matrices);
+    this->responses = reinterpret_cast<const wgridrs_complex_f32 *>(elements);
+    this->stations = stations;
+    this->rows = std::size(set_of_row);
+    this->set_of_row = std::data(set_of_row);
+    this->stations_of_row = internal::data("stations_of_row", stations_of_row, 2 * rows);
+    this->extent = extent;
+  }
+};
+
 // Accuracy and selection of the visibilities.
 struct Options : wgridrs_options {
   Options() : wgridrs_options(wgridrs_options_default()) {}
@@ -152,14 +181,16 @@ Memory memory(const wgridrs_image &image, const wgridrs_options &options = Optio
   return result;
 }
 
-// Makes a plan. The arrays in baselines and options, and the weights, must outlive it and stay
-// unchanged. Throws std::invalid_argument if the plan cannot be made.
+// Makes a plan. The arrays in baselines, options and A-terms, and the weights, must outlive it and
+// stay unchanged. Throws std::invalid_argument if the plan cannot be made.
 template <typename T>
 Plan<T> plan(const wgridrs_baselines &baselines, const wgridrs_image &image,
              const wgridrs_options &options = Options(), const T *weights = nullptr) {
+  const std::size_t correlations = options.a_terms == nullptr ? 1 : 2;
   Plan<T> result{decltype(Plan<T>::handle)(
                      internal::Interface<T>::create(&baselines, &image, &options, weights)),
-                 internal::count_visibilities(baselines), image.size[0] * image.size[1]};
+                 correlations * internal::count_visibilities(baselines),
+                 image.size[0] * image.size[1]};
   if (!result.handle) throw std::invalid_argument(wgridrs_last_error());
   return result;
 }

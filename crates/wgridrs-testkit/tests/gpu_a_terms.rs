@@ -130,6 +130,7 @@ fn check<T: Narrow>(case: &Case) -> TestResult {
                 .collect(),
             stations: STATIONS,
             extent: case.extent,
+            ..ATerms::default()
         }),
         ..Options::default()
     };

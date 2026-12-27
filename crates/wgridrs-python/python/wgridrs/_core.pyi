@@ -5,7 +5,9 @@ from typing import Final, final
 import numpy as np
 from numpy.typing import NDArray
 
-__all__ = ["VERSION", "Plan", "degrid", "grid", "memory", "plan"]
+from wgridrs._plan import ATerms
+
+__all__ = ["VERSION", "Plan", "degrid", "grid", "memory", "plan", "raster"]
 
 type _Real = NDArray[np.float32] | NDArray[np.float64]
 type _Complex = NDArray[np.complex64 | np.complex128]
@@ -29,17 +31,26 @@ def plan(
     divide_by_n: bool,
     epsilon: float,
     oversampling: tuple[float, float],
+    a_terms: ATerms | None,
     weights: _Real | None,
     mask: NDArray[np.bool] | None,
     threads: int,
     gpu: int | None,
 ) -> Plan: ...
+def raster(
+    size: tuple[int, int],
+    pixel_size: tuple[float, float],
+    centre: tuple[float, float],
+    extent: float,
+) -> tuple[tuple[int, int], tuple[float, float], tuple[float, float]]: ...
 def memory(
     double: bool,
     size: tuple[int, int],
+    pixel_size: tuple[float, float],
     correct_w: bool,
     epsilon: float,
     oversampling: tuple[float, float],
+    a_terms: ATerms | None,
     threads: int,
     gpu: int | None,
 ) -> tuple[int, int]: ...

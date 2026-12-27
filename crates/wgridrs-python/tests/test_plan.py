@@ -3,14 +3,15 @@
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from functools import partial
-from typing import assert_type
+from typing import Any, assert_type
 
 import numpy as np
 import pytest
 import wgridrs
 from numpy.typing import NDArray
-from wgridrs import Baselines, Image, degrid, grid
+from wgridrs import ATerms, Baselines, Image, degrid, grid, raster
 
 SPEED_OF_LIGHT = 299792458.0
 IMAGE = Image((24, 36), (0.02, 0.01), (0.1, -0.2))
@@ -21,17 +22,26 @@ VISIBILITIES = RNG.normal(size=(40, 3)) + 1j * RNG.normal(size=(40, 3))
 MODEL = RNG.normal(size=IMAGE.size)
 
 
+EXTENT = 4.0
+
+
+def directions(image: Image) -> NDArray[np.float64]:
+    """Direction cosines l and m of the pixels."""
+    axes = (
+        centre + (np.arange(size) - size // 2) * pixel
+        for size, pixel, centre in zip(image.size, image.pixel_size, image.centre, strict=True)
+    )
+    return np.array(np.meshgrid(*axes, indexing="ij"), np.float64)
+
+
 def phasors(uvw: NDArray[np.float64], frequencies: NDArray[np.float64]) -> NDArray[np.complex128]:
     """Factors with the axes l, m, visibility."""
-    l, m = np.meshgrid(  # noqa: E741
-        *(
-            centre + (np.arange(size) - size // 2) * pixel
-            for size, pixel, centre in zip(IMAGE.size, IMAGE.pixel_size, IMAGE.centre, strict=True)
-        ),
-        indexing="ij",
+    l, m = directions(IMAGE)  # noqa: E741
+    turns = (
+        (np.stack([l, m, 1 - np.sqrt(1 - l**2 - m**2)], axis=-1) @ uvw.T)
+        * frequencies
+        / SPEED_OF_LIGHT
     )
-    directions = np.stack([l, m, 1 - np.sqrt(1 - l**2 - m**2)], axis=-1)
-    turns = (directions @ uvw.T) * frequencies / SPEED_OF_LIGHT
     result: NDArray[np.complex128] = np.exp(2j * np.pi * turns)
     return result
 
@@ -39,6 +49,24 @@ def phasors(uvw: NDArray[np.float64], frequencies: NDArray[np.float64]) -> NDArr
 PHASORS = phasors(np.repeat(UVW, 3, axis=0), np.tile(FREQUENCIES, 40))
 EXACT_IMAGE = (PHASORS @ VISIBILITIES.ravel()).real
 EXACT_VISIBILITIES = np.einsum("lmv,lm->v", PHASORS.conj(), MODEL).reshape(40, 3)
+
+
+def beams(image: Image) -> NDArray[np.complex128]:
+    """Responses of three stations in two sets, which differ between all axes."""
+    l, m = (axis[..., None, None] for axis in directions(image))  # noqa: E741
+    amplitudes = np.array([[1, 0.2], [0.2, 1]]) * (1 - l**2)
+    slopes = np.arange(6).reshape(2, 3, 1, 1, 1, 1)
+    phases = slopes * l - 2 * np.arange(4).reshape(2, 2) * m
+    result: NDArray[np.complex128] = amplitudes * np.exp(1j * phases)
+    return result
+
+
+A_TERMS = ATerms(
+    beams(raster(IMAGE, EXTENT)),
+    set_of_row=np.arange(40) // 25,
+    stations_of_row=np.stack([np.arange(40) % 3, np.arange(1, 41) % 3], axis=1),
+    extent=EXTENT,
+)
 
 
 def error(actual: NDArray[np.inexact], expected: NDArray[np.inexact]) -> float:
@@ -176,6 +204,43 @@ def test_gpu() -> None:
     assert error(grid(double, VISIBILITIES), EXACT_IMAGE) < 1e-10
     assert error(degrid(double, MODEL), EXACT_VISIBILITIES) < 1e-10
     assert wgridrs.memory(IMAGE, gpu=0) != wgridrs.memory(IMAGE)
+
+
+@pytest.mark.skipif("TEST_GPU" not in os.environ, reason="needs a GPU")
+def test_a_terms_on_gpu() -> None:
+    plan = wgridrs.plan(Baselines(UVW, FREQUENCIES), IMAGE, a_terms=A_TERMS, gpu=0)
+    assert plan.visibility_shape == (40, 3, 2)
+    sets, stations = np.asarray(A_TERMS.set_of_row), np.asarray(A_TERMS.stations_of_row)
+    first, second = (beams(IMAGE)[sets, stations[:, i]] for i in range(2))
+    # From the intensity to XX and YY, with the axes l, m, visibility, correlation.
+    products = np.moveaxis((first * second.conj()).sum(axis=-1), 0, 2).repeat(3, axis=2)
+    factors = products * PHASORS.conj()[..., None]
+    visibilities = np.stack([VISIBILITIES, 2j * VISIBILITIES], axis=-1)
+    expected = np.einsum("lmvc,vc->lm", factors.conj(), visibilities.reshape(120, 2)).real
+    assert error(grid(plan, visibilities), expected) < 1e-4
+    expected = np.einsum("lmvc,lm->vc", factors, MODEL).reshape(40, 3, 2)
+    assert error(degrid(plan, MODEL), expected) < 1e-4
+    assert wgridrs.memory(IMAGE, a_terms=A_TERMS, gpu=0) != wgridrs.memory(IMAGE, gpu=0)
+
+
+def test_a_term_errors() -> None:
+    baselines = Baselines(UVW, FREQUENCIES)
+    with pytest.raises(ValueError, match="need a GPU"):
+        wgridrs.plan(baselines, IMAGE, a_terms=A_TERMS)
+    with pytest.raises(ValueError, match="need a GPU"):
+        wgridrs.memory(IMAGE, a_terms=A_TERMS)
+    with pytest.raises(ValueError, match="extent -1"):
+        raster(IMAGE, -1)
+    wrong: list[tuple[dict[str, Any], str]] = [
+        ({"responses": np.ones((2, 3, 5, 5, 2, 2))}, "responses must have the shape"),
+        ({"set_of_row": np.zeros(39, int)}, "set_of_row must have the shape"),
+        ({"set_of_row": np.full(40, -1)}, "row 0 refers to a missing response"),
+        ({"stations_of_row": np.zeros((2, 40), int)}, "stations_of_row must have the shape"),
+        ({"polarisation": "full"}, "polarisation must be 'intensity'"),
+    ]
+    for change, message in wrong:
+        with pytest.raises(ValueError, match=message):
+            wgridrs.plan(baselines, IMAGE, a_terms=replace(A_TERMS, **change))
 
 
 def test_version() -> None:

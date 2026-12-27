@@ -87,6 +87,8 @@ the responses of two stations spread a visibility. For dishes, it is their diame
 Making a plan measures how much some of the responses spread, and fails if the result would miss the
 accuracy. A larger extent then helps. In single precision, the limit is about 5 × 10⁻⁵.
 
+For now, A-terms need a GPU, and only total intensity is available.
+
 Images for a point spread function need a plan without A-terms.
 
 ## Reusing plans
