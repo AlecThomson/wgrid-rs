@@ -146,9 +146,6 @@ jobs:
   # WSClean with this version of the library, and with IDG for its A-terms.
   wsclean:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: bash -el {0}
     env:
       PREFIX: ${{ github.workspace }}/dependencies
       MEASUREMENT_SET: ${{ github.workspace }}/LOFAR_3C196.ms
@@ -156,27 +153,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: . -> build/cargo
-      - run: sudo apt-get update && sudo apt-get install --yes mesa-vulkan-drivers
-      - run: cmake -S crates/wgridrs-c -B build -DWGRIDRS_GPU=vulkan -DCMAKE_INSTALL_PREFIX=installed
-      - run: cmake --build build
-      - run: cmake --install build
-      - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
-        with:
-          environment-file: wsclean/environment.yml
-          cache-environment: true
+      - run: >-
+          sudo apt-get update && sudo apt-get install --yes bison flex gfortran libboost-filesystem-dev
+          libboost-program-options-dev libcfitsio-dev libdeflate-dev libfftw3-dev libgsl-dev libhdf5-dev
+          liblapack-dev libopenmpi-dev mesa-vulkan-drivers ninja-build pybind11-dev python3-dev wcslib-dev
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: dependencies
         with:
           path: dependencies
-          key: wsclean-${{ hashFiles('wsclean/environment.yml', 'wsclean/dependencies.sh') }}
+          key: wsclean-${{ hashFiles('wsclean/dependencies.sh') }}
       - run: bash wsclean/dependencies.sh "$PREFIX"
         if: steps.dependencies.outputs.cache-hit != 'true'
-      - run: bash wsclean/build.sh "$PREFIX;$PWD/installed"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> build/cargo
+      - run: cmake -S crates/wgridrs-c -B build -DWGRIDRS_GPU=vulkan -DCMAKE_INSTALL_PREFIX=installed
+      - run: cmake --build build
+      - run: cmake --install build
+      - run: bash wsclean/build.sh "$PREFIX" "$PWD/installed"
       - run: curl --location --silent --show-error --fail https://support.astron.nl/software/ci_data/wsclean/LOFAR_3C196.ms.tar.bz2 | tar -xj
-      - run: PATH=$PWD/wsclean/build:$PATH pytest wsclean/test_wsclean.py
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: PATH=$PWD/wsclean/build:$PATH uv run --no-project --with astropy,python-casacore,pytest pytest wsclean/test_wsclean.py
 
   docs:
     runs-on: ubuntu-latest
