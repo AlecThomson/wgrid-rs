@@ -107,6 +107,26 @@ frequencies or pointings, and stations that share a response can share an index.
 
 **No new transforms.** A plan knows the number of correlations. Only the length of the arrays changes.
 
+## Compared with IDG and EveryBeam
+
+IDG's Python and C++ interfaces take the same data:
+
+| | IDG in Python | Here |
+|---|---|---|
+| Responses | `(timeslots, stations, m, l, 4)`, single precision | `(sets, stations, l, m, 2, 2)`, single precision |
+| Which apply | Offsets into the time axis | One index for each row |
+| Stations | One pair for each baseline | One pair for each row |
+| Visibilities | `(baselines, times, channels, correlations)` | `(rows, channels, correlations)` |
+| Raster | From the padded image and the size of the subgrids, which the caller chooses | From `raster` |
+| Extent | Kernel size in cells | Wavelengths |
+
+Rows need no sorting into baselines and times, and may have gaps. IDG needs a buffer for that, which is
+where its interface for WSClean keeps the visibilities.
+
+In WSClean, each row comes with its time and both antennas. The gridder calls EveryBeam's `Calculate` for each new time,
+as it does for IDG. If this returns true, it appends the responses as a new set. EveryBeam takes any raster, given
+by its size, pixel size and shift. It stores m before l, so the axes have to be exchanged.
+
 ## Left out for now
 
 - **Responses that vary within a band.** WSClean uses one frequency for each output channel. Until then, make a plan for
