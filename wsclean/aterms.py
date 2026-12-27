@@ -4,10 +4,14 @@
     aterms.py small <ms> <copy> <integrations>
     aterms.py model <name>
     aterms.py check <ms> <name> [<integrations per A-term>]
+    aterms.py clear <ms>
+    aterms.py zeros <ms>
 
 `images` writes <name>.fits and <name>.conf, for -aterm-config. The gains are Gaussian beams of 1.3 degrees that
 differ between antennas and drift. `small` copies the first integrations. `model` puts a few sources into a model
 image with the header of <name>-dirty.fits, and `check` compares what WSClean predicted from it with a direct sum.
+`clear` removes predictions, and `zeros` prints how many visibilities WSClean predicted, by channel, time and
+length of the baseline.
 """
 
 import sys
@@ -126,6 +130,30 @@ def check(ms, name, each=None):
     print(f"{name}: error {error:.1e}, {used.mean():.0%} of the visibilities")
 
 
+def clear(ms):
+    table = ct.table(ms, readonly=False, ack=False)
+    if "MODEL_DATA" in table.colnames():
+        table.removecols("MODEL_DATA")
+
+
+def zeros(ms):
+    table = ct.table(ms, ack=False)
+    cross = table.getcol("ANTENNA1") != table.getcol("ANTENNA2")
+    filled = table.getcol("MODEL_DATA")[cross][..., 0] != 0
+    good = ~table.getcol("FLAG")[cross][..., 0]
+    length = np.linalg.norm(table.getcol("UVW")[cross], axis=1)
+    print(
+        f"{ms}: {filled.mean():.1%} filled, {filled[good].mean():.1%} of what is not flagged ({good.mean():.1%})"
+    )
+    for label, part in (
+        ("channel", filled.T),
+        ("time", filled),
+        ("length", filled[np.argsort(length)]),
+    ):
+        shares = " ".join(f"{x.mean():4.0%}" for x in np.array_split(part, 12))
+        print(f"  by {label:8}{shares}")
+
+
 if __name__ == "__main__":
     command, *arguments = sys.argv[1:]
     if command == "images":
@@ -134,5 +162,9 @@ if __name__ == "__main__":
         small(*arguments)
     elif command == "model":
         model(*arguments)
+    elif command == "clear":
+        clear(*arguments)
+    elif command == "zeros":
+        zeros(*arguments)
     else:
         check(arguments[0], arguments[1], *map(int, arguments[2:]))
