@@ -20,8 +20,8 @@ install() {
     rm -rf source
 }
 
-# The processor can differ between the runners that share the result.
 install https://github.com/casacore/casacore.git v3.9.0 -DBUILD_TESTING=OFF -DBUILD_PYTHON3=OFF -DUSE_READLINE=OFF
+# Runners with different processors share the result.
 install https://git.astron.nl/RD/EveryBeam.git 92528c01d6da746f69fd881749ed0a6f46dce48c -DTARGET_CPU=haswell
 install https://git.astron.nl/RD/idg.git 49f49a2415c2247c860642cb982d3d6d46cc7950 -DTARGET_CPU=haswell \
     -DGIT_SUBMODULE=OFF
