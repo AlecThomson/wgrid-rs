@@ -10,12 +10,14 @@ A job in the copy merges WSClean's `master` into `wgridrs` every day, so fetch b
 Dependabot then proposes to move the submodule here, and CI tests that. The branch `master` of the copy is identical to
 WSClean's, and new branches for WSClean start there. The default branch `main` only adds the job.
 
-The branch `wgridrs` adds two commits:
+The branch `wgridrs` adds four commits:
 
 - The first moves the corrections of visibilities out of the ducc wrapper, so that both gridders
   can use them. It does not change the images.
 - The second adds `-gridder wgridrs` and `-wgridrs-gpu <index>`, if WSClean is built with
   `-DENABLE_WGRIDRS=ON`.
+- The third moves the code that makes and stores beams out of the IDG gridder. The images of IDG are the same.
+- The fourth adds the class `WgridrsATermGridder`, for `-grid-with-beam` and `-aterm-config` on a GPU.
 
 WSClean sets visibilities to zero that are flagged, or that do not fit on the grid of the image. The gridder
 leaves them out with a mask, as ducc does by itself. Without it, an image of 8000² pixels needed about 16
@@ -24,6 +26,36 @@ times as many w-planes, and gridding took 23 s instead of 3.3 s.
 On the branch `wsclean` of this repository, `setup.sh` and `test.sh` in `wsclean/` build WSClean and compare the
 run times on a cluster. Both have to run in the same container. That branch is not to be merged, and can be deleted once
 WSClean is done.
+
+## A-terms
+
+`WgridrsATermGridder` makes the dirty and residual images and predicts. PSFs have no A-terms, so they use the class
+without them. As with IDG, images are divided by the square root of the average beam, and scaled to the intensity at
+the centre. The class limits the average beam from below to the accuracy times its maximum. Otherwise, dividing by
+nearly zero in the nulls of a beam could give false peaks.
+
+Without `-aterm-kernel-size`, the extent is the largest `DISH_DIAMETER`. Some measurement sets have odd values, such as
+1 m for a simulation of SKA. That is mostly harmless, because the raster has at least 32² directions, and because the
+library checks the accuracy with the responses themselves.
+
+EveryBeam takes gains from the nearest pixel of a FITS image. By default, it also smooths them to the size of the kernel,
+which costs about 5 × 10⁻³ in accuracy. The test turns this off with `downsample = false`, and its images have pixels
+in all directions that the library asks for.
+
+Relative errors on LOFAR data against direct sums, on the CPU with a Vulkan driver, and with an accuracy of 10⁻⁴:
+
+| Case | wgridrs | IDG |
+|---|---|---|
+| Prediction | 5 × 10⁻⁶ | 6 × 10⁻³ |
+| Dirty image | 1.3 × 10⁻⁴ | 2 × 10⁻³ |
+| Average beam | 1.4 × 10⁻⁶ | 9 × 10⁻³ |
+
+The responses of LOFAR also have off-diagonal elements. Predictions with them agree with those of IDG to 7 × 10⁻⁶, but
+dirty images differ by about 10% of their root mean square. A simulated source of 1 Jy comes back with 1.0000006 Jy, and
+with 0.9964 Jy from IDG. IDG solves for all four Stokes parameters, although WSClean only gives it XX and YY for Stokes
+I, which may explain the difference.
+
+Still to do: other Stokes parameters, facets, and baseline-dependent averaging.
 
 ## Results
 

@@ -77,8 +77,9 @@ def model(dirty: fits.PrimaryHDU) -> fits.PrimaryHDU:
 @pytest.fixture(scope="session")
 def a_terms(folder: Path, dirty: fits.PrimaryHDU) -> list[str]:
     """Write the gains as images, and return the options for them."""
-    size = 128
-    pixel = 1.5 * PIXELS * PIXEL / size
+    size = 96
+    # The directions that wgridrs asks for are pixels of these images, so nothing is interpolated.
+    pixel = 1.25 * PIXELS * PIXEL / size
     axis = np.radians(pixel) * (np.arange(size) - size // 2)
     with table(f"{DATA}::ANTENNA", ack=False) as rows:
         antennas = np.arange(rows.nrows())
@@ -102,7 +103,11 @@ def a_terms(folder: Path, dirty: fits.PrimaryHDU) -> list[str]:
             header[f"{key}{i}"] = value
     fits.writeto(folder / "gains.fits", images, header)
     config = folder / "gains.conf"
-    config.write_text(f"aterms = [ diagonal ]\ndiagonal.images = [ {folder}/gains.fits ]\n")
+    config.write_text(
+        "aterms = [ diagonal ]\n"
+        f"diagonal.images = [ {folder}/gains.fits ]\n"
+        "diagonal.downsample = false\n"
+    )
     return ["-aterm-config", str(config), "-aterm-kernel-size", "16"]
 
 
@@ -161,9 +166,49 @@ def test_prediction(folder: Path, model: fits.PrimaryHDU, gridder: list[str]) ->
     assert error < 1e-4
 
 
-@pytest.mark.parametrize("gridder", [IDG], ids=["idg"])
+@pytest.mark.parametrize("gridder", [GPU, IDG], ids=["gpu", "idg"])
 def test_prediction_with_a_terms(
     folder: Path, model: fits.PrimaryHDU, a_terms: list[str], gridder: list[str]
 ) -> None:
     error = error_of_prediction(folder, model, gridder, a_terms)
-    assert error < 1e-2
+    assert error < (1e-2 if gridder is IDG else 1e-4)
+
+
+@pytest.mark.parametrize(("gridder", "accuracy"), [(GPU, 1e-4), (IDG, 1e-2)], ids=["gpu", "idg"])
+def test_image_with_a_terms(
+    folder: Path, a_terms: list[str], gridder: list[str], accuracy: float
+) -> None:
+    """Compare some pixels of the dirty image and the beam to direct sums."""
+    name = folder / "image"
+    options = ["-weight", "natural", "-no-update-model-required"]
+    wsclean(name, gridder, *options, *a_terms, str(DATA))
+    image = fits.open(f"{name}-dirty.fits")[0]
+    beam = fits.getdata(f"{name}-beam.fits")
+    y, x = np.random.default_rng(2).integers(0, PIXELS, (2, 24))
+    # The images are relative to the beam at the centre.
+    y[0], x[0] = PIXELS // 2, PIXELS // 2
+
+    with table(str(DATA), ack=False).query("ANTENNA1 != ANTENNA2") as rows:
+        data = rows.getcol("DATA")[..., [0, 3]]
+        weights = np.where(rows.getcol("FLAG"), 0, rows.getcol("WEIGHT_SPECTRUM"))[..., [0, 3]]
+        uvw, time = rows.getcol("UVW"), rows.getcol("TIME")
+        stations = [rows.getcol(f"ANTENNA{i}")[:, None] for i in (1, 2)]
+    with table(f"{DATA}::SPECTRAL_WINDOW", ack=False) as bands:
+        frequencies = bands.getcol("CHAN_FREQ")[0]
+    data = np.where(weights > 0, weights * data, 0).sum(axis=-1)
+    weights = weights.sum(axis=(1, 2))
+    l = np.radians(image.header["CDELT1"]) * (x + 1 - image.header["CRPIX1"])  # noqa: E741
+    m = np.radians(image.header["CDELT2"]) * (y + 1 - image.header["CRPIX2"])
+    path = uvw @ np.stack([l, m, np.sqrt(1 - l**2 - m**2) - 1])
+    index = np.searchsorted(times(), time)[:, None] - 1
+    p, q = (gains(l, m, station, index) for station in stations)
+    gain = p * q.conj()
+    weight = weights @ np.abs(gain) ** 2
+    dirty = sum(
+        np.sum((data[:, [i]] * (gain * np.exp(2j * np.pi * f / LIGHT * path)).conj()).real, axis=0)
+        for i, f in enumerate(frequencies)
+    )
+    exact = dirty / np.sqrt(weight * weight[0])
+    error = np.squeeze(image.data)[y, x] - exact
+    assert np.linalg.norm(error) < 2 * accuracy * np.linalg.norm(exact)
+    assert np.allclose(np.squeeze(beam)[y, x], np.sqrt(weight / weight[0]), rtol=0, atol=accuracy)
