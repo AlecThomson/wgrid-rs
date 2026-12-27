@@ -26,9 +26,6 @@ use crate::{Error, Real};
 
 const _: () = assert!(TILE == wgridrs_gpu::TILE, "both crates use the same tiles");
 
-/// Smallest number of cells along an axis, which leaves room for a tile and the kernel.
-pub(crate) const MIN_CELLS: usize = 64;
-
 /// Number of visibilities that are copied together.
 const BATCH: usize = 1 << 22;
 

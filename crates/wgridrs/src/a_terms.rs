@@ -213,6 +213,22 @@ mod tests {
         }
     }
 
+    /// Builds without support for GPUs give the same raster.
+    #[test]
+    fn raster_depends_on_the_grid_of_a_gpu() {
+        let image = Image {
+            size: [24, 1000],
+            pixel_size: [0.01, 0.001],
+            ..Image::default()
+        };
+        let raster = raster(&image, 4.0).expect("a valid extent");
+        assert_eq!(raster.size, [32, 32]);
+        let cells: [f64; 2] =
+            std::array::from_fn(|i| 32.0 * raster.pixel_size[i] / image.pixel_size[i]);
+        assert!((cells[0] - 64.0).abs() < 1e-9, "{cells:?}");
+        assert!((cells[1] - 1274.0).abs() < 1e-9, "{cells:?}");
+    }
+
     #[test]
     fn raster_grows_with_the_extent() {
         let size = |extent| raster(&IMAGE, extent).map(|raster| raster.size[0]);
