@@ -10,10 +10,12 @@ case=$1
 shift
 mkdir -p run
 gcc -O2 -shared -fPIC -o run/cudatrace.so "$CHECK/cudatrace.c" -ldl
+gcc -O2 -shared -fPIC -o run/atermtime.so "$(dirname "$0")/atermtime.c" -ldl
 cp "$CHECK/lib/libidg-cuda-patched.so" run/
 # All versions should find the data in memory.
 find "${@: -1}" -type f -exec cat {} + > /dev/null
-options=(--nv --bind "$PWD" --pwd "$PWD" --env "OMP_PROC_BIND=false,LD_PRELOAD=$PWD/run/cudatrace.so")
+options=(--nv --bind "$PWD" --pwd "$PWD" --env OMP_PROC_BIND=false
+    --env "LD_PRELOAD=$PWD/run/cudatrace.so:$PWD/run/atermtime.so")
 apptainer exec --nv "$SIF" wsclean -version
 for variant in ${VARIANTS:-idg idg-released}; do
     name=run/$case-$variant
@@ -25,5 +27,5 @@ for variant in ${VARIANTS:-idg idg-released}; do
         -j "${THREADS:-16}" -temp-dir run -no-update-model-required -log-time -verbose "$@" > "$name.log" 2>&1 ||
         { echo "$name failed"; tail -n 5 "$name.log"; continue; }
     sed -n '/Job timings of the whole run/,/longest job/p' "$name.log" | cut -d' ' -f3-
-    grep -E 'IDG subgrid size|^  (wait|context|page-locked|NVRTC|copy)' "$name.log" | sort -u || true
+    grep -aE 'IDG subgrid size|^A-terms:|^  (wait|context|page-locked|NVRTC|copy)' "$name.log" | sort -u || true
 done
