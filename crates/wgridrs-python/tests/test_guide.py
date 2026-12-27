@@ -107,7 +107,12 @@ def test_a_terms_on_gpu() -> None:
     plan = wgridrs.plan(baselines, geometry, a_terms=a_terms, gpu=0)
     # End a-terms
     both = np.stack([visibilities, visibilities], axis=-1)
-    assert wgridrs.grid(plan, both)[300, 200] == pytest.approx(4 * visibilities.size, rel=1e-3)
+    # Begin weight image
+    # There are four channels, whose weights are one.
+    weights = wgridrs.weight_image(geometry, a_terms, weight_of_row=np.full(1000, 4))
+    image = wgridrs.grid(plan, both) / weights
+    # End weight image
+    assert image[300, 200] == FLUX
 
 
 def test_threads() -> None:

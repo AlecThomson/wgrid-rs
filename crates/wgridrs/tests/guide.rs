@@ -5,7 +5,7 @@ use std::error::Error;
 use num_complex::Complex;
 use wgridrs::{
     ATerms, Bands, Baselines, Device, Image, Options, Plan, Run, degrid, grid, grid_from,
-    grid_into, memory, plan, raster,
+    grid_into, memory, plan, raster, weight_image,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -205,19 +205,20 @@ fn gpu() -> TestResult {
 #[cfg_attr(not(feature = "gpu"), ignore = "needs a GPU")]
 fn a_terms() -> TestResult {
     let example = Example::new()?;
-    let (baselines, image) = (example.baselines(), &example.geometry);
+    let (baselines, geometry) = (example.baselines(), &example.geometry);
+    let rows = example.uvw.len();
     let beam = |_station: usize, _direction: [f64; 2]| {
         [[Complex::ONE, Complex::ZERO], [Complex::ZERO, Complex::ONE]]
     };
     let (dish_diameter, wavelength) = (25.0, 0.2);
-    let stations_of_row = vec![[0, 1]; example.uvw.len()];
+    let stations_of_row = vec![[0, 1]; rows];
     // XX and YY of each visibility.
     let visibilities: Vec<_> = (example.visibilities.iter())
         .flat_map(|&visibility| [visibility; 2])
         .collect();
     // Begin a-terms
     let extent = dish_diameter / wavelength;
-    let raster = raster(image, extent)?;
+    let raster = raster(geometry, extent)?;
     let (stations, size) = (2, raster.size);
     let mut responses = Vec::new();
     for station in 0..stations {
@@ -232,20 +233,28 @@ fn a_terms() -> TestResult {
     let a_terms = ATerms {
         responses: responses.into(),
         // One set of responses for all rows, for example because they are close in time.
-        set_of_row: vec![0; stations_of_row.len()].into(),
+        set_of_row: vec![0; rows].into(),
         stations_of_row: stations_of_row.into(),
         stations,
         extent,
         ..ATerms::default()
     };
     let options = Options {
-        a_terms: Some(a_terms),
+        a_terms: Some(a_terms.clone()),
         device: Device::Gpu(0),
         ..Options::default()
     };
-    let plan = plan(baselines, image, options)?;
+    let plan = plan(baselines, geometry, options)?;
     // End a-terms
-    example.check(&grid(&plan, &visibilities)?, 8000.0);
+    // Begin weight image
+    let mut image = grid(&plan, &visibilities)?;
+    // There are four channels, whose weights are one.
+    let weights: Vec<f32> = weight_image(geometry, &a_terms, &vec![4.0; rows])?;
+    for (pixel, weight) in image.iter_mut().zip(weights) {
+        *pixel /= weight;
+    }
+    // End weight image
+    example.check(&image, 1.0);
     Ok(())
 }
 

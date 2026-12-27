@@ -90,14 +90,13 @@ The GPU adds the visibilities of a patch directly to the pixels of its subgrid, 
 A-terms, and transforms them to cells of the main grid. A subgrid also covers a range of w, which leaves fewer
 w-planes for the main grid.
 
-A prototype took these times in seconds on an H100, for 8192² pixels and 2.2 × 10⁶ simulated visibilities of
-36 antennas in 97 integrations:
+Seconds on an H100, for 8192² pixels and 2.2 × 10⁶ simulated visibilities of 36 antennas in 97 integrations:
 
 | | w-planes | Gridding | Degridding |
 |---|---|---|---|
-| Without A-terms | all | 0.40 | 0.26 |
-| A-terms for every 30 integrations | 11 | 0.23 | 0.17 |
-| A-terms for every integration | 11 | 0.15 | 0.17 |
+| Without A-terms | all | 0.39 | 0.26 |
+| A-terms for every 30 integrations | 11 | 0.10 | 0.08 |
+| A-terms for every integration | 11 | 0.12 | 0.11 |
 
 With A-terms, each visibility has two correlations. Errors against direct sums are below 10⁻⁶.
 
@@ -112,7 +111,7 @@ With A-terms, each visibility has two correlations. Errors against direct sums a
   64² cells in single precision and 48² in double precision.
 - All responses are on the GPU at once, 64 KB for each station and set with 32² pixels.
 - The gain comes from the smaller number of w-planes, so the same code can serve phase 6.
-- Still to do, in this order: the average beam, WSClean and a comparison with IDG; all four
+- Still to do, in this order: WSClean and a comparison with IDG; all four
   correlations; the CPU.
 
 Decisions for what is still to do:
@@ -121,8 +120,9 @@ Decisions for what is still to do:
   Re XY, Im XY and YY. Linear combinations of them give Stokes I, Q, U and V.
 - There is no mode for a single Stokes parameter other than I, or for a single correlation. Beams mix I into the
   others, and separating them takes all four images.
-- A function returns the average beam of a plan, the weighted sum of the squared responses, as an image. WSClean
-  divides by it.
+- IDG gives WSClean images with uniform noise: gridded, divided by the square root of the average beam, and scaled to
+  the intensity at the centre. It divides models by the same root. Our integration should do so with `weight_image`.
+  This takes the weights of the rows instead of a plan, because WSClean applies weights before the plan sees them.
 - In WSClean, each new time at which EveryBeam's `Calculate` returns true becomes a set. EveryBeam takes the raster as
   its size, pixel size and shift, and stores m before l.
 - Responses do not vary within a band. WSClean uses one frequency for each output channel, too.

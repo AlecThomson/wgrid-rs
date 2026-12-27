@@ -5,7 +5,7 @@
 use std::error::Error;
 
 use num_complex::{Complex, Complex32, Complex64};
-use wgridrs::{ATerms, Image, Options, WTerm, degrid, grid, raster};
+use wgridrs::{ATerms, Image, Options, WTerm, degrid, grid, raster, weight_image};
 use wgridrs_testkit::{
     Array, DEVICE, Jones, Narrow, Observation, a_terms, random_phasors, relative_l2,
 };
@@ -110,6 +110,18 @@ fn evaluate(case: &Case) -> Result<Vec<[[Complex32; 2]; 2]>, wgridrs::Error> {
     Ok(responses)
 }
 
+fn a_terms_of(case: &Case, observation: &Observation) -> Result<ATerms<'static>, wgridrs::Error> {
+    let rows = &observation.stations;
+    Ok(ATerms {
+        responses: evaluate(case)?.into(),
+        set_of_row: rows.iter().map(|row| row.slot).collect(),
+        stations_of_row: rows.iter().map(|row| row.stations).collect(),
+        stations: STATIONS,
+        extent: case.extent,
+        ..ATerms::default()
+    })
+}
+
 fn check<T: Narrow>(case: &Case) -> TestResult {
     let observation = observation();
     let baselines = observation.baselines();
@@ -122,16 +134,7 @@ fn check<T: Narrow>(case: &Case) -> TestResult {
         epsilon: case.epsilon,
         device: DEVICE,
         mask: case.masked.then(|| mask.as_slice().into()),
-        a_terms: Some(ATerms {
-            responses: evaluate(case)?.into(),
-            set_of_row: observation.stations.iter().map(|row| row.slot).collect(),
-            stations_of_row: (observation.stations.iter())
-                .map(|row| row.stations)
-                .collect(),
-            stations: STATIONS,
-            extent: case.extent,
-            ..ATerms::default()
-        }),
+        a_terms: Some(a_terms_of(case, &observation)?),
         ..Options::default()
     };
     let plan = wgridrs::plan::<T>(baselines.clone(), &case.image, options)?;
@@ -232,6 +235,29 @@ fn double_precision_matches_the_direct_sums() -> TestResult {
         epsilon: 1e-5,
         ..CASE
     })
+}
+
+/// Predicting a source and gridding it again multiplies it by the sum of weights of its pixel.
+#[test]
+fn weight_image_is_what_unit_sources_return() -> TestResult {
+    let observation = observation();
+    let a_terms = a_terms_of(&CASE, &observation)?;
+    let rows = observation.stations.len();
+    let weights = weight_image::<f32>(&CASE.image, &a_terms, &vec![CHANNELS as f64; rows])?;
+    let options = Options {
+        device: DEVICE,
+        a_terms: Some(a_terms),
+        ..Options::default()
+    };
+    let plan = wgridrs::plan::<f32>(observation.baselines(), &CASE.image, options)?;
+    for pixel in [0, 1000, 24 * 64 + 32, 47 * 64 + 63] {
+        let mut model = vec![0.0; weights.len()];
+        model[pixel] = 1.0;
+        let returned = grid(&plan, &degrid(&plan, &model)?)?[pixel];
+        let ratio = weights[pixel] / returned;
+        assert!((ratio - 1.0).abs() < 1e-3, "{pixel}: {ratio}");
+    }
+    Ok(())
 }
 
 #[test]

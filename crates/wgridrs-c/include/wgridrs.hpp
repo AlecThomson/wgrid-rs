@@ -35,6 +35,7 @@ template <>
 struct Interface<float> {
   using Plan = wgridrs_plan_f32;
   using Complex = wgridrs_complex_f32;
+  static constexpr auto weight_image = wgridrs_weight_image_f32;
   static constexpr auto memory = wgridrs_memory_f32;
   static constexpr auto create = wgridrs_plan_new_f32;
   static constexpr auto destroy = wgridrs_plan_free_f32;
@@ -47,6 +48,7 @@ template <>
 struct Interface<double> {
   using Plan = wgridrs_plan_f64;
   using Complex = wgridrs_complex_f64;
+  static constexpr auto weight_image = wgridrs_weight_image_f64;
   static constexpr auto memory = wgridrs_memory_f64;
   static constexpr auto create = wgridrs_plan_new_f64;
   static constexpr auto destroy = wgridrs_plan_free_f64;
@@ -151,6 +153,25 @@ struct ATerms : wgridrs_a_terms {
     this->extent = extent;
   }
 };
+
+// Overwrites weights, which has the size of the image, with the sum of weights of each pixel for an
+// image with A-terms. See wgridrs_weight_image_f32. Throws std::invalid_argument on failure.
+template <typename T>
+void weight_image(const wgridrs_image &image, const wgridrs_a_terms &a_terms,
+                  const double *weight_of_row, T *weights) {
+  if (!internal::Interface<T>::weight_image(&image, &a_terms, weight_of_row, weights)) {
+    throw std::invalid_argument(wgridrs_last_error());
+  }
+}
+
+template <typename WeightOfRow, typename Weights>
+internal::IfContainers<const WeightOfRow, Weights> weight_image(const wgridrs_image &image,
+                                                                const wgridrs_a_terms &a_terms,
+                                                                const WeightOfRow &weight_of_row,
+                                                                Weights &&weights) {
+  weight_image(image, a_terms, internal::data("weight_of_row", weight_of_row, a_terms.rows),
+               internal::data("weights", weights, image.size[0] * image.size[1]));
+}
 
 // Accuracy and selection of the visibilities.
 struct Options : wgridrs_options {

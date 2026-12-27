@@ -62,9 +62,9 @@ mod phasor;
 mod plan;
 mod real;
 mod shared;
-#[cfg(any(feature = "gpu", feature = "subgrid-prototype"))]
 mod taper;
 mod visibilities;
+mod weight_image;
 
 pub use a_terms::{ATerms, Polarisation, raster};
 pub use baselines::{Bands, Baselines, SPEED_OF_LIGHT};
@@ -77,6 +77,7 @@ pub use image::{Image, WTerm, n_minus_one};
 pub use memory::{Memory, memory};
 pub use plan::{Options, Plan, Run, degrid, degrid_into, grid, grid_from, grid_into, plan};
 pub use real::Real;
+pub use weight_image::weight_image;
 
 /// Version of the library, such as `0.1.0`.
 ///

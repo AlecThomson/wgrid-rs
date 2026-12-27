@@ -14,6 +14,7 @@ use rustfft::{Fft, FftPlanner};
 use crate::a_terms::{ATerms, Raster};
 #[cfg(feature = "gpu")]
 use crate::layout::Axis;
+#[cfg(any(feature = "gpu", feature = "subgrid-prototype"))]
 use crate::layout::Layout;
 
 /// The function `exp(β (√(1 − 4x²) − 1))` on `[−1/2, 1/2]`, the extent of a coarse image.
@@ -42,12 +43,18 @@ impl Taper {
         taper
     }
 
-    /// The taper that `epsilon` needs without rounding errors.
+    /// The taper that `epsilon` needs without rounding errors, for the image of a layout.
+    #[cfg(any(feature = "gpu", feature = "subgrid-prototype"))]
     pub(crate) fn unlimited(layout: &Layout, epsilon: f64) -> Self {
         let edge = [layout.rows, layout.columns]
             .map(|axis| 0.5 * axis.pixels as f64 / axis.cells as f64)
             .into_iter()
             .fold(0.0, f64::max);
+        Self::up_to(edge, epsilon)
+    }
+
+    /// The taper that `epsilon` needs without rounding errors, for an image that ends at `edge`.
+    pub(crate) fn up_to(edge: f64, epsilon: f64) -> Self {
         // The transform falls to exp(−β) of its peak. The final division amplifies this by the
         // inverse of the taper, so their ratio has to reach epsilon.
         let beta = -epsilon.ln() / (1.0 - 4.0 * edge * edge).sqrt();
@@ -60,7 +67,7 @@ impl Taper {
 
     /// Ratio by which the taper and its division increase noise in the image, relative to the signal.
     #[cfg(feature = "gpu")]
-    fn amplification(&self, layout: &Layout) -> f64 {
+    fn amplification(self, layout: &Layout) -> f64 {
         const POINTS: usize = 64;
         let mean_square = |edge: f64, f: &dyn Fn(f64) -> f64| {
             let points = (0..POINTS).map(|i| edge * (i as f64 + 0.5) / POINTS as f64);
@@ -76,7 +83,7 @@ impl Taper {
 
     /// The pixels of a coarse image with `size` pixels along each axis, by rows.
     #[cfg(feature = "gpu")]
-    pub(crate) fn pixels(&self, layout: &Layout, size: usize) -> Vec<Pixel> {
+    pub(crate) fn pixels(self, layout: &Layout, size: usize) -> Vec<Pixel> {
         let axes = [layout.rows, layout.columns];
         (0..size * size)
             .map(|pixel| {
@@ -96,7 +103,7 @@ impl Taper {
             .collect()
     }
 
-    pub(crate) fn evaluate(&self, x: f64) -> f64 {
+    pub(crate) fn evaluate(self, x: f64) -> f64 {
         let base = (1.0 - 4.0 * x * x).max(0.0);
         (self.beta * (base.sqrt() - 1.0)).exp()
     }

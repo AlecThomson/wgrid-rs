@@ -204,7 +204,7 @@ pub fn plan<'a, T: Real>(
     let is_empty = extent.visibilities == 0;
     let work = if let Some(a_terms) = &a_terms {
         let raster = Raster::new(&geometry, a_terms.extent)?;
-        a_terms.check(&baselines, &raster)?;
+        a_terms.check(baselines.rows(), &raster)?;
         (!is_empty)
             .then(|| problem.with_subgrids::<T>(&baselines, a_terms, &raster, epsilon, selected))
             .transpose()?

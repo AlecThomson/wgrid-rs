@@ -113,6 +113,21 @@ typedef struct {
   wgridrs_polarisation polarisation;
 } wgridrs_a_terms;
 
+/* Computes the sum of weights of each pixel for an image with A-terms.
+ *
+ * This is the sum of weight |A_p A_q^H|^2 over all rows and the correlations that a plan with these
+ * A-terms uses. Dividing the result of gridding by it gives the intensity, as dividing by the sum
+ * of weights does without A-terms. Dividing by its square root instead gives an image with uniform
+ * noise. Other packages call this the average beam.
+ *
+ * weight_of_row holds the sum of the weights of the visibilities in each row, without those that
+ * are not used. `weights` has the size of the image. The results for several sets of rows can be
+ * added. This does not need a GPU. Returns false on failure. */
+bool wgridrs_weight_image_f32(const wgridrs_image *image, const wgridrs_a_terms *a_terms,
+                              const double *weight_of_row, float *weights);
+bool wgridrs_weight_image_f64(const wgridrs_image *image, const wgridrs_a_terms *a_terms,
+                              const double *weight_of_row, double *weights);
+
 /* Accuracy and selection of the visibilities.
  *
  * Start from wgridrs_options_default(). */

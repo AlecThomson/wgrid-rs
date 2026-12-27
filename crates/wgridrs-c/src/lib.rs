@@ -224,6 +224,27 @@ unsafe fn read_options<T: Real>(options: &Options) -> Result<wgridrs::Options<'s
     })
 }
 
+/// # Safety
+///
+/// The arrays of the A-terms must have the documented lengths. There must be a weight for each of their
+/// rows, and `result` must have the number of pixels of the image.
+unsafe fn weight_image<T: Real>(
+    image: &Image,
+    a_terms: &ATerms,
+    weight_of_row: *const f64,
+    result: *mut T,
+) -> Result<(), Error> {
+    let image = read_image(image);
+    // SAFETY: guaranteed by the caller.
+    let weights = unsafe {
+        let weight_of_row = slice(weight_of_row, a_terms.rows);
+        wgridrs::weight_image(&image, &read_a_terms(a_terms)?, weight_of_row)?
+    };
+    // SAFETY: guaranteed by the caller. The image is valid, so the number of pixels does not overflow.
+    unsafe { slice_mut(result, image.pixels()) }.copy_from_slice(&weights);
+    Ok(())
+}
+
 /// The given number of threads, or none to use those that all plans share.
 fn make_pool(threads: usize) -> Result<Option<ThreadPool>, ThreadPoolBuildError> {
     (threads > 0)
@@ -432,7 +453,24 @@ pub extern "C" fn wgridrs_last_error() -> *const c_char {
 }
 
 macro_rules! define {
-    ($type:ty, $memory:ident, $new:ident, $free:ident, $grid:ident, $grid_from:ident, $degrid:ident) => {
+    ($type:ty, $weight_image:ident, $memory:ident, $new:ident, $free:ident, $grid:ident, $grid_from:ident, $degrid:ident) => {
+        /// Computes the sum of weights of each pixel with A-terms. Returns false on failure.
+        ///
+        /// # Safety
+        ///
+        /// The arrays of the A-terms must have the documented lengths. There must be a weight for each
+        /// of their rows, and `weights` must have the number of pixels of the image.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $weight_image(
+            image: &Image,
+            a_terms: &ATerms,
+            weight_of_row: *const f64,
+            weights: *mut $type,
+        ) -> bool {
+            // SAFETY: guaranteed by the caller.
+            record(unsafe { weight_image(image, a_terms, weight_of_row, weights) }).is_some()
+        }
+
         /// Estimates the memory of plans. Returns false on failure.
         ///
         /// # Safety
@@ -528,6 +566,7 @@ macro_rules! define {
 
 define!(
     f32,
+    wgridrs_weight_image_f32,
     wgridrs_memory_f32,
     wgridrs_plan_new_f32,
     wgridrs_plan_free_f32,
@@ -537,6 +576,7 @@ define!(
 );
 define!(
     f64,
+    wgridrs_weight_image_f64,
     wgridrs_memory_f64,
     wgridrs_plan_new_f64,
     wgridrs_plan_free_f64,

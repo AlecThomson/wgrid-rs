@@ -41,6 +41,13 @@ enum Visibilities<'py> {
     Double(Bound<'py, PyArrayDyn<Complex<f64>>>),
 }
 
+/// An image of either precision.
+#[derive(FromPyObject)]
+enum Pixels<'py> {
+    Single(Bound<'py, PyArrayDyn<f32>>),
+    Double(Bound<'py, PyArrayDyn<f64>>),
+}
+
 /// Runs `f` on `pool`, or else on the threads that all plans share.
 fn install<R: Send>(pool: Option<&ThreadPool>, f: impl FnOnce() -> R + Send) -> R {
     match pool {
@@ -278,6 +285,46 @@ fn raster(
     Ok((raster.size, raster.pixel_size, raster.centre))
 }
 
+/// Overwrites `weights`, a single- or double-precision array, with the sum of weights of each pixel.
+#[pyfunction]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "PyO3 creates the arrays for the call"
+)]
+fn weight_image(
+    size: [usize; 2],
+    pixel_size: [f64; 2],
+    centre: [f64; 2],
+    a_terms: PyATerms<'_>,
+    weight_of_row: PyReadonlyArrayDyn<'_, f64>,
+    weights: Pixels<'_>,
+) -> PyResult<()> {
+    fn compute<T: Real + Element>(
+        image: &Image,
+        a_terms: &ATerms<'_>,
+        weight_of_row: &[f64],
+        weights: &Bound<'_, PyArrayDyn<T>>,
+    ) -> PyResult<()> {
+        let result = (weights.py())
+            .detach(|| wgridrs::weight_image(image, a_terms, weight_of_row))
+            .map_err(|error| value_error(&error))?;
+        let mut weights = weights.try_readwrite()?;
+        weights.as_slice_mut()?.copy_from_slice(&result);
+        Ok(())
+    }
+
+    let image = Image {
+        size,
+        pixel_size,
+        centre,
+    };
+    let (a_terms, weight_of_row) = (a_terms.view()?, weight_of_row.as_slice()?);
+    match weights {
+        Pixels::Single(weights) => compute(&image, &a_terms, weight_of_row, &weights),
+        Pixels::Double(weights) => compute(&image, &a_terms, weight_of_row, &weights),
+    }
+}
+
 /// Returns upper bounds to the fixed memory and the memory for each visibility.
 #[pyfunction]
 #[expect(
@@ -369,7 +416,7 @@ fn degrid(
 #[pymodule]
 mod _core {
     #[pymodule_export]
-    use super::{Plan, degrid, grid, memory, plan, raster};
+    use super::{Plan, degrid, grid, memory, plan, raster, weight_image};
     #[pymodule_export]
     const VERSION: &str = wgridrs::VERSION;
 }

@@ -154,6 +154,63 @@ def raster(image: Image, extent: float) -> Image:
     return Image(*_core.raster(image.size, image.pixel_size, image.centre, extent))
 
 
+# The overloads would only overlap for a type that is both float32 and float64.
+@overload
+def weight_image(  # type: ignore[overload-overlap]
+    image: Image, a_terms: ATerms, weight_of_row: ArrayLike, *, dtype: type[np.float64]
+) -> NDArray[np.float64]: ...
+
+
+@overload
+def weight_image(
+    image: Image,
+    a_terms: ATerms,
+    weight_of_row: ArrayLike,
+    *,
+    dtype: type[np.float32] = np.float32,
+) -> NDArray[np.float32]: ...
+
+
+def weight_image(
+    image: Image,
+    a_terms: ATerms,
+    weight_of_row: ArrayLike,
+    *,
+    dtype: type[np.float32 | np.float64] = np.float32,
+) -> NDArray[Any]:
+    """Compute the sum of weights of each pixel for an image with A-terms.
+
+    This is the sum of ``weight |A_p A_qᴴ|²`` over all rows and the correlations that a plan with
+    these A-terms uses. Dividing the result of `grid` by it gives the intensity, as dividing by the
+    sum of weights does without A-terms. Dividing by its square root instead gives an image with
+    uniform noise. Other packages call this the average beam.
+
+    The results for several sets of rows can be added. This does not need a GPU.
+
+    Parameters
+    ----------
+    image
+        Position of the pixels.
+    a_terms
+        Responses of the stations.
+    weight_of_row
+        Sum of the weights of the visibilities in each row, without those that are not used.
+    dtype
+        Precision of the result.
+
+    Raises
+    ------
+    ValueError
+        If the image or the A-terms are not valid, or do not match each other or the weights.
+
+    """
+    weights = _convert("weight_of_row", weight_of_row, np.float64, (None,))
+    result = np.empty(image.size, _precision_of(dtype).real)
+    converted = _convert_a_terms(a_terms, image, len(weights))
+    _core.weight_image(image.size, image.pixel_size, image.centre, converted, weights, result)
+    return result
+
+
 def memory(
     image: Image,
     *,

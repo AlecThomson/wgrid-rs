@@ -11,7 +11,19 @@ release add the commit, as in ``0.0.0+gabc1234``, and ``.dirty`` if there were u
 """
 
 from wgridrs import _core
-from wgridrs._plan import ATerms, Baselines, Image, Memory, Plan, degrid, grid, memory, plan, raster
+from wgridrs._plan import (
+    ATerms,
+    Baselines,
+    Image,
+    Memory,
+    Plan,
+    degrid,
+    grid,
+    memory,
+    plan,
+    raster,
+    weight_image,
+)
 
 __all__ = [
     "ATerms",
@@ -25,6 +37,7 @@ __all__ = [
     "memory",
     "plan",
     "raster",
+    "weight_image",
 ]
 
 __version__ = _core.VERSION
