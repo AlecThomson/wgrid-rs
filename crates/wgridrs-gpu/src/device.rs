@@ -4,7 +4,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::pin::Pin;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use bytemuck::Pod;
 use bytemuck::allocation::zeroed_vec;
@@ -14,6 +14,7 @@ use cubecl::features::{AtomicUsage, EnumSet};
 use cubecl::future::reader::read_sync;
 use cubecl::prelude::*;
 use cubecl::server::{Handle, IoError, ServerError};
+use cubecl_environment::stream::StreamId;
 
 /// Units per workgroup that every device supports.
 pub(crate) const UNITS: usize = 256;
@@ -115,6 +116,27 @@ mod real {
             ((value - value.floor()) * 2.0_f64.powi(64)) as u128 as u64
         }
     }
+}
+
+/// Runs `f` with GPU memory that no other call uses at the time.
+///
+/// Calls that follow each other use the same memory. Without this, `CubeCL` reserves memory for each
+/// thread that uses a device, and keeps it when the thread ends.
+pub fn with_stream<R>(f: impl FnOnce() -> R) -> R {
+    static IDLE: Mutex<Vec<StreamId>> = Mutex::new(Vec::new());
+
+    struct Lease(StreamId);
+
+    impl Drop for Lease {
+        fn drop(&mut self) {
+            let mut idle = IDLE.lock().unwrap_or_else(PoisonError::into_inner);
+            idle.push(self.0);
+        }
+    }
+
+    let idle = IDLE.lock().unwrap_or_else(PoisonError::into_inner).pop();
+    let lease = Lease(idle.unwrap_or_else(StreamId::allocate));
+    lease.0.executes(f)
 }
 
 /// A GPU.

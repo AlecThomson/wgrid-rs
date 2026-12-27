@@ -33,6 +33,10 @@ compiled to count with 64 bits.
 of the memory. A dedicated allocation has no such limit, so each of the two grids can take up to half.
 The transforms support few sizes near their limit of 65 536 cells: the one below is 53 248.
 
+**Calls to the GPU share memory if they follow each other.** CubeCL reserves memory for each thread that
+uses a device, and keeps it when the thread ends. WSClean starts new threads for each image, which filled
+80 GB in fewer than 48 calls. Each call therefore takes a stream that no other call uses at the time.
+
 **Kernels for GPUs have their own crate.** They run without bounds checks, which needs `unsafe`.
 `wgridrs` forbids it, and passes plain arrays to `wgridrs-gpu`.
 

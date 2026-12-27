@@ -295,7 +295,9 @@ pub fn grid_from<T: Real>(
         match &work.backend {
             Backend::Cpu => work.cpu_engine(visibilities).grid(&read, image),
             #[cfg(feature = "gpu")]
-            Backend::Gpu(device) => work.gpu_engine(device, visibilities).grid(&read, image)?,
+            Backend::Gpu(device) => wgridrs_gpu::with_stream(|| {
+                work.gpu_engine(device, visibilities).grid(&read, image)
+            })?,
         }
     }
     Ok(())
@@ -346,9 +348,9 @@ pub fn degrid_into<T: Real, V: Real>(
         match &work.backend {
             Backend::Cpu => work.cpu_engine(access).degrid(image, visibilities),
             #[cfg(feature = "gpu")]
-            Backend::Gpu(device) => work
-                .gpu_engine(device, access)
-                .degrid(image, visibilities)?,
+            Backend::Gpu(device) => wgridrs_gpu::with_stream(|| {
+                work.gpu_engine(device, access).degrid(image, visibilities)
+            })?,
         }
     }
     Ok(())

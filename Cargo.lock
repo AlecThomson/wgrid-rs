@@ -5017,6 +5017,7 @@ version = "0.0.0"
 dependencies = [
  "bytemuck",
  "cubecl",
+ "cubecl-environment",
  "llvm-sys",
  "num-complex",
  "rustfft",
@@ -5038,6 +5039,7 @@ name = "wgridrs-testkit"
 version = "0.0.0"
 dependencies = [
  "criterion",
+ "cubecl",
  "ducc",
  "fastrand",
  "num-complex",

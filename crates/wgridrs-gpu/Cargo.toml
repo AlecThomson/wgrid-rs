@@ -13,6 +13,8 @@ categories.workspace = true
 [dependencies]
 bytemuck.workspace = true
 cubecl.workspace = true
+# `cubecl` does not export all of it.
+cubecl-environment.workspace = true
 # Only limits the version. CubeCL 0.11.4 does not compile with 231.0.6.
 llvm-sys = { version = ">=231.0.1, <231.0.6", optional = true }
 num-complex = { workspace = true, features = ["bytemuck"] }

@@ -15,6 +15,7 @@ wgridrs.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
+cubecl.workspace = true
 ducc.workspace = true
 peak_alloc.workspace = true
 ska-sdp-func.workspace = true
