@@ -1,0 +1,28 @@
+#!/bin/bash
+# aterms-build.sh <library>: builds EveryBeam and WSClean with A-terms, in the folder that setup.sh prepared. The
+# argument is the prefix of the C library of wgridrs. Needs internet access and the same container as run.sh.
+set -euo pipefail
+library=$(realpath "$1")
+export MAMBA_ROOT_PREFIX=$PWD/conda OPENBLAS_NUM_THREADS=1
+run() { bin/micromamba run -n wsclean "$@"; }
+
+# fetch <folder> <repository> <commit or branch>
+fetch() {
+    [ -d "$1" ] || run git init --quiet "$1"
+    run git -C "$1" fetch --quiet --depth 1 "$2" "$3"
+    run git -C "$1" checkout --quiet FETCH_HEAD
+    run git -C "$1" submodule --quiet update --init --recursive --depth 1
+}
+
+fetch aterms/everybeam-source https://git.astron.nl/RD/EveryBeam.git 92528c01d6da746f69fd881749ed0a6f46dce48c
+run cmake -S aterms/everybeam-source -B aterms/everybeam-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX="$PWD/aterms/everybeam" -DCMAKE_PREFIX_PATH="$PWD/conda/envs/wsclean"
+run cmake --build aterms/everybeam-build --target install
+
+fetch aterms/wsclean-source https://github.com/AlecThomson/wsclean.git wgridrs
+# The library can need a newer glibc than that of the compiler's environment. The container has it.
+run cmake -S aterms/wsclean-source -B aterms/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_WGRIDRS=ON \
+    -DCMAKE_PREFIX_PATH="$PWD/conda/envs/wsclean;$PWD/aterms/everybeam;$library" \
+    -DCMAKE_EXE_LINKER_FLAGS="-Wl,--allow-shlib-undefined"
+run cmake --build aterms/build --target wsclean
+run aterms/build/wsclean -version
