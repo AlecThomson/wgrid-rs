@@ -4,3 +4,7 @@
 [submodule "crates/ska-sdp-func/vendor"]
 	path = crates/ska-sdp-func/vendor
 	url = https://gitlab.com/ska-telescope/sdp/ska-sdp-func.git
+[submodule "wsclean/vendor"]
+	path = wsclean/vendor
+	url = https://github.com/AlecThomson/wsclean.git
+	branch = wgridrs

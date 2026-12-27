@@ -1,7 +1,9 @@
 # WSClean
 
 The change to WSClean is on the branch [`wgridrs`](https://github.com/AlecThomson/wsclean/tree/wgridrs) of a copy on
-GitHub, to be proposed to its developers. It has two commits on top of `860601a`:
+GitHub, to be proposed to its developers. That is the submodule `wsclean/vendor`, which CI builds and tests
+with `wsclean/test_wsclean.py`. Changes to WSClean go there, and tests of wgridrs stay here. Keep the branch on top of
+WSClean's `master` and small, so that it can be merged there. Add commits instead of rewriting it. It has two commits on top of `860601a`:
 
 - The first moves the corrections of visibilities out of the ducc wrapper, so that both gridders
   can use them. It does not change the images.
@@ -13,7 +15,7 @@ leaves them out with a mask, as ducc does by itself. Without it, an image of 800
 times as many w-planes, and gridding took 23 s instead of 3.3 s.
 
 On the branch `wsclean` of this repository, `setup.sh` and `test.sh` in `wsclean/` build WSClean and compare the
-gridders. Both have to run in the same container. That branch is not to be merged, and can be deleted once
+run times on a cluster. Both have to run in the same container. That branch is not to be merged, and can be deleted once
 WSClean is done.
 
 ## Results

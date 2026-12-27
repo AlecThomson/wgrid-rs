@@ -1,0 +1,19 @@
+# What WSClean, EveryBeam, IDG and the tests need.
+name: wsclean
+channels: [conda-forge]
+dependencies:
+  - astropy
+  - casacore =3.9
+  - cfitsio
+  - cmake
+  - cxx-compiler
+  - fftw
+  - gsl
+  - hdf5
+  - libblas
+  - libboost-devel
+  - liblapack
+  - ninja
+  - pybind11
+  - pytest
+  - python-casacore
