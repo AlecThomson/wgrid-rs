@@ -96,7 +96,9 @@ def a_terms(folder: Path, dirty: fits.PrimaryHDU) -> list[str]:
         ("TIME", 1, (edges[0] + edges[1]) / 2, edges[1] - edges[0], "s"),
     ]
     for i, values_of_axis in enumerate(axes, 1):
-        for key, value in zip(("CTYPE", "CRPIX", "CRVAL", "CDELT", "CUNIT"), values_of_axis, strict=True):
+        for key, value in zip(
+            ("CTYPE", "CRPIX", "CRVAL", "CDELT", "CUNIT"), values_of_axis, strict=True
+        ):
             header[f"{key}{i}"] = value
     fits.writeto(folder / "gains.fits", images, header)
     config = folder / "gains.conf"
