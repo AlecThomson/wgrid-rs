@@ -25,12 +25,15 @@ use wgridrs_testkit::{Array, DEVICE, Observation, random_phasors, relative_l2};
 const EPSILON: f64 = 1e-4;
 /// Edge length of the image in radians.
 const FIELD: f64 = 0.0993;
-/// Edge lengths of the subgrids in cells.
-const SIZES: [usize; 4] = [24, 32, 40, 48];
-/// Cells around the visibilities of a subgrid on each side.
-const MARGINS: [usize; 4] = [6, 8, 10, 12];
-/// Distances between layers in w-planes.
-const HEIGHTS: [f64; 3] = [1.0, 2.0, 4.0];
+/// Edge length of the subgrids in cells. All visibilities are added to all pixels of their subgrid, so
+/// that a small one is best, as long as it has room for more than the margins.
+const SIZE: usize = 32;
+/// Cells around the visibilities of a subgrid on each side. A dish with a diameter of 12 m needs 6.4
+/// of them for a pair of responses, the taper 2.5, and the w-term up to 0.8 for each w-plane that
+/// separates the layers.
+const MARGIN: usize = 12;
+/// Distance between layers in w-planes.
+const HEIGHT: f64 = 4.0;
 /// Number of pixels to compare with direct sums.
 const SOURCES: usize = 12;
 
@@ -121,9 +124,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     for &source in &sources {
         sky[source] = 1.0;
     }
-    println!(
-        "integrations  size  margin  height |  subgrids layers | A-terms  prepare  grid  degrid | errors"
-    );
+    // The margins are in cells, whose size depends on the oversampling. The accuracy is that of a kernel
+    // that the prototype does not use.
+    let options = Options {
+        oversampling: 1.2..=1.3,
+        epsilon: 1e-3,
+        ..options
+    };
+    let plan = wgridrs::plan::<f32>(baselines, &geometry, options)?;
     for integrations in [30, 1] {
         let rows: Vec<RowATerms> = (observation.stations.iter())
             .map(|row| RowATerms {
@@ -133,37 +141,34 @@ fn main() -> Result<(), Box<dyn Error>> {
             .collect();
         let slots = times.div_ceil(integrations);
         let exact = Exact::new(&observation, &geometry, &rows, &sources, &visibilities);
-        for size in SIZES {
-            let start = Instant::now();
-            let responses = respond(&plan, [slots, stations], size, response);
-            let responding = start.elapsed().as_secs_f64();
-            for (margin, height) in MARGINS.iter().flat_map(|&s| HEIGHTS.map(|h| (s, h))) {
-                let a_terms = ATerms {
-                    rows: &rows,
-                    stations,
-                    responses: &responses,
-                };
-                let prepare =
-                    || GpuSubgridPlan::new(&plan, &a_terms, [size, margin], height, EPSILON);
-                let Ok((Some(subgrids), preparing)) = time(prepare) else {
-                    continue;
-                };
-                let (image, gridding) =
-                    time(|| subgrids.grid(visibilities.each_ref().map(Vec::as_slice)))?;
-                let (predicted, degridding) = time(|| subgrids.degrid(&sky))?;
-                let image: Vec<f32> = sources.iter().map(|&source| image[source]).collect();
-                let predicted: Vec<Complex32> = (predicted.iter())
-                    .flat_map(|feed| feed.iter().step_by(STRIDE).copied())
-                    .collect();
-                let [number, layers] = subgrids.summary();
-                println!(
-                    "{integrations:12} {size:5} {margin:7} {height:7} | {number:9} {layers:6} | \
-                     {responding:7.3} {preparing:8.3} {gridding:5.3} {degridding:7.3} | {:.1e} {:.1e}",
-                    relative_l2(&image, &exact.gridded),
-                    relative_l2(&predicted, &exact.degridded),
-                );
-            }
-        }
+        let start = Instant::now();
+        let responses = respond(&plan, [slots, stations], SIZE, response);
+        let responding = start.elapsed().as_secs_f64();
+        let a_terms = ATerms {
+            rows: &rows,
+            stations,
+            responses: &responses,
+        };
+        let (subgrids, preparing) =
+            time(|| GpuSubgridPlan::new(&plan, &a_terms, [SIZE, MARGIN], HEIGHT, EPSILON))?;
+        let subgrids = subgrids.ok_or("no visibilities")?;
+        let (image, gridding) = time(|| subgrids.grid(visibilities.each_ref().map(Vec::as_slice)))?;
+        let (predicted, degridding) = time(|| subgrids.degrid(&sky))?;
+        let image: Vec<f32> = sources.iter().map(|&source| image[source]).collect();
+        let predicted: Vec<Complex32> = (predicted.iter())
+            .flat_map(|feed| feed.iter().step_by(STRIDE).copied())
+            .collect();
+        let [number, layers] = subgrids.summary();
+        println!(
+            "A-terms for every {integrations} integrations: {number} subgrids, {layers} layers"
+        );
+        println!("  evaluating A-terms {responding:.3} s, not counted below");
+        println!("  plan {preparing:.3}, gridding {gridding:.3}, degridding {degridding:.3} s");
+        println!(
+            "  errors {:.1e} and {:.1e}",
+            relative_l2(&image, &exact.gridded),
+            relative_l2(&predicted, &exact.degridded),
+        );
     }
     Ok(())
 }
