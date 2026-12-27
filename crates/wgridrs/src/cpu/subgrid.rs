@@ -565,7 +565,7 @@ impl<T: Real> Buffers<T> {
 pub(crate) struct Taper {
     beta: f64,
     /// Coordinate of the image edge.
-    pub(crate) edge: f64,
+    edge: f64,
 }
 
 impl Taper {
@@ -588,7 +588,7 @@ impl Taper {
 
 /// Smallest number of cells around zero that hold the transform of `f`, except for a part with a
 /// root mean square of `tolerance` in image space.
-pub(crate) fn spread(f: impl Fn([f64; 2]) -> Complex64, tolerance: f64) -> usize {
+fn spread(f: impl Fn([f64; 2]) -> Complex64, tolerance: f64) -> usize {
     let mut values: Vec<Complex64> = pixels(PROBE).map(f).collect();
     let fft = FftPlanner::new().plan_fft_forward(PROBE);
     let mut scratch = vec![Complex64::ZERO; fft.get_inplace_scratch_len()];

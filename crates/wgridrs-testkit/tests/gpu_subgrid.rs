@@ -32,7 +32,7 @@ fn smooth(slot: usize, station: usize, [l, m]: [f64; 2]) -> [Complex64; 2] {
 fn check<T: Narrow>(
     geometry: &Image,
     w_term: WTerm,
-    size: usize,
+    size: [usize; 2],
     height: f64,
     epsilon: f64,
 ) -> TestResult {
@@ -42,7 +42,12 @@ fn check<T: Narrow>(
         latitude: 0.9,
         seed: 6,
     };
-    let observation = array.observe(0.6, 3, vec![1.4e8, 1.5e8, 1.6e8]);
+    let mut observation = array.observe(0.6, 3, vec![1.4e8, 1.5e8, 1.6e8]);
+    // Some measurement sets have baselines in either order.
+    for (uvw, row) in (observation.uvw.iter_mut().zip(&mut observation.stations)).step_by(3) {
+        *uvw = uvw.map(|x| -x);
+        row.stations.reverse();
+    }
     let baselines = observation.baselines();
     let reference = a_terms::ATerms {
         rows: &observation.stations,
@@ -87,8 +92,7 @@ fn check<T: Narrow>(
     let a_terms = ATerms {
         rows: &rows,
         stations: 6,
-        responses: &respond(&plan, [3, 6], size, smooth),
-        support: 10,
+        responses: &respond(&plan, [3, 6], size[0], smooth),
     };
     let subgrids =
         GpuSubgridPlan::new(&plan, &a_terms, size, height, epsilon)?.ok_or("no visibilities")?;
@@ -117,7 +121,7 @@ fn a_terms_match_the_direct_sums() -> TestResult {
     for divide_by_n in [false, true] {
         let w_term = WTerm::Correct { divide_by_n };
         for height in [1.0, 3.0] {
-            check::<f32>(&WIDE_FIELD, w_term, 64, height, 1e-4)?;
+            check::<f32>(&WIDE_FIELD, w_term, [64, 28], height, 1e-4)?;
         }
     }
     Ok(())
@@ -125,7 +129,7 @@ fn a_terms_match_the_direct_sums() -> TestResult {
 
 #[test]
 fn a_terms_match_the_direct_sums_without_the_w_term() -> TestResult {
-    check::<f32>(&WIDE_FIELD, WTerm::Neglect, 48, 1.0, 1e-4)
+    check::<f32>(&WIDE_FIELD, WTerm::Neglect, [48, 20], 1.0, 1e-4)
 }
 
 #[test]
@@ -136,5 +140,5 @@ fn shifted_images_match_the_direct_sums() -> TestResult {
         centre: [0.1, -0.2],
     };
     let w_term = WTerm::Correct { divide_by_n: false };
-    check::<f32>(&geometry, w_term, 64, 2.0, 1e-4)
+    check::<f32>(&geometry, w_term, [64, 28], 2.0, 1e-4)
 }

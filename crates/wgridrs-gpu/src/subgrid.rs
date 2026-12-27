@@ -16,7 +16,7 @@ use crate::stack::Stack;
 /// What all subgrids share. Coarse images are stored by rows, from the lowest coordinates.
 #[derive(Debug)]
 pub struct Raster<T> {
-    /// Edge length in cells and pixels, a multiple of 16.
+    /// Edge length in cells and pixels, a multiple of 8.
     pub size: usize,
     /// Phase of each pixel in turns per unit of the offset in w.
     pub screen: Vec<T>,
@@ -87,7 +87,7 @@ impl Subgridder {
             taper,
             responses,
         } = raster;
-        assert!(size.is_multiple_of(16), "size of the subgrids");
+        assert!(size.is_multiple_of(8), "size of the subgrids");
         assert_eq!([screen.len(), taper.len()], [size * size; 2], "pixels");
         let pixels: Vec<[T; 2]> = screen.into_iter().zip(taper).map(<[T; 2]>::from).collect();
         let twiddles: Vec<Complex<T>> = (0..size)

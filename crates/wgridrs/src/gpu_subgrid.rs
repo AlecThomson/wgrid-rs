@@ -16,7 +16,7 @@ use wgridrs_gpu::{
 };
 
 use crate::baselines::SPEED_OF_LIGHT;
-use crate::cpu::subgrid::{RowATerms, Taper, direction, spread};
+use crate::cpu::subgrid::{RowATerms, Taper, direction};
 use crate::index::Span;
 use crate::layout::{Axis, Layout, RowFrame, WPlanes};
 use crate::real::convert;
@@ -45,8 +45,6 @@ pub struct ATerms<'a, T> {
     pub stations: usize,
     /// What [`respond`] returns.
     pub responses: &'a [[Complex<T>; 2]],
-    /// Number of grid cells by which a pair of responses extends a visibility on each side.
-    pub support: usize,
 }
 
 /// Evaluates `(slot, station, [l, m])` for the pixels of a coarse image with `size` pixels along each
@@ -162,14 +160,14 @@ pub struct GpuSubgridPlan<'p, T> {
     visibilities: Visibilities<'p, T>,
     layers: Layers,
     size: usize,
-    margin: usize,
     taper: Taper,
     subgridder: Subgridder,
     patches: Vec<Patch>,
 }
 
 impl<'p, T: Real> GpuSubgridPlan<'p, T> {
-    /// Prepares subgrids with `size` cells along each axis, and layers that are `height` w-planes apart.
+    /// Prepares subgrids with `size` cells along each axis, of which `margin` on each side
+    /// are for the spread of the visibilities by the taper, the w-term and the A-terms, and layers that are `height` w-planes apart.
     ///
     /// Returns nothing if the plan has no visibilities or is not for a GPU.
     ///
@@ -183,7 +181,7 @@ impl<'p, T: Real> GpuSubgridPlan<'p, T> {
     pub fn new(
         plan: &'p Plan<'_, T>,
         a_terms: &ATerms<'_, T>,
-        size: usize,
+        [size, margin]: [usize; 2],
         height: f64,
         epsilon: f64,
     ) -> Result<Option<Self>, Error> {
@@ -207,15 +205,6 @@ impl<'p, T: Real> GpuSubgridPlan<'p, T> {
                 -planes.step * layout.screen(position[0], position[1], planes.shift)
             })
         };
-        let spread = spread(
-            |x| {
-                <f64 as crate::real::Internal>::phasor(REACH * layers.step * screen(x))
-                    * taper.evaluate(x[0])
-                    * taper.evaluate(x[1])
-            },
-            0.5 * epsilon * taper.evaluate(taper.edge),
-        );
-        let margin = spread + a_terms.support;
         if 2 * margin + 2 > size {
             return Err(Error::TooLarge("margins of the subgrids"));
         }
@@ -264,17 +253,16 @@ impl<'p, T: Real> GpuSubgridPlan<'p, T> {
             visibilities,
             layers,
             size,
-            margin,
             taper,
             subgridder: Subgridder::new(device, raster),
             patches,
         }))
     }
 
-    /// Number of subgrids, layers, and cells around the visibilities of a subgrid on each side.
+    /// Number of subgrids and layers.
     #[must_use]
-    pub const fn summary(&self) -> [usize; 3] {
-        [self.patches.len(), self.layers.count, self.margin]
+    pub const fn summary(&self) -> [usize; 2] {
+        [self.patches.len(), self.layers.count]
     }
 
     /// Computes the dirty image, the sum of those of the two feeds.

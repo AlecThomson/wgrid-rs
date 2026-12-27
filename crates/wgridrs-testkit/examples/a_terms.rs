@@ -25,10 +25,12 @@ use wgridrs_testkit::{Array, DEVICE, Observation, random_phasors, relative_l2};
 const EPSILON: f64 = 1e-4;
 /// Edge length of the image in radians.
 const FIELD: f64 = 0.0993;
-/// Cells that a pair of responses extends a visibility by. Dishes with a diameter of 12 m need about 6.
-const SUPPORTS: [usize; 2] = [4, 8];
+/// Edge lengths of the subgrids in cells.
+const SIZES: [usize; 4] = [24, 32, 40, 48];
+/// Cells around the visibilities of a subgrid on each side.
+const MARGINS: [usize; 4] = [6, 8, 10, 12];
 /// Distances between layers in w-planes.
-const HEIGHTS: [f64; 3] = [1.0, 4.0, 8.0];
+const HEIGHTS: [f64; 3] = [1.0, 2.0, 4.0];
 /// Number of pixels to compare with direct sums.
 const SOURCES: usize = 12;
 
@@ -120,7 +122,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         sky[source] = 1.0;
     }
     println!(
-        "integrations  size  support  height |  subgrids layers margin | A-terms  prepare  grid  degrid | errors"
+        "integrations  size  margin  height |  subgrids layers | A-terms  prepare  grid  degrid | errors"
     );
     for integrations in [30, 1] {
         let rows: Vec<RowATerms> = (observation.stations.iter())
@@ -131,18 +133,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             .collect();
         let slots = times.div_ceil(integrations);
         let exact = Exact::new(&observation, &geometry, &rows, &sources, &visibilities);
-        for size in [32, 48, 64] {
+        for size in SIZES {
             let start = Instant::now();
             let responses = respond(&plan, [slots, stations], size, response);
             let responding = start.elapsed().as_secs_f64();
-            for (support, height) in SUPPORTS.iter().flat_map(|&s| HEIGHTS.map(|h| (s, h))) {
+            for (margin, height) in MARGINS.iter().flat_map(|&s| HEIGHTS.map(|h| (s, h))) {
                 let a_terms = ATerms {
                     rows: &rows,
                     stations,
                     responses: &responses,
-                    support,
                 };
-                let prepare = || GpuSubgridPlan::new(&plan, &a_terms, size, height, EPSILON);
+                let prepare =
+                    || GpuSubgridPlan::new(&plan, &a_terms, [size, margin], height, EPSILON);
                 let Ok((Some(subgrids), preparing)) = time(prepare) else {
                     continue;
                 };
@@ -153,9 +155,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let predicted: Vec<Complex32> = (predicted.iter())
                     .flat_map(|feed| feed.iter().step_by(STRIDE).copied())
                     .collect();
-                let [number, layers, margin] = subgrids.summary();
+                let [number, layers] = subgrids.summary();
                 println!(
-                    "{integrations:12} {size:5} {support:8} {height:7} | {number:9} {layers:6} {margin:6} | \
+                    "{integrations:12} {size:5} {margin:7} {height:7} | {number:9} {layers:6} | \
                      {responding:7.3} {preparing:8.3} {gridding:5.3} {degridding:7.3} | {:.1e} {:.1e}",
                     relative_l2(&image, &exact.gridded),
                     relative_l2(&predicted, &exact.degridded),
