@@ -34,13 +34,15 @@ include(FetchContent)
 FetchContent_Declare(
   wgridrs
   GIT_REPOSITORY https://github.com/AlecThomson/wgrid-rs.git
-  GIT_TAG v0.1.3
+  GIT_TAG v{version}
   GIT_SUBMODULES ""
   SOURCE_SUBDIR crates/wgridrs-c)
 FetchContent_MakeAvailable(wgridrs)
 
 target_link_libraries(imager PRIVATE wgridrs::wgridrs)
 ```
+
+Replace `v{version}` with a tag from the [list of releases](https://github.com/AlecThomson/wgrid-rs/releases).
 
 If you have a copy of the repository, use `add_subdirectory(wgrid-rs/crates/wgridrs-c)` instead of
 `FetchContent`.
