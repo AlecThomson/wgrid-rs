@@ -232,7 +232,9 @@ def measured(a_terms: ATerms) -> NDArray[np.complex128]:
     stokes = np.array([[[1, 0], [0, 1]], [[1, 0], [0, -1]], [[0, 1], [1, 0]], [[0, 1j], [-1j, 0]]])
     sets, stations = np.asarray(a_terms.set_of_row), np.asarray(a_terms.stations_of_row)
     first, second = (beams(IMAGE)[sets, stations[:, i]] for i in range(2))
-    result = np.einsum("rlmfx,sxy,rlmgy->rslmfg", first, stokes, second.conj())
+    result: NDArray[np.complex128] = np.einsum(
+        "rlmfx,sxy,rlmgy->rslmfg", first, stokes, second.conj()
+    )
     return result.reshape(40, 4, *IMAGE.size, 4)
 
 
