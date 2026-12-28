@@ -310,22 +310,23 @@ fn handles_elongated_coverage() -> TestResult {
 #[test]
 fn fills_the_largest_grid() -> TestResult {
     let geometry = Image {
-        size: [43_000, 16],
+        // With a ratio of at least 1.5, only a grid of 65 536 rows is large enough.
+        size: [43_684, 16],
         pixel_size: [1e-5; 2],
         ..Image::default()
     };
-    // In wavelengths, up to the longest baseline that the pixels allow.
+    // In wavelengths, up to the longest baseline that the pixels allow. With the same sign of w, no baseline is
+    // reversed.
     let longest = 0.5 / geometry.pixel_size[0];
     let uvw: Vec<[f64; 3]> = (-20..=20)
-        .map(|i| [0.9999 * longest * f64::from(i) / 20.0, f64::from(i), 0.0])
+        .map(|i| [0.9999 * longest * f64::from(i) / 20.0, f64::from(i), 1.0])
         .collect();
     let baselines = Baselines {
         uvw: uvw.into(),
         frequencies: vec![SPEED_OF_LIGHT].into(),
         ..Baselines::default()
     };
-    let reference = Reference::new(&baselines, &geometry, WTerm::Neglect);
-    // Smaller grids do not reach this ratio.
+    let reference = Reference::new(&baselines, &geometry, WTerm::Correct { divide_by_n: false });
     reference.check_plan::<f32>(1e-4, &reference.plan(1e-4, 1.5..=2.6)?)
 }
 
