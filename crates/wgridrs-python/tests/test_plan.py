@@ -15,8 +15,11 @@ from wgridrs import ATerms, Baselines, Image, degrid, grid, raster
 
 SPEED_OF_LIGHT = 299792458.0
 IMAGE = Image((24, 36), (0.02, 0.01), (0.1, -0.2))
-# The CPU, and a GPU if there is one to test.
-DEVICES = [None, 0] if "TEST_GPU" in os.environ else [None]
+# The CPU, and a GPU if there is one to test. CI selects tests on a GPU by the name.
+DEVICES = [
+    pytest.param(None, id="cpu"),
+    *([pytest.param(0, id="gpu")] if "TEST_GPU" in os.environ else []),
+]
 FREQUENCIES = np.array([1.4e8, 1.1e8, 1.0e8])
 RNG = np.random.default_rng(1)
 UVW = RNG.uniform(-50, 50, (40, 3))
