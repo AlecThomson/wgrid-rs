@@ -45,7 +45,6 @@ impl Polarisation {
 }
 
 /// Response of a station in one direction, by feed and polarisation of the sky.
-#[cfg(feature = "gpu")]
 pub(crate) type Jones = [[Complex<f32>; 2]; 2];
 
 /// Responses of the stations that depend on direction, for [`Options::a_terms`](crate::Options::a_terms).

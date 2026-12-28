@@ -227,6 +227,45 @@ def test_a_terms_on_gpu() -> None:
     assert wgridrs.memory(IMAGE, a_terms=A_TERMS, gpu=0) != wgridrs.memory(IMAGE, gpu=0)
 
 
+def measured(a_terms: ATerms) -> NDArray[np.complex128]:
+    """Return what the correlations of each row measure of I, Q, U and V in each pixel."""
+    stokes = np.array([[[1, 0], [0, 1]], [[1, 0], [0, -1]], [[0, 1], [1, 0]], [[0, 1j], [-1j, 0]]])
+    sets, stations = np.asarray(a_terms.set_of_row), np.asarray(a_terms.stations_of_row)
+    first, second = (beams(IMAGE)[sets, stations[:, i]] for i in range(2))
+    result = np.einsum("rlmfx,sxy,rlmgy->rslmfg", first, stokes, second.conj())
+    return result.reshape(40, 4, *IMAGE.size, 4)
+
+
+@pytest.mark.skipif("TEST_GPU" not in os.environ, reason="needs a GPU")
+def test_all_correlations_on_gpu() -> None:
+    a_terms = replace(A_TERMS, polarisation="full")
+    plan = wgridrs.plan(Baselines(UVW, FREQUENCIES), IMAGE, a_terms=a_terms, gpu=0)
+    assert plan.visibility_shape == (40, 3, 4)
+    assert plan.image_shape == (4, *IMAGE.size)
+    phasors = PHASORS.reshape(*IMAGE.size, 40, 3)
+    visibilities = VISIBILITIES[..., None] * np.array([1, 2j, -0.5, 1 - 1j])
+    expected = np.einsum(
+        "rslmc,lmrk,rkc->slm", measured(a_terms).conj(), phasors, visibilities, optimize=True
+    )
+    assert error(grid(plan, visibilities), 0.5 * expected.real) < 1e-4
+    model = np.stack([MODEL, MODEL[::-1], 0.3 * MODEL, -MODEL[:, ::-1]])
+    predicted = np.einsum(
+        "rslmc,lmrk,slm->rkc", measured(a_terms), phasors.conj(), model, optimize=True
+    )
+    assert error(degrid(plan, model), predicted) < 1e-4
+
+
+def test_weight_images() -> None:
+    a_terms = replace(A_TERMS, polarisation="full")
+    weights = np.arange(160).reshape(40, 4) % 7
+    factors = measured(a_terms)
+    matrix = 0.5 * np.einsum("rc,ralmc,rblmc->ablm", weights, factors, factors.conj()).real
+    result = wgridrs.weight_image(IMAGE, a_terms, weights)
+    assert error(result, matrix[np.triu_indices(4)]) < 1e-3
+    with pytest.raises(ValueError, match=r"weight_of_row must have the shape \(any, 4\)"):
+        wgridrs.weight_image(IMAGE, a_terms, weights[:, :2])
+
+
 def test_weight_image() -> None:
     weights = np.arange(80).reshape(40, 2) % 5
     sets, stations = np.asarray(A_TERMS.set_of_row), np.asarray(A_TERMS.stations_of_row)
@@ -257,7 +296,7 @@ def test_a_term_errors() -> None:
         ({"set_of_row": np.zeros(39, int)}, "set_of_row must have the shape"),
         ({"set_of_row": np.full(40, -1)}, "row 0 refers to a missing response"),
         ({"stations_of_row": np.zeros((2, 40), int)}, "stations_of_row must have the shape"),
-        ({"polarisation": "full"}, "polarisation must be 'intensity'"),
+        ({"polarisation": "half"}, "polarisation must be 'intensity' or 'full', not 'half'"),
     ]
     for change, message in wrong:
         with pytest.raises(ValueError, match=message):

@@ -75,21 +75,25 @@ bool wgridrs_raster(const wgridrs_image *image, double extent, wgridrs_image *ra
 /* Which correlations a plan with A-terms uses, and which images it has. */
 typedef enum {
   /* The diagonal correlations, XX and YY or RR and LL, and the image of Stokes I, their average. */
-  WGRIDRS_INTENSITY = 0
+  WGRIDRS_INTENSITY = 0,
+  /* All four correlations, XX, XY, YX and YY, and the images of Stokes I, Q, U and V. Each image
+   * has the size of wgridrs_image, and they follow one another. */
+  WGRIDRS_FULL = 1
 } wgridrs_polarisation;
 
 /* Responses of the stations that depend on direction.
  *
  * A row between the stations p and q measures V = sum over pixels of A_p B A_q^H exp(−i phase),
- * where B is the intensity times the identity matrix. Plans with A-terms have two visibilities for
- * each row and channel, one after the other: the diagonal elements of V. Weights and masks
- * have an entry for each of them.
+ * where B = [[I + Q, U + iV], [U − iV, I − Q]]. Plans with A-terms have several visibilities for
+ * each row and channel, one after the other: the elements of V that wgridrs_polarisation lists.
+ * Weights and masks have an entry for each of them. The images of gridding are averages of
+ * correlations, for example I = (XX + YY) / 2.
  *
  * Initialise it with {0}, because later versions may add members. */
 typedef struct {
   /* 2 × 2 matrices, with four elements each. Their axes are the set, the station, l and m of
-   * wgridrs_raster, the feed, and the polarisation of the sky. The last one varies fastest. A set
-   * can be a time interval, a frequency or a pointing. */
+   * wgridrs_raster, the feed, and the polarisation X or Y of the sky. The last one varies fastest.
+   * A set can be a time interval, a frequency or a pointing. */
   const wgridrs_complex_f32 *responses;
 
   /* Number of matrices: sets times stations times pixels of the raster. */
@@ -113,16 +117,21 @@ typedef struct {
   wgridrs_polarisation polarisation;
 } wgridrs_a_terms;
 
-/* Computes the sum of weights of each pixel for an image with A-terms.
+/* Computes the sum of weights of each pixel for images with A-terms.
  *
- * This is the sum of weight |A_p A_q^H|^2 over all rows, averaged over the correlations as the
- * image is. Dividing the result of gridding by it gives the intensity, as dividing by the sum of
- * weights does without A-terms. Dividing by its square root instead gives an image with uniform
- * noise. Other packages call this the average beam.
+ * For WGRIDRS_INTENSITY, this is the sum of weight |A_p A_q^H|^2 over all rows, averaged over the
+ * correlations as the image is. Dividing the result of gridding by it gives the intensity, as
+ * dividing by the sum of weights does without A-terms. Dividing by its square root instead gives an
+ * image with uniform noise. Other packages call this the average beam.
  *
- * weight_of_row has two entries for each row, the sums of the weights of both correlations without
- * the visibilities that are not used. `weights` has the size of the image. The results for several
- * sets of rows can be added. This does not need a GPU. Returns false on failure. */
+ * For WGRIDRS_FULL, each pixel has a symmetric 4 × 4 matrix, whose rows and columns stand for
+ * Stokes I, Q, U and V. The images of gridding are its product with the Stokes parameters on the
+ * sky, and solving for these corrects the leakage between them. The result consists of ten images,
+ * one after the other: the elements II, IQ, IU, IV, QQ, QU, QV, UU, UV and VV.
+ *
+ * weight_of_row holds the sum of the weights of each correlation in each row, without the
+ * visibilities that are not used. The correlations of a row are next to each other. The results for
+ * several sets of rows can be added. This does not need a GPU. Returns false on failure. */
 bool wgridrs_weight_image_f32(const wgridrs_image *image, const wgridrs_a_terms *a_terms,
                               const double *weight_of_row, float *weights);
 bool wgridrs_weight_image_f64(const wgridrs_image *image, const wgridrs_a_terms *a_terms,

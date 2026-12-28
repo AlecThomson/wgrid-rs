@@ -24,7 +24,7 @@ loop over w-planes: gridding, FFT and w-screen.
   automatically.
 - Phases 6 and 7 share their code. What remains of them, in this order:
   1. Phase 6: subgrids without A-terms, where they are faster.
-  2. Phase 7: A-terms for all polarisations. Only total intensity works so far.
+  2. Phase 7: A-terms for all polarisations. Done in the library, not yet in WSClean.
   3. Phase 7: A-terms on the CPU. They need a GPU so far.
   4. Benchmarks of all of this, with a comparison with IDG in WSClean on real data.
 
@@ -126,7 +126,7 @@ Decisions for what is still to do:
   Stokes I, Q, U and V, one after the other. B = [[I + Q, U + iV], [U − iV, I − Q]], and image `a` is the average
   ½ Re tr(σ_a X) of the gridded correlations X. Gridding is then half the adjoint of degridding for all four.
 - `weight_image` then returns the 10 distinct elements of a symmetric 4 × 4 matrix for each pixel.
-- IDG takes V = (Im YX − Im XY) / 2, with the opposite sign. The wrapper in WSClean has to follow WSClean.
+- V = i (YX − XY) / 2, as in WSClean, whose wrapper can pass the images on.
 - WSClean uses all four correlations before the benchmark, because IDG solves for all Stokes parameters.
 - There is no mode for a single Stokes parameter other than I, or for a single correlation. Beams mix I into the
   others, and separating them takes all four images.

@@ -13,7 +13,9 @@ use numpy::{
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuilder};
-use wgridrs::{ATerms, Bands, Baselines, Device, Image, Memory, Options, Real, WTerm};
+use wgridrs::{
+    ATerms, Bands, Baselines, Device, Image, Memory, Options, Polarisation, Real, WTerm,
+};
 
 /// A plan of either precision.
 #[pyclass(frozen, module = "wgridrs._core")]
@@ -92,11 +94,22 @@ struct PyATerms<'py> {
     set_of_row: PyReadonlyArrayDyn<'py, usize>,
     stations_of_row: PyReadonlyArrayDyn<'py, usize>,
     extent: f64,
+    /// `"intensity"` or `"full"`.
+    polarisation: String,
 }
 
 impl PyATerms<'_> {
     fn view(&self) -> PyResult<ATerms<'_>> {
         let responses = self.responses.as_slice()?;
+        let polarisation = match self.polarisation.as_str() {
+            "intensity" => Polarisation::Intensity,
+            "full" => Polarisation::Full,
+            unknown => {
+                return Err(PyValueError::new_err(format!(
+                    "polarisation must be 'intensity' or 'full', not '{unknown}'"
+                )));
+            }
+        };
         Ok(ATerms {
             responses: responses.as_chunks().0.as_chunks().0.into(),
             set_of_row: self.set_of_row.as_slice()?.into(),
@@ -104,7 +117,7 @@ impl PyATerms<'_> {
             // The axes are the set, the station, l, m, the feed and the polarisation.
             stations: self.responses.shape()[1],
             extent: self.extent,
-            ..ATerms::default()
+            polarisation,
         })
     }
 
@@ -302,7 +315,7 @@ fn weight_image(
     fn compute<T: Real + Element>(
         image: &Image,
         a_terms: &ATerms<'_>,
-        weight_of_row: &[[f64; 2]],
+        weight_of_row: &[f64],
         weights: &Bound<'_, PyArrayDyn<T>>,
     ) -> PyResult<()> {
         let result = (weights.py())
@@ -318,7 +331,7 @@ fn weight_image(
         pixel_size,
         centre,
     };
-    let (a_terms, weight_of_row) = (a_terms.view()?, weight_of_row.as_slice()?.as_chunks().0);
+    let (a_terms, weight_of_row) = (a_terms.view()?, weight_of_row.as_slice()?);
     match weights {
         Pixels::Single(weights) => compute(&image, &a_terms, weight_of_row, &weights),
         Pixels::Double(weights) => compute(&image, &a_terms, weight_of_row, &weights),

@@ -68,13 +68,13 @@ class ATerms:
     """Responses of the stations that depend on direction.
 
     A row between the stations p and q measures the sum over all pixels of
-    ``A_p B A_qᴴ exp(−i phase)``, where B is the intensity times the identity matrix.
+    ``A_p B A_qᴴ exp(−i phase)``, where B is ``[[I + Q, U + iV], [U − iV, I − Q]]``.
 
     Parameters
     ----------
     responses
         Responses in the directions of `raster`, with the axes set, station, l, m, feed, and
-        polarisation of the sky. A set can be a time interval, a frequency or a pointing.
+        polarisation X or Y of the sky. A set can be a time interval, a frequency or a pointing.
     set_of_row
         Index of the set that each row uses.
     stations_of_row
@@ -84,6 +84,7 @@ class ATerms:
     polarisation
         Which correlations the visibilities have, and which images. ``"intensity"`` stands for the
         diagonal correlations, XX and YY or RR and LL, and the image of Stokes I, their average.
+        ``"full"`` stands for XX, XY, YX and YY, and the images of Stokes I, Q, U and V.
 
     """
 
@@ -91,7 +92,7 @@ class ATerms:
     set_of_row: ArrayLike
     stations_of_row: ArrayLike
     extent: float
-    polarisation: Literal["intensity"] = "intensity"
+    polarisation: Literal["intensity", "full"] = "intensity"
 
 
 @dataclass(frozen=True, eq=False)
@@ -101,15 +102,19 @@ class Plan[R: np.floating, C: np.complexfloating]:
     A plan can be used any number of times, in both directions, and from several threads at once.
     """
 
-    image_shape: tuple[int, int]
-    """Shape of the images, with l along the first axis."""
+    image_shape: tuple[int, ...]
+    """Shape of the images, with l along the first axis.
+
+    If the polarisation of the A-terms is ``"full"``, there is another axis before it for Stokes I,
+    Q, U and V.
+    """
 
     visibility_shape: tuple[int, ...]
     """Shape of the visibilities.
 
     It is ``(rows, channels)``. If rows differ in their channels, the visibilities of all rows
-    follow one another along a single axis. With A-terms, there is another axis of length 2 for the
-    correlations. Weights and masks have the same shape.
+    follow one another along a single axis. With A-terms, there is another axis of length 2 or 4
+    for the correlations. Weights and masks have the same shape.
     """
 
     _precision: _Precision[R, C] = field(repr=False)
@@ -178,12 +183,17 @@ def weight_image(
     *,
     dtype: type[np.float32 | np.float64] = np.float32,
 ) -> NDArray[Any]:
-    """Compute the sum of weights of each pixel for an image with A-terms.
+    """Compute the sum of weights of each pixel for images with A-terms.
 
-    This is the sum of ``weight |A_p A_qᴴ|²`` over all rows, averaged over the correlations as the
-    image is. Dividing the result of `grid` by it gives the intensity, as dividing by the sum of
-    weights does without A-terms. Dividing by its square root instead gives an image with uniform
-    noise. Other packages call this the average beam.
+    For the polarisation ``"intensity"``, this is the sum of ``weight |A_p A_qᴴ|²`` over all rows,
+    averaged over the correlations as the image is. Dividing the result of `grid` by it gives the
+    intensity, as dividing by the sum of weights does without A-terms. Dividing by its square root
+    instead gives an image with uniform noise. Other packages call this the average beam.
+
+    For ``"full"``, each pixel has a symmetric 4 × 4 matrix, whose rows and columns stand for Stokes
+    I, Q, U and V. The images that `grid` computes are its product with the Stokes parameters on
+    the sky, and solving for these corrects the leakage between them. The result has another axis
+    at the start, for the ten elements II, IQ, IU, IV, QQ, QU, QV, UU, UV and VV.
 
     The results for several sets of rows can be added. This does not need a GPU.
 
@@ -194,8 +204,8 @@ def weight_image(
     a_terms
         Responses of the stations.
     weight_of_row
-        Sums of the weights of both correlations in each row, with the shape ``(rows, 2)``, without
-        the visibilities that are not used.
+        Sums of the weights of each correlation in each row, with the shape ``(rows, 2)`` or
+        ``(rows, 4)``, without the visibilities that are not used.
     dtype
         Precision of the result.
 
@@ -205,8 +215,9 @@ def weight_image(
         If the image or the A-terms are not valid, or do not match each other or the weights.
 
     """
-    weights = _convert("weight_of_row", weight_of_row, np.float64, (None, 2))
-    result = np.empty(image.size, _precision_of(dtype).real)
+    weights = _convert("weight_of_row", weight_of_row, np.float64, (None, _correlations(a_terms)))
+    shape = (10, *image.size) if a_terms.polarisation == "full" else image.size
+    result = np.empty(shape, _precision_of(dtype).real)
     converted = _convert_a_terms(a_terms, image, len(weights))
     _core.weight_image(image.size, image.pixel_size, image.centre, converted, weights, result)
     return result
@@ -364,8 +375,11 @@ def plan(
         frequencies = np.concatenate([np.empty(0), *bands])
         band_of_row, band_sizes = rows.astype(np.uintp), [len(band) for band in bands]
         shape = (int(np.array(band_sizes, np.intp)[rows].sum()),)
+    image_shape: tuple[int, ...] = image.size
     if a_terms is not None:
-        shape = (*shape, 2)
+        shape = (*shape, _correlations(a_terms))
+        if a_terms.polarisation == "full":
+            image_shape = (4, *image_shape)
     compiled = _core.plan(
         double=precision is _DOUBLE,
         uvw=uvw,
@@ -386,7 +400,7 @@ def plan(
         threads=threads,
         gpu=gpu,
     )
-    return Plan(image.size, shape, precision, compiled)
+    return Plan(image_shape, shape, precision, compiled)
 
 
 def grid[R: np.floating, C: np.complexfloating](
@@ -507,11 +521,13 @@ def _convert[T: np.generic](
     return converted.astype(dtype, order="C", casting="same_kind", copy=False)
 
 
+def _correlations(a_terms: ATerms) -> int:
+    """Return the number of visibilities for each row and channel."""
+    return 4 if a_terms.polarisation == "full" else 2
+
+
 def _convert_a_terms(a_terms: ATerms, image: Image, rows: int | None = None) -> ATerms:
     """Return A-terms with the arrays that the compiled part expects."""
-    if a_terms.polarisation != "intensity":
-        message = f"polarisation must be 'intensity', not {a_terms.polarisation!r}"
-        raise ValueError(message)
     size = raster(image, a_terms.extent).size
     responses = _convert("responses", a_terms.responses, np.complex64, (None, None, *size, 2, 2))
     set_of_row = _convert("set_of_row", a_terms.set_of_row, np.intp, (rows,))

@@ -73,12 +73,23 @@ $p$ and $q$ then measures
 
 $$V = \sum_{lm} A_p B A_q^H e^{-i\varphi},$$
 
-where $A$ is the 2 × 2 response of a station and $B$ the intensity times the identity matrix.
+where $A$ is the 2 × 2 response of a station and
 
-- Each visibility consists of two correlations, XX and YY or RR and LL. They are next to each other.
-- The image is Stokes I, the average of both. This makes gridding half the adjoint of degridding.
+$$B = \begin{pmatrix} I + Q & U + iV \\ U - iV & I - Q \end{pmatrix}.$$
+
+Choose between two kinds of polarisation:
+
+| | Correlations | Images |
+|---|---|---|
+| Intensity | XX and YY, or RR and LL | Stokes I, for a sky without polarisation |
+| Full | XX, XY, YX and YY | Stokes I, Q, U and V |
+
+- The correlations of a visibility are next to each other. Images follow one another.
+- Images are averages of correlations, for example $I = (XX + YY) / 2$. This makes gridding half the adjoint
+  of degridding.
 - Weights and masks have an entry for each correlation, as the visibilities do.
 - The two stations of a row can be in either order.
+- For circular feeds and full polarisation, the responses have to include the conversion from X and Y.
 
 `raster` gives the directions in which the responses are needed. They form an image of 32 × 32 pixels or a
 few more, about 1.25 times as wide as yours. Its argument `extent` is the largest distance in wavelengths by which
@@ -87,12 +98,16 @@ the responses of two stations spread a visibility. For dishes, it is their diame
 Making a plan measures how much some of the responses spread, and fails if the result would miss the
 accuracy. A larger extent then helps. In single precision, the limit is about 5 × 10⁻⁵.
 
-For now, A-terms need a GPU, and only total intensity is available.
+For now, A-terms need a GPU.
 
 Without A-terms, dividing an image by the sum of weights gives the intensity. With them, each pixel has its own
 sum of weights, which `weight_image` computes. Other packages call this the average beam. Dividing by its
 square root instead gives an image with uniform noise, for example for deconvolution. Divide the model from
 such an image by the square root again before degridding.
+
+With full polarisation, each pixel has a symmetric 4 × 4 matrix instead of a sum of weights. `weight_image` returns
+its ten elements II, IQ, IU, IV, QQ, QU, QV, UU, UV and VV. The four images are the product of this matrix and
+the Stokes parameters on the sky. Solving for these also corrects the leakage of the beams.
 
 Images for a point spread function need a plan without A-terms, whose weights are the averages of both correlations.
 
