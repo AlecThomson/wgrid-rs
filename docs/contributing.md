@@ -35,6 +35,14 @@ So do those of the Python package, in `crates/wgridrs-python`. This also builds 
 uv run pytest
 ```
 
+To see which lines the Rust tests run, install
+[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov). CI also does this with Vulkan and with the tests
+of the other languages, and sends the results to [Codecov](https://codecov.io/gh/AlecThomson/wgrid-rs):
+
+```bash
+cargo llvm-cov --workspace --open
+```
+
 ## Build the documentation
 
 In `docs`:
