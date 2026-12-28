@@ -95,8 +95,8 @@ typedef struct {
    * wgridrs_raster, the feed, and the polarisation X or Y of the sky. The last one varies fastest.
    * A set can be a time interval, a frequency or a pointing.
    *
-   * Those that are missing, for example of stations without data, can be NaN if a mask or weights of
-   * zero exclude all correlations that would use them. */
+   * Those that are missing, for example of stations without data, can be NaN if a mask or weights
+   * of zero exclude all correlations that would use them. */
   const wgridrs_complex_f32 *responses;
 
   /* Number of matrices: sets times stations times pixels of the raster. */
