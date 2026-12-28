@@ -215,7 +215,7 @@ def test_prediction(folder: Path, model: fits.PrimaryHDU, gridder: list[str]) ->
 
 
 @pytest.mark.parametrize("stokes", ["i", "iquv"])
-@pytest.mark.parametrize("gridder", [GPU, IDG], ids=["gpu", "idg"])
+@pytest.mark.parametrize("gridder", [CPU, GPU, IDG], ids=["cpu", "gpu", "idg"])
 def test_prediction_with_a_terms(
     folder: Path,
     model: fits.PrimaryHDU,
@@ -228,7 +228,9 @@ def test_prediction_with_a_terms(
 
 
 @pytest.mark.parametrize("stokes", ["i", "iquv"])
-@pytest.mark.parametrize(("gridder", "accuracy"), [(GPU, 1e-4), (IDG, 1e-2)], ids=["gpu", "idg"])
+@pytest.mark.parametrize(
+    ("gridder", "accuracy"), [(CPU, 1e-4), (GPU, 1e-4), (IDG, 1e-2)], ids=["cpu", "gpu", "idg"]
+)
 def test_image_with_a_terms(
     folder: Path, a_terms: list[str], gridder: list[str], accuracy: float, stokes: str
 ) -> None:
