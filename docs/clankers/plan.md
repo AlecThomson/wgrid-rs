@@ -107,6 +107,8 @@ With A-terms, each visibility has two correlations. Errors against direct sums a
 - The grid is 1.25 times as large as the image, whatever the accuracy, so that `raster` needs only the image and the
   extent. The taper at the edge of the image is then so low that dividing by it amplifies rounding errors. `Taper`
   limits this to a share of the accuracy, which leaves about 5 × 10⁻⁵ in single precision.
+- In single precision, `Stack` also adds up what rounding takes from each sum in the grid. Without this, the error
+  grows with the number of subgrids that cover a cell, and reached 6 × 10⁻⁴ for 10⁴ of them.
 - Bounds for the margins that hold for any response are too large to be fast. `Probe` instead computes the error
   for the responses of 16 rows. For a pair of 12 m dishes at 1.4 GHz and a field of 5.7°, this gives a margin of 12
   of the 32 cells and four w-planes between the layers.

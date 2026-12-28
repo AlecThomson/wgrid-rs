@@ -39,7 +39,10 @@ impl<'p> Canvas<'p> {
     ) -> Self {
         let sky = sky(device, layout, attenuation);
         let shape = shape(layout, occupied);
-        let stack = Stack::new::<T::Number>(device, &shape, Direction::ToImage, images, None);
+        let mut stack = Stack::new::<T::Number>(device, &shape, Direction::ToImage, images, None);
+        if matches!(attenuation, Attenuation::Taper(_)) {
+            stack.keep_remainders::<T::Number>();
+        }
         Self::new::<T>(layout, attenuation, sky, stack)
     }
 

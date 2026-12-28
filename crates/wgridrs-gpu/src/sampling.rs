@@ -211,7 +211,8 @@ pub(crate) trait Accumulate: Send + Sync + 'static {
     /// How the device stores a number.
     type Cell: Scalar;
 
-    fn add<F: Float>(cell: &Atomic<Self::Cell>, value: F);
+    /// Returns the number before the addition.
+    fn add<F: Float>(cell: &Atomic<Self::Cell>, value: F) -> F;
 }
 
 /// Adds with one instruction.
@@ -221,8 +222,8 @@ pub(crate) struct Native<T>(PhantomData<T>);
 impl<T: Float> Accumulate for Native<T> {
     type Cell = T;
 
-    fn add<F: Float>(cell: &Atomic<T>, value: F) {
-        cell.fetch_add(T::cast_from(value));
+    fn add<F: Float>(cell: &Atomic<T>, value: F) -> F {
+        F::cast_from(cell.fetch_add(T::cast_from(value)))
     }
 }
 
@@ -233,7 +234,7 @@ pub(crate) struct Exchange<I>(PhantomData<I>);
 impl<I: Int> Accumulate for Exchange<I> {
     type Cell = I;
 
-    fn add<F: Float>(cell: &Atomic<I>, value: F) {
+    fn add<F: Float>(cell: &Atomic<I>, value: F) -> F {
         let mut expected = cell.load();
         loop {
             let sum = F::reinterpret(expected) + value;
@@ -243,6 +244,7 @@ impl<I: Int> Accumulate for Exchange<I> {
             }
             expected = found;
         }
+        F::reinterpret(expected)
     }
 }
 

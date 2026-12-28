@@ -224,9 +224,14 @@ impl Subgridder {
     ) {
         let pixels = stack.grids.len() * buffers.subgrids * self.area();
         let [rows, columns] = stack.shape.cells;
+        let remainders = stack.remainders(image).map_or_else(
+            // The kernel does not use it.
+            || (self.device.client.empty(size_of::<T>()), 1),
+            |remainders| (remainders.clone(), 2 * rows * columns),
+        );
         // SAFETY: As above. Rows and columns wrap around at the size of the grid.
         unsafe {
-            add::launch_unchecked::<T, A>(
+            add::launch_unchecked::<T, T::Turns, A>(
                 &self.device.client,
                 workgroups(buffers.subgrids),
                 CubeDim::new_1d(to_u32(UNITS)),
@@ -235,11 +240,14 @@ impl Subgridder {
                 BufferArg::from_raw_parts(images.clone(), pixels),
                 BufferArg::from_raw_parts(self.twiddles.clone(), self.size),
                 BufferArg::from_raw_parts(stack.grids[image].clone(), 2 * rows * columns),
+                BufferArg::from_raw_parts(remainders.0, remainders.1),
                 image * buffers.subgrids,
                 buffers.subgrids,
                 rows,
                 columns,
+                0,
                 self.size,
+                stack.remainders(image).is_some(),
             );
         }
     }
@@ -603,22 +611,43 @@ fn twiddle(cell: usize, pixel: usize, #[comptime] size: usize) -> usize {
     (cell * pixel + (cell + pixel) * comptime!(size / 2)) % size
 }
 
+/// What rounding takes from the sum of two numbers.
+///
+/// Compilers may reorder sums, which would always give zero. Metal does so by default, and some Vulkan drivers do
+/// too. An operation on the bits of each result prevents this. It changes nothing, because `zero` is zero, but
+/// this is only known at run time.
+#[cube]
+fn remainder<F: Float, I: Int>(a: F, b: F, zero: I) -> F {
+    let sum = keep::<F, I>(a + b, zero);
+    let rounded = keep::<F, I>(sum - a, zero);
+    let kept = keep::<F, I>(sum - rounded, zero);
+    keep::<F, I>(a - kept, zero) + keep::<F, I>(b - rounded, zero)
+}
+
+#[cube]
+fn keep<F: Float, I: Int>(value: F, zero: I) -> F {
+    F::reinterpret(I::reinterpret(value) ^ zero)
+}
+
 /// Transforms the images from an offset on and adds them to the grid. A workgroup does this for one subgrid.
 #[expect(
     clippy::too_many_arguments,
     reason = "a kernel gets its data as separate arguments"
 )]
 #[cube(launch_unchecked, address_type = "dynamic")]
-fn add<F: Float, A: Accumulate>(
+fn add<F: Float, I: Int, A: Accumulate>(
     origins: &[Vector<u32, Const<2>>],
     images: &[Pair<F>],
     twiddles: &[Pair<F>],
     grid: &[Atomic<A::Cell>],
+    remainders: &[Atomic<A::Cell>],
     offset: usize,
     subgrids: usize,
     rows: usize,
     columns: usize,
+    zero: u32,
     #[comptime] size: usize,
+    #[comptime] has_remainders: bool,
 ) {
     let subgrid = group();
     if subgrid >= subgrids {
@@ -644,6 +673,7 @@ fn add<F: Float, A: Accumulate>(
     }
     sync_cube();
     let origin = origins[subgrid];
+    let zero = I::cast_from(zero);
     for run in 0..runs {
         let index = run * UNITS + UNIT_POS as usize;
         let (column, cell) = (index / size, index % size);
@@ -659,8 +689,12 @@ fn add<F: Float, A: Accumulate>(
         let row = wrap(origin.extract(0usize) as usize + cell, rows);
         let column = wrap(origin.extract(1usize) as usize + column, columns);
         let target = 2 * (row * columns + column);
-        A::add::<F>(&grid[target], re);
-        A::add::<F>(&grid[target + 1], im);
+        let old_re = A::add::<F>(&grid[target], re);
+        let old_im = A::add::<F>(&grid[target + 1], im);
+        if comptime!(has_remainders) {
+            A::add::<F>(&remainders[target], remainder::<F, I>(old_re, re, zero));
+            A::add::<F>(&remainders[target + 1], remainder::<F, I>(old_im, im, zero));
+        }
     }
 }
 
