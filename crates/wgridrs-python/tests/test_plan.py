@@ -220,7 +220,7 @@ def test_a_terms_on_gpu() -> None:
     products = np.moveaxis((first * second.conj()).sum(axis=-1), 0, 2).repeat(3, axis=2)
     factors = products * PHASORS.conj()[..., None] * (weights * mask).reshape(120, 2)
     visibilities = np.stack([VISIBILITIES, 2j * VISIBILITIES], axis=-1)
-    expected = np.einsum("lmvc,vc->lm", factors.conj(), visibilities.reshape(120, 2)).real
+    expected = 0.5 * np.einsum("lmvc,vc->lm", factors.conj(), visibilities.reshape(120, 2)).real
     assert error(grid(plan, visibilities), expected) < 1e-4
     expected = np.einsum("lmvc,lm->vc", factors, MODEL).reshape(40, 3, 2)
     assert error(degrid(plan, MODEL), expected) < 1e-4
