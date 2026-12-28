@@ -77,6 +77,7 @@ impl<'p, T: Real> Engine<'p, T> {
             self.layout,
             Attenuation::Kernel(self.kernel),
             self.occupied_rows(),
+            1,
         );
         let mut active: VecDeque<Active<'p>> = VecDeque::new();
         let depth = self.layout.depth();
@@ -308,11 +309,11 @@ impl<'p, T: Real> Engine<'p, T> {
 const COPIES: usize = 2;
 
 /// Upper bound to the memory of the host, in bytes, apart from [`per_visibility`].
-pub(crate) const fn fixed_memory<T: Real>(pixels: [usize; 2]) -> usize {
+pub(crate) const fn fixed_memory<T: Real>(pixels: [usize; 2], images: usize) -> usize {
     /// What the libraries need to compile kernels.
     const LIBRARIES: usize = 32 << 20;
-    // An image and the two parts of the screen.
-    LIBRARIES + COPIES * 3 * pixels[0] * pixels[1] * size_of::<T>()
+    // The images and the two parts of the screen.
+    LIBRARIES + COPIES * (images + 2) * pixels[0] * pixels[1] * size_of::<T>()
 }
 
 /// Upper bound to the memory of the host for each visibility during the transforms, in bytes.

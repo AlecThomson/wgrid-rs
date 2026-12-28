@@ -4,9 +4,9 @@ use std::ops::{Range, RangeInclusive};
 use num_complex::Complex;
 use rayon::prelude::*;
 
-#[cfg(feature = "gpu")]
-use crate::a_terms::Jones;
 use crate::a_terms::{ATerms, Raster};
+#[cfg(feature = "gpu")]
+use crate::a_terms::{Jones, Polarisation};
 use crate::baselines::{Baselines, Coordinates};
 use crate::cost::{self, Workload};
 use crate::device::{Backend, Device};
@@ -44,7 +44,7 @@ pub struct Options<'a, T: Real> {
     /// With A-terms, the ratio is always about 1.25.
     pub oversampling: RangeInclusive<f64>,
     /// Responses of the stations that depend on direction. They need a GPU for now, and give each
-    /// visibility two correlations.
+    /// visibility two or four correlations.
     pub a_terms: Option<ATerms<'a>>,
     /// Factor for each visibility, applied before gridding and after degridding. Visibilities with
     /// zero weight are not used.
@@ -134,16 +134,27 @@ impl<T: Real> Plan<'_, T> {
         }
     }
 
-    /// Length of an array of all visibilities. With A-terms, there are two for each row and channel.
+    /// Length of an array of all visibilities. With A-terms, there are several for each row and channel.
     #[must_use]
     pub fn visibilities(&self) -> usize {
         correlations(self.a_terms.as_ref()) * self.baselines.visibilities()
+    }
+
+    /// Length of an array of all images. There are several with [`Polarisation::Full`](crate::Polarisation::Full).
+    #[must_use]
+    pub fn pixels(&self) -> usize {
+        images(self.a_terms.as_ref()) * self.geometry.pixels()
     }
 
     #[cfg(feature = "gpu")]
     fn responses(&self) -> &[Jones] {
         (self.a_terms.as_ref()).map_or(&[], |a_terms| &a_terms.responses)
     }
+}
+
+/// Number of images.
+fn images(a_terms: Option<&ATerms<'_>>) -> usize {
+    a_terms.map_or(1, |a_terms| a_terms.polarisation.images())
 }
 
 /// Number of visibilities for each row and channel.
@@ -345,6 +356,7 @@ impl Problem {
                         device,
                         cells,
                         self.geometry.size,
+                        1,
                         shared,
                         0,
                     )
@@ -411,6 +423,7 @@ impl Problem {
                     &device,
                     raster.cells,
                     self.geometry.size,
+                    a_terms.polarisation.images(),
                     wgridrs_gpu::Subgridder::shared_memory::<T::Number>(raster.size),
                     size_of_val::<[Jones]>(&a_terms.responses),
                 )?;
@@ -457,7 +470,7 @@ pub struct Run {
     pub row: usize,
     /// Channels within the band of the row.
     pub channels: Range<usize>,
-    /// Indices of the same visibilities in an array of all visibilities. With A-terms, there are two for
+    /// Indices of the same visibilities in an array of all visibilities. With A-terms, there are several for
     /// each channel.
     pub indices: Range<usize>,
 }
@@ -472,7 +485,7 @@ pub struct Run {
 ///
 /// Panics if the number of visibilities does not match the plan.
 pub fn grid<T: Real>(plan: &Plan<'_, T>, visibilities: &[Complex<T>]) -> Result<Vec<T>, Error> {
-    let mut image = vec![T::ZERO; plan.geometry.pixels()];
+    let mut image = vec![T::ZERO; plan.pixels()];
     grid_into(plan, visibilities, &mut image)?;
     Ok(image)
 }
@@ -523,7 +536,7 @@ pub fn grid_from<T: Real>(
     read: impl Fn(Run, &mut [Complex<T>]) + Sync,
     image: &mut [T],
 ) -> Result<(), Error> {
-    assert_eq!(image.len(), plan.geometry.pixels(), "number of pixels");
+    assert_eq!(image.len(), plan.pixels(), "number of pixels");
     image.fill(T::ZERO);
     if let Some(work) = &plan.work {
         let access = plan.access(work);
@@ -542,9 +555,10 @@ pub fn grid_from<T: Real>(
             #[cfg(feature = "gpu")]
             Method::Subgrids { device, subgrids } => wgridrs_gpu::with_stream(|| {
                 let engine = gpu::subgrids::Engine::new(device, access, subgrids, plan.responses());
-                match &plan.a_terms {
+                match plan.a_terms.as_ref().map(|a_terms| a_terms.polarisation) {
                     None => engine.grid::<1>(&read, image),
-                    Some(_) => engine.grid::<2>(&read, image),
+                    Some(Polarisation::Intensity) => engine.grid::<2>(&read, image),
+                    Some(Polarisation::Full) => engine.grid::<4>(&read, image),
                 }
             })?,
         }
@@ -586,7 +600,7 @@ pub fn degrid_into<T: Real, V: Real>(
     image: &[T],
     visibilities: &mut [Complex<V>],
 ) -> Result<(), Error> {
-    assert_eq!(image.len(), plan.geometry.pixels(), "number of pixels");
+    assert_eq!(image.len(), plan.pixels(), "number of pixels");
     assert_eq!(
         visibilities.len(),
         plan.visibilities(),
@@ -611,9 +625,10 @@ pub fn degrid_into<T: Real, V: Real>(
             #[cfg(feature = "gpu")]
             Method::Subgrids { device, subgrids } => wgridrs_gpu::with_stream(|| {
                 let engine = gpu::subgrids::Engine::new(device, access, subgrids, plan.responses());
-                match &plan.a_terms {
+                match plan.a_terms.as_ref().map(|a_terms| a_terms.polarisation) {
                     None => engine.degrid::<1, _>(image, visibilities),
-                    Some(_) => engine.degrid::<2, _>(image, visibilities),
+                    Some(Polarisation::Intensity) => engine.degrid::<2, _>(image, visibilities),
+                    Some(Polarisation::Full) => engine.degrid::<4, _>(image, visibilities),
                 }
             })?,
         }

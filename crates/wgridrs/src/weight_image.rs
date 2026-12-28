@@ -2,24 +2,31 @@
 
 use std::f64::consts::PI;
 
+use num_complex::Complex;
 use rayon::prelude::*;
 
-use crate::a_terms::{ATerms, Raster};
+use crate::a_terms::{ATerms, Jones, Polarisation, Raster};
 use crate::taper::Taper;
 use crate::{Error, Image, Real};
 
 /// Number of baselines that a thread adds up at a time.
 const JOB: usize = 1 << 6;
 
-/// Computes the sum of weights of each pixel for an image with A-terms.
+/// Computes the sum of weights of each pixel for images with A-terms.
 ///
-/// This is `∑ weight |A_p A_qᴴ|²` over all rows, averaged over the correlations as the image is.
-/// Dividing the result of [`grid`](crate::grid) by it gives the intensity, as dividing by the sum of weights
-/// does without A-terms. Dividing by its square root instead gives an image with uniform noise. Other
-/// packages call this the average beam.
+/// For [`Polarisation::Intensity`], this is `∑ weight |A_p A_qᴴ|²` over all rows, averaged over the
+/// correlations as the image is. Dividing the result of [`grid`](crate::grid) by it gives the intensity, as
+/// dividing by the sum of weights does without A-terms. Dividing by its square root instead gives an image
+/// with uniform noise. Other packages call this the average beam.
+///
+/// For [`Polarisation::Full`], each pixel has a symmetric 4 × 4 matrix, whose rows and columns stand for
+/// Stokes I, Q, U and V. The images that [`grid`](crate::grid) computes are its product with the Stokes
+/// parameters on the sky, and solving for these corrects the leakage between them. The result consists of ten
+/// images, one after the other: the elements II, IQ, IU, IV, QQ, QU, QV, UU, UV and VV.
 ///
 /// `weight_of_row` holds the sum of the weights of each correlation in each row, without the visibilities
-/// that are not used. The weight images of several sets of rows can be added.
+/// that are not used. The correlations of a row are next to each other. The weight images of several sets of
+/// rows can be added.
 ///
 /// This does not need a GPU. It runs on the current [`rayon`] pool.
 ///
@@ -29,11 +36,36 @@ const JOB: usize = 1 << 6;
 pub fn weight_image<T: Real>(
     image: &Image,
     a_terms: &ATerms<'_>,
-    weight_of_row: &[[f64; 2]],
+    weight_of_row: &[f64],
 ) -> Result<Vec<T>, Error> {
     let raster = Raster::new(image, a_terms.extent)?;
-    a_terms.check(weight_of_row.len(), &raster)?;
-    let coarse = coarse(a_terms, raster.area(), weight_of_row);
+    let rows = a_terms.set_of_row.len();
+    a_terms.check(rows, &raster)?;
+    let (expected, actual) = (
+        a_terms.polarisation.correlations() * rows,
+        weight_of_row.len(),
+    );
+    if actual != expected {
+        return Err(Error::SelectionLength { expected, actual });
+    }
+    Ok(match a_terms.polarisation {
+        Polarisation::Intensity => {
+            let coarse = coarse(a_terms, raster.area(), weight_of_row, intensity);
+            interpolate(image, &raster, &coarse)
+        }
+        Polarisation::Full => {
+            let coarse = coarse(a_terms, raster.area(), weight_of_row, stokes);
+            interpolate(image, &raster, &coarse)
+        }
+    })
+}
+
+/// Evaluates sums of weights, given in the directions of the raster, for all pixels of the image.
+fn interpolate<T: Real, const N: usize>(
+    image: &Image,
+    raster: &Raster,
+    coarse: &[[f64; N]],
+) -> Vec<T> {
     let [rows, columns] =
         std::array::from_fn(|i| interpolation(image.size[i], raster.cells[i], raster.size));
     // By raster columns, so that the innermost loop runs along the image.
@@ -41,64 +73,117 @@ pub fn weight_image<T: Real>(
         .flat_map(|i| columns.iter().skip(i).step_by(raster.size))
         .map(|&factor| T::from_f64_lossy(factor))
         .collect();
-    let mut result = vec![T::ZERO; image.pixels()];
-    (result.par_chunks_exact_mut(image.size[1]))
-        .zip(rows.par_chunks_exact(raster.size))
-        .for_each(|(pixels, factors)| {
-            for (i, column) in columns.chunks_exact(image.size[1]).enumerate() {
-                let values = coarse[i..].iter().step_by(raster.size);
-                let value = factors.iter().zip(values).map(|(a, b)| a * b).sum();
-                let value = T::from_f64_lossy(value);
-                for (pixel, &factor) in pixels.iter_mut().zip(column) {
-                    *pixel += value * factor;
+    let mut result = vec![T::ZERO; N * image.pixels()];
+    let images = result.par_chunks_exact_mut(image.pixels());
+    images.enumerate().for_each(|(element, result)| {
+        (result.par_chunks_exact_mut(image.size[1]))
+            .zip(rows.par_chunks_exact(raster.size))
+            .for_each(|(pixels, factors)| {
+                for (i, column) in columns.chunks_exact(image.size[1]).enumerate() {
+                    let values = coarse[i..].iter().step_by(raster.size);
+                    let value = (factors.iter().zip(values))
+                        .map(|(factor, value)| factor * value[element])
+                        .sum();
+                    let value = T::from_f64_lossy(value);
+                    for (pixel, &factor) in pixels.iter_mut().zip(column) {
+                        *pixel += value * factor;
+                    }
                 }
-            }
-            // The interpolation can overshoot next to zeros.
-            for pixel in pixels {
-                *pixel = T::from_f64_lossy(pixel.to_f64_exact().max(0.0));
-            }
-        });
-    Ok(result)
+                // The interpolation can overshoot next to zeros.
+                if N == 1 {
+                    for pixel in pixels {
+                        *pixel = T::from_f64_lossy(pixel.to_f64_exact().max(0.0));
+                    }
+                }
+            });
+    });
+    result
 }
 
 /// The sums of weights in the directions of the raster, which has `area` pixels.
-fn coarse(a_terms: &ATerms<'_>, area: usize, weight_of_row: &[[f64; 2]]) -> Vec<f64> {
-    let mut rows: Vec<([usize; 2], [f64; 2])> = (weight_of_row.par_iter().enumerate())
+///
+/// `evaluate` returns what a baseline contributes to a pixel, given the responses of its stations and the
+/// weights of its `C` correlations.
+fn coarse<const C: usize, const N: usize>(
+    a_terms: &ATerms<'_>,
+    area: usize,
+    weight_of_row: &[f64],
+    evaluate: impl Fn(&Jones, &Jones, [f64; C]) -> [f64; N] + Sync,
+) -> Vec<[f64; N]> {
+    let mut rows: Vec<([usize; 2], [f64; C])> = (weight_of_row.as_chunks().0.par_iter())
+        .enumerate()
         .filter(|(_, weights)| weights.iter().any(|&weight| weight != 0.0))
         .map(|(row, &weights)| {
-            // Reversing a baseline does not change its weights.
-            let mut responses = a_terms.of_row(row);
-            responses.sort_unstable();
-            (responses, weights)
+            let [p, q] = a_terms.of_row(row);
+            if p <= q {
+                ([p, q], weights)
+            } else {
+                // The adjoint belongs to the reversed baseline.
+                let mut weights = weights;
+                if C == 4 {
+                    weights.swap(1, 2);
+                }
+                ([q, p], weights)
+            }
         })
         .collect();
     rows.par_sort_by_key(|&(responses, _)| responses);
     let baselines: Vec<_> = rows.chunk_by(|a, b| a.0 == b.0).collect();
-    let parts: Vec<Vec<f64>> = (baselines.par_chunks(JOB))
+    let parts: Vec<Vec<[f64; N]>> = (baselines.par_chunks(JOB))
         .map(|baselines| {
-            let mut sums = vec![0.0; area];
+            let mut sums = vec![[0.0; N]; area];
             for rows in baselines {
-                let weights: [f64; 2] =
-                    std::array::from_fn(|feed| rows.iter().map(|(_, weights)| weights[feed]).sum());
+                let weights: [f64; C] =
+                    std::array::from_fn(|i| rows.iter().map(|(_, weights)| weights[i]).sum());
                 let [p, q] = (rows[0].0)
                     .map(|response| &a_terms.responses[response * area..(response + 1) * area]);
                 for ((sum, p), q) in sums.iter_mut().zip(p).zip(q) {
-                    for ((p, q), weight) in p.iter().zip(q).zip(weights) {
-                        let factor = p[0] * q[0].conj() + p[1] * q[1].conj();
-                        *sum += 0.5 * weight * f64::from(factor.norm_sqr());
-                    }
+                    add(sum, &evaluate(p, q, weights));
                 }
             }
             sums
         })
         .collect();
-    let mut total = vec![0.0; area];
+    let mut total = vec![[0.0; N]; area];
     for part in parts {
         for (total, value) in total.iter_mut().zip(part) {
-            *total += value;
+            add(total, &value);
         }
     }
     total
+}
+
+fn add<const N: usize>(sum: &mut [f64; N], values: &[f64; N]) {
+    for (sum, value) in sum.iter_mut().zip(values) {
+        *sum += value;
+    }
+}
+
+/// What a baseline contributes to the weight of Stokes I, given the weights of XX and YY.
+fn intensity(p: &Jones, q: &Jones, weights: [f64; 2]) -> [f64; 1] {
+    let power = |feed: usize| {
+        let factor = p[feed][0] * q[feed][0].conj() + p[feed][1] * q[feed][1].conj();
+        weights[feed] * f64::from(factor.norm_sqr())
+    };
+    [f64::midpoint(power(0), power(1))]
+}
+
+/// What a baseline contributes to the weights of pairs of Stokes parameters, given the weights of XX, XY, YX
+/// and YY.
+fn stokes(p: &Jones, q: &Jones, weights: [f64; 4]) -> [f64; 10] {
+    let mut result = [0.0; 10];
+    for (i, weight) in weights.into_iter().enumerate() {
+        let (p, q) = (p[i / 2], q[i % 2]);
+        let [[xx, xy], [yx, yy]] = p.map(|p| q.map(|q| p * q.conj()));
+        // What this correlation measures of I, Q, U and V.
+        let measured = [xx + yy, xx - yy, xy + yx, (xy - yx) * Complex::I];
+        let pairs = (0..4).flat_map(|a| (a..4).map(move |b| [a, b]));
+        for (sum, [a, b]) in result.iter_mut().zip(pairs) {
+            let product = (measured[a] * measured[b].conj()).re;
+            *sum += 0.5 * weight * f64::from(product);
+        }
+    }
+    result
 }
 
 /// Factors with which the `size` pixels of the raster contribute to each pixel along an axis, one image pixel
@@ -199,7 +284,8 @@ mod tests {
             weights.into_iter().enumerate().map(row).sum::<f64>()
         });
         let peak = expected.iter().copied().fold(0.0, f64::max);
-        let actual = weight_image::<f64>(&IMAGE, &a_terms, &weights).expect("valid A-terms");
+        let actual =
+            weight_image::<f64>(&IMAGE, &a_terms, weights.as_flattened()).expect("valid A-terms");
         for (actual, expected) in actual.iter().zip(&expected) {
             assert!(
                 (actual - expected).abs() < 1e-3 * peak,
@@ -208,8 +294,11 @@ mod tests {
         }
 
         assert_eq!(
-            weight_image::<f32>(&IMAGE, &a_terms, &weights[..4]),
-            Err(Error::ATermRows { rows: 4, actual: 5 })
+            weight_image::<f32>(&IMAGE, &a_terms, &weights.as_flattened()[1..]),
+            Err(Error::SelectionLength {
+                expected: 10,
+                actual: 9
+            })
         );
     }
 }

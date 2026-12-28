@@ -65,7 +65,7 @@ impl Backend {
             Self::Gpu(device) => {
                 let shared = wgridrs_gpu::Convolution::shared_memory::<T::Number>(support);
                 Ok(wgridrs_gpu::Stack::check::<T::Number>(
-                    device, cells, pixels, shared, 0,
+                    device, cells, pixels, 1, shared, 0,
                 )?)
             }
         }

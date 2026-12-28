@@ -56,7 +56,7 @@ pub fn memory<T: Real>(image: &Image, options: &Options<'_, T>) -> Result<Memory
             ),
             #[cfg(feature = "gpu")]
             Device::Gpu(_) => (
-                gpu::fixed_memory::<T>(image.size),
+                gpu::fixed_memory::<T>(image.size, 1),
                 gpu::per_visibility::<T>(),
             ),
             #[cfg(not(feature = "gpu"))]
@@ -95,7 +95,7 @@ fn with_a_terms<T: Real>(
         Device::Cpu => Err(Error::ATermDevice),
         #[cfg(feature = "gpu")]
         Device::Gpu(_) => Ok(Memory {
-            fixed: gpu::fixed_memory::<T>(image.size)
+            fixed: gpu::fixed_memory::<T>(image.size, a_terms.polarisation.images())
                 + gpu::subgrids::fixed_memory(&a_terms.responses),
             per_visibility: (Subgrids::PER_VISIBILITY
                 + gpu::subgrids::per_visibility::<T>(correlations))

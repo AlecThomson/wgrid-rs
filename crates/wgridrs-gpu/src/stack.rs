@@ -80,21 +80,21 @@ impl Batch {
     }
 }
 
-/// A grid and an image on the device.
+/// Images on the device, each with its grid.
 #[derive(Debug)]
 pub struct Stack {
     pub(crate) device: Device,
     pub(crate) shape: Shape,
     fft: Fft,
-    pub(crate) grid: Handle,
+    pub(crate) grids: Vec<Handle>,
     scratch: Handle,
-    image: Handle,
+    images: Vec<Handle>,
     /// Phase of the first plane in turns, and the step from one plane to the next.
     screen: Option<[Handle; 2]>,
 }
 
 impl Stack {
-    /// Checks that a device can hold a stack. `shared` is the memory in bytes that the workgroups
+    /// Checks that a device can hold a stack with a number of images. `shared` is the memory in bytes that the workgroups
     /// need to put visibilities on the grid, and `other` what is on the device besides the stack.
     ///
     /// # Errors
@@ -104,6 +104,7 @@ impl Stack {
         device: &Device,
         cells: [usize; 2],
         pixels: [usize; 2],
+        images: usize,
         shared: usize,
         other: usize,
     ) -> Result<(), Error> {
@@ -111,51 +112,56 @@ impl Stack {
         let image = pixels[0] * pixels[1] * size_of::<T>();
         device.check::<T>(
             grid,
-            // The w-screen takes up as much as two images.
-            2 * grid + 3 * image + other,
+            // The transforms need another grid, and the w-screen takes up as much as two images.
+            (images + 1) * grid + (images + 2) * image + other,
             shared,
         )
     }
 
-    /// Allocates a stack. The image is zero if absent.
+    /// Allocates a stack for a number of images. They are zero if their pixels are absent.
     ///
     /// # Panics
     ///
-    /// Panics if the image does not match the shape, or if a dimension of the grid does not come from
+    /// Panics if the pixels do not match the number or the shape, or if a dimension of the grid does not come from
     /// [`crate::size_at_least`].
     #[must_use]
     pub fn new<T: Real>(
         device: &Device,
         shape: &Shape,
         direction: Direction,
-        image: Option<Vec<T>>,
+        images: usize,
+        pixels: Option<Vec<Vec<T>>>,
     ) -> Self {
-        let pixels = shape.pixels();
+        let size = shape.pixels();
         let cells = shape.cells[0] * shape.cells[1];
-        let grid = device.allocate(cells * 2 * size_of::<T>());
-        let scratch = device.allocate(cells * 2 * size_of::<T>());
-        let image = image.map_or_else(
-            || {
-                let buffer = device.client.empty(pixels * size_of::<T>());
-                clear::<T>(device, &buffer, 0, pixels);
-                buffer
-            },
-            |image| {
-                assert_eq!(image.len(), pixels, "size of the image");
-                device.upload(image)
-            },
+        let grid = || device.allocate(cells * 2 * size_of::<T>());
+        let scratch = grid();
+        let grids: Vec<Handle> = std::iter::repeat_with(grid).take(images).collect();
+        let empty = || {
+            let buffer = device.client.empty(size * size_of::<T>());
+            clear::<T>(device, &buffer, 0, size);
+            buffer
+        };
+        let upload = |image: Vec<T>| {
+            assert_eq!(image.len(), size, "size of the image");
+            device.upload(image)
+        };
+        let images: Vec<Handle> = pixels.map_or_else(
+            || std::iter::repeat_with(empty).take(images).collect(),
+            |pixels| pixels.into_iter().map(upload).collect(),
         );
+        assert_eq!(images.len(), grids.len(), "number of images");
         let stack = Self {
             device: device.clone(),
             shape: *shape,
             fft: Fft::new::<T>(device, shape, direction),
-            grid,
+            grids,
             scratch,
-            image,
+            images,
             screen: None,
         };
         if direction == Direction::ToImage {
-            stack.clear_grid::<T>();
+            stack.clear_grids::<T>();
         }
         stack
     }
@@ -180,9 +186,11 @@ impl Stack {
         self.screen = Some(sky.screen::<T>(&self.device, phase));
     }
 
-    /// Corrects the image on the device.
+    /// Corrects the images on the device.
     pub fn correct<T: Real>(&self, sky: &SkyBuffers) {
-        sky.correct::<T>(&self.device, &self.image);
+        for image in &self.images {
+            sky.correct::<T>(&self.device, image);
+        }
     }
 
     /// Copies visibilities to the device.
@@ -220,46 +228,44 @@ impl Stack {
         }
     }
 
-    /// Transforms between the grid and the image, in the direction of the stack.
+    /// Transforms between the grids and the images, in the direction of the stack.
     ///
     /// `plane` counts from the one that the screen starts on. To the image, this adds the transform
-    /// and clears the grid. To the grid, it overwrites the occupied rows.
+    /// and clears the grids. To the grid, it overwrites the occupied rows.
     ///
     /// # Panics
     ///
     /// Panics if the w-screen is missing.
     pub fn transform<T: Real>(&self, plane: usize) {
-        self.fft.run::<T>(
-            &self.device,
-            [&self.grid, &self.scratch],
-            &self.image,
-            self.screen.as_ref(),
-            plane,
-        );
+        for (grid, image) in self.grids.iter().zip(&self.images) {
+            self.fft.run::<T>(
+                &self.device,
+                [grid, &self.scratch],
+                image,
+                self.screen.as_ref(),
+                plane,
+            );
+        }
         if self.fft.direction() == Direction::ToImage {
-            self.clear_grid::<T>();
+            self.clear_grids::<T>();
         }
     }
 
-    /// Starts to copy the image to the host.
-    #[must_use]
-    pub fn image<T: Real>(&self) -> Download<'_, T> {
-        self.device.download(self.image.clone())
+    /// Starts to copy the images to the host, one after the other.
+    pub fn images<T: Real>(&self) -> impl Iterator<Item = Download<'_, T>> {
+        (self.images.iter()).map(|image| self.device.download(image.clone()))
     }
 
-    /// Sets the occupied rows of the grid to zero.
-    fn clear_grid<T: Real>(&self) {
+    /// Sets the occupied rows of the grids to zero.
+    fn clear_grids<T: Real>(&self) {
         let [rows, columns] = self.shape.cells;
         let Window { first, count } = self.shape.occupied;
         let before_end = count.min(rows - first);
         for (first, count) in [(first, before_end), (0, count - before_end)] {
             if count > 0 {
-                clear::<T>(
-                    &self.device,
-                    &self.grid,
-                    2 * first * columns,
-                    2 * count * columns,
-                );
+                for grid in &self.grids {
+                    clear::<T>(&self.device, grid, 2 * first * columns, 2 * count * columns);
+                }
             }
         }
     }
@@ -418,19 +424,21 @@ mod tests {
             let grid: Vec<Complex<T>> = (expected.iter())
                 .map(|z| Complex::new(T::narrow(z.re), T::narrow(z.im)))
                 .collect();
-            let mut stack = Stack::new::<T>(&device, &shape, Direction::ToImage, None);
+            let mut stack = Stack::new::<T>(&device, &shape, Direction::ToImage, 1, None);
             if let Some(screen) = screen.clone() {
                 stack.set_screen::<T>(screen);
             }
-            stack.grid = device.upload(grid);
+            stack.grids[0] = device.upload(grid);
             stack.transform::<T>(plane);
             let cleared = device
-                .download::<T>(stack.grid.clone())
+                .download::<T>(stack.grids[0].clone())
                 .read(<[T]>::to_vec)
                 .expect("a working GPU");
             transform(&mut expected, shape.cells, Direction::ToImage);
             let actual = stack
-                .image::<T>()
+                .images::<T>()
+                .next()
+                .expect("an image")
                 .read(<[T]>::to_vec)
                 .expect("a working GPU");
             let scale = (expected.len() as f64).sqrt();
@@ -446,13 +454,18 @@ mod tests {
             }
 
             let image: Vec<T> = numbers(pixels, 0.2).into_iter().map(T::narrow).collect();
-            let mut stack =
-                Stack::new::<T>(&device, &shape, Direction::ToGrid, Some(image.clone()));
+            let mut stack = Stack::new::<T>(
+                &device,
+                &shape,
+                Direction::ToGrid,
+                1,
+                Some(vec![image.clone()]),
+            );
             if let Some(screen) = screen {
                 stack.set_screen::<T>(screen);
             }
             stack.transform::<T>(plane);
-            let actual = (device.download::<Complex<T>>(stack.grid))
+            let actual = (device.download::<Complex<T>>(stack.grids[0].clone()))
                 .read(<[Complex<T>]>::to_vec)
                 .expect("a working GPU");
             let mut expected = vec![Complex::ZERO; shape.cells[0] * shape.cells[1]];
@@ -488,10 +501,10 @@ mod tests {
         let (cells, pixels) = ([64; 2], [1 << 20; 2]);
         let bytes = 4 * (2 * 2 * 64 * 64 + 3 * (1 << 40));
         assert_eq!(
-            Stack::check::<f32>(&device, cells, pixels, 0, 0),
+            Stack::check::<f32>(&device, cells, pixels, 1, 0, 0),
             Err(Error::Memory(bytes))
         );
-        assert_eq!(Stack::check::<f32>(&device, cells, cells, 0, 0), Ok(()));
+        assert_eq!(Stack::check::<f32>(&device, cells, cells, 1, 0, 0), Ok(()));
     }
 
     /// Grids one visibility onto four planes. Its value takes up `size` bytes, of which only the
@@ -503,7 +516,7 @@ mod tests {
         };
         let polynomials = vec![vec![1.0; 8]; 4];
         let convolution = Convolution::new(device, &polynomials, false);
-        let stack = Stack::new::<f32>(device, &shape, Direction::ToImage, None);
+        let stack = Stack::new::<f32>(device, &shape, Direction::ToImage, 1, None);
         let mut batch = stack.upload(Samples {
             positions: device.staging::<[f32; 4]>(1),
             values: None,
@@ -518,7 +531,11 @@ mod tests {
             convolution.grid::<f32>(&stack, &batch, 0);
             stack.transform::<f32>(plane);
         }
-        stack.image::<f32>().read(<[f32]>::to_vec)
+        stack
+            .images::<f32>()
+            .next()
+            .expect("an image")
+            .read(<[f32]>::to_vec)
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! The grid and the image of one transform on a GPU.
+//! The grids and images of one transform on a GPU.
 
 use rayon::prelude::*;
 use wgridrs_gpu::{Device, Direction, Real as _, Screen, Shape, Sky, SkyBuffers, Stack, Window};
@@ -17,7 +17,7 @@ const COPY: usize = 1 << 16;
 
 /// Transforms w-planes in ascending order.
 ///
-/// The GPU calculates the w-screen and corrects the image, unless it lacks double precision.
+/// The GPU calculates the w-screen and corrects the images, unless it lacks double precision.
 #[derive(Debug)]
 pub(super) struct Canvas<'p> {
     layout: &'p Layout,
@@ -29,35 +29,41 @@ pub(super) struct Canvas<'p> {
 }
 
 impl<'p> Canvas<'p> {
-    /// Prepares an empty image. `occupied` are the grid rows that hold visibilities.
+    /// Prepares a number of empty images. `occupied` are the grid rows that hold visibilities.
     pub(super) fn to_image<T: Real>(
         device: &Device,
         layout: &'p Layout,
         attenuation: Attenuation<'p>,
         occupied: Window,
+        images: usize,
     ) -> Self {
         let sky = sky(device, layout, attenuation);
         let shape = shape(layout, occupied);
-        let stack = Stack::new::<T::Number>(device, &shape, Direction::ToImage, None);
+        let stack = Stack::new::<T::Number>(device, &shape, Direction::ToImage, images, None);
         Self::new::<T>(layout, attenuation, sky, stack)
     }
 
-    /// Prepares the way from an image to visibilities.
+    /// Prepares the way to visibilities from images that follow one another.
     pub(super) fn to_grid<T: Real>(
         device: &Device,
         layout: &'p Layout,
         attenuation: Attenuation<'p>,
         occupied: Window,
-        image: &[T],
+        images: &[T],
     ) -> Self {
         let sky = sky(device, layout, attenuation);
-        let mut image: Vec<T> = image.par_iter().copied().collect();
-        if sky.is_none() {
-            correct(&layout.swapped(), attenuation, &mut image);
-        }
+        let images: Vec<Vec<T::Number>> = (images.chunks_exact(pixels(layout)))
+            .map(|image| {
+                let mut image: Vec<T> = image.par_iter().copied().collect();
+                if sky.is_none() {
+                    correct(&layout.swapped(), attenuation, &mut image);
+                }
+                bytemuck::cast_vec(image)
+            })
+            .collect();
         let shape = shape(layout, occupied);
-        let image = Some(bytemuck::cast_vec(image));
-        let stack = Stack::new::<T::Number>(device, &shape, Direction::ToGrid, image);
+        let count = images.len();
+        let stack = Stack::new::<T::Number>(device, &shape, Direction::ToGrid, count, Some(images));
         if let Some(sky) = &sky {
             stack.correct::<T::Number>(sky);
         }
@@ -93,18 +99,21 @@ impl<'p> Canvas<'p> {
         self.stack.transform::<T::Number>(plane - self.start);
     }
 
-    /// Corrects the image and copies it to the host.
-    pub(super) fn finish<T: Real>(self, image: &mut [T]) -> Result<(), Error> {
+    /// Corrects the images and copies them to the host, one after the other.
+    pub(super) fn finish<T: Real>(self, images: &mut [T]) -> Result<(), Error> {
         if let Some(sky) = &self.sky {
             self.stack.correct::<T::Number>(sky);
         }
-        self.stack.image::<T::Number>().read(|pixels| {
-            (image.par_chunks_mut(COPY))
-                .zip(bytemuck::cast_slice(pixels).par_chunks(COPY))
-                .for_each(|(image, pixels)| image.copy_from_slice(pixels));
-        })?;
-        if self.sky.is_none() {
-            correct(&self.layout.swapped(), self.attenuation, image);
+        let images = images.chunks_exact_mut(pixels(self.layout));
+        for (image, download) in images.zip(self.stack.images::<T::Number>()) {
+            download.read(|pixels| {
+                (image.par_chunks_mut(COPY))
+                    .zip(bytemuck::cast_slice(pixels).par_chunks(COPY))
+                    .for_each(|(image, pixels)| image.copy_from_slice(pixels));
+            })?;
+            if self.sky.is_none() {
+                correct(&self.layout.swapped(), self.attenuation, image);
+            }
         }
         Ok(())
     }
@@ -131,6 +140,11 @@ impl<'p> Canvas<'p> {
             });
         }
     }
+}
+
+/// Number of pixels of an image.
+const fn pixels(layout: &Layout) -> usize {
+    layout.rows.pixels * layout.columns.pixels
 }
 
 fn shape(layout: &Layout, occupied: Window) -> Shape {

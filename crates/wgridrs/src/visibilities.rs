@@ -35,8 +35,8 @@ impl<T: Real> Selection<'_, T> {
 /// Converts visibilities to and from the gridded half of the uvw-space, with the image centre as
 /// their phase centre and their weights applied.
 ///
-/// The number of correlations `C` is one, or two for the diagonal of the coherency matrix. The adjoint
-/// belongs to the reversed baseline, so that these elements only change by a conjugation.
+/// The number of correlations `C` is one, two for the diagonal of the coherency matrix, or four for all of it
+/// by rows. The adjoint belongs to the reversed baseline.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Visibilities<'p, T> {
     pub(crate) baselines: &'p Coordinates<'p>,
@@ -104,6 +104,9 @@ impl<'p, T: Real> Visibilities<'p, T> {
                 *value *= weight;
             }
         }
+        if C == 4 && frame.conjugate {
+            values.iter_mut().for_each(transpose);
+        }
     }
 
     /// Stores the visibilities of `span`.
@@ -134,6 +137,9 @@ impl<'p, T: Real> Visibilities<'p, T> {
                     let phasor = T::phasor(-Layout::phase(&frame, frequencies[channel]));
                     value = value.map(|value| value * phasor);
                 }
+                if C == 4 && frame.conjugate {
+                    transpose(&mut value);
+                }
                 let index = C * (offset + channel);
                 for ((output, mut value), index) in output.iter_mut().zip(value).zip(index..) {
                     if C > 1 && !self.selection.contains(index) {
@@ -149,6 +155,12 @@ impl<'p, T: Real> Visibilities<'p, T> {
             channels.start = end;
         }
     }
+}
+
+/// Transposes a matrix of four correlations.
+#[inline(always)]
+fn transpose<T, const C: usize>(correlations: &mut [T; C]) {
+    correlations.swap(1, 2);
 }
 
 #[inline(always)]
