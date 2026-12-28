@@ -314,7 +314,8 @@ void test_a_terms(const Observation &observation) {
           double(weights[index]) * std::conj(phasor) *
           beams.factor(observation.visibilities[i].second, direction, feed);
       exact_visibilities[index] += double(model[pixel]) * factor;
-      exact_image[pixel] += (std::complex<double>(visibilities[index]) * std::conj(factor)).real();
+      const auto value = std::complex<double>(visibilities[index]) * std::conj(factor);
+      exact_image[pixel] += 0.5 * value.real();
     }
   });
 
@@ -360,7 +361,7 @@ void test_weight_image(const Observation &observation) {
         sum += weight_of_row[2 * row + feed] * std::norm(beams.factor(row, direction, feed));
       }
     }
-    expected.push_back(sum);
+    expected.push_back(0.5 * sum);
   }
   std::vector<double> weights(expected.size());
   wgridrs::weight_image(geometry, beams.a_terms(), weight_of_row, weights);

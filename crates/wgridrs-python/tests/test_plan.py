@@ -220,7 +220,7 @@ def test_a_terms_on_gpu() -> None:
     products = np.moveaxis((first * second.conj()).sum(axis=-1), 0, 2).repeat(3, axis=2)
     factors = products * PHASORS.conj()[..., None] * (weights * mask).reshape(120, 2)
     visibilities = np.stack([VISIBILITIES, 2j * VISIBILITIES], axis=-1)
-    expected = np.einsum("lmvc,vc->lm", factors.conj(), visibilities.reshape(120, 2)).real
+    expected = 0.5 * np.einsum("lmvc,vc->lm", factors.conj(), visibilities.reshape(120, 2)).real
     assert error(grid(plan, visibilities), expected) < 1e-4
     expected = np.einsum("lmvc,lm->vc", factors, MODEL).reshape(40, 3, 2)
     assert error(degrid(plan, MODEL), expected) < 1e-4
@@ -232,7 +232,7 @@ def test_weight_image() -> None:
     sets, stations = np.asarray(A_TERMS.set_of_row), np.asarray(A_TERMS.stations_of_row)
     first, second = (beams(IMAGE)[sets, stations[:, i]] for i in range(2))
     powers = np.abs((first * second.conj()).sum(axis=-1)) ** 2
-    expected = np.einsum("rc,rlmc->lm", weights, powers)
+    expected = 0.5 * np.einsum("rc,rlmc->lm", weights, powers)
     single = wgridrs.weight_image(IMAGE, A_TERMS, weights)
     assert_type(single, NDArray[np.float32])
     assert single.dtype == np.dtype(np.float32)

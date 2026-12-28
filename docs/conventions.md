@@ -73,10 +73,10 @@ $p$ and $q$ then measures
 
 $$V = \sum_{lm} A_p B A_q^H e^{-i\varphi},$$
 
-where $A$ is the 2 × 2 response of a station and $B$ the intensity times the identity matrix. Gridding is the adjoint.
+where $A$ is the 2 × 2 response of a station and $B$ the intensity times the identity matrix.
 
 - Each visibility consists of two correlations, XX and YY or RR and LL. They are next to each other.
-- The image is the sum over both.
+- The image is Stokes I, the average of both. This makes gridding half the adjoint of degridding.
 - Weights and masks have an entry for each correlation, as the visibilities do.
 - The two stations of a row can be in either order.
 
@@ -94,7 +94,7 @@ sum of weights, which `weight_image` computes. Other packages call this the aver
 square root instead gives an image with uniform noise, for example for deconvolution. Divide the model from
 such an image by the square root again before degridding.
 
-Images for a point spread function need a plan without A-terms, whose weights are the sums over both correlations.
+Images for a point spread function need a plan without A-terms, whose weights are the averages of both correlations.
 
 ## Reusing plans
 

@@ -163,7 +163,7 @@ fn check<T: Narrow>(case: &Case) -> TestResult {
     let expected: Vec<f64> =
         a_terms::grid(&baselines, &case.image, case.w_term, &reference, &jones)
             .iter()
-            .map(|b| b.0[0][0].re + b.0[1][1].re)
+            .map(|b| f64::midpoint(b.0[0][0].re, b.0[1][1].re))
             .collect();
     // Those that are not used can have any value.
     let visibilities: Vec<Complex<T>> = (visibilities.iter().zip(&factors))
@@ -255,7 +255,8 @@ fn double_precision_matches_the_direct_sums() -> TestResult {
     })
 }
 
-/// Predicting a source and gridding it again multiplies it by the sum of the squared weights of its pixel.
+/// Predicting a source and gridding it again multiplies it by the weights of its pixel, with the squares of
+/// the plan's weights.
 #[test]
 fn weight_image_is_what_unit_sources_return() -> TestResult {
     let observation = observation();

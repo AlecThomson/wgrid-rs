@@ -121,8 +121,13 @@ With A-terms, each visibility has two correlations. Errors against direct sums a
 
 Decisions for what is still to do:
 
-- For all four correlations, the field `polarisation` of `ATerms` gets another value. There are then four images: XX,
-  Re XY, Im XY and YY. Linear combinations of them give Stokes I, Q, U and V.
+- Images of Stokes parameters are averages of correlations, as in WSClean: I = (XX + YY) / 2.
+- For all four correlations, the field `polarisation` of `ATerms` gets another value. There are then four images,
+  Stokes I, Q, U and V, one after the other. B = [[I + Q, U + iV], [U − iV, I − Q]], and image `a` is the average
+  ½ Re tr(σ_a X) of the gridded correlations X. Gridding is then half the adjoint of degridding for all four.
+- `weight_image` then returns the 10 distinct elements of a symmetric 4 × 4 matrix for each pixel.
+- IDG takes V = (Im YX − Im XY) / 2, with the opposite sign. The wrapper in WSClean has to follow WSClean.
+- WSClean uses all four correlations before the benchmark, because IDG solves for all Stokes parameters.
 - There is no mode for a single Stokes parameter other than I, or for a single correlation. Beams mix I into the
   others, and separating them takes all four images.
 - IDG gives WSClean images with uniform noise: gridded, divided by the square root of the average beam, and scaled to

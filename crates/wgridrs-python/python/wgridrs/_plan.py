@@ -83,7 +83,7 @@ class ATerms:
         The value that was given to `raster`.
     polarisation
         Which correlations the visibilities have, and which images. ``"intensity"`` stands for the
-        diagonal correlations, XX and YY or RR and LL, and the image that is the sum of both.
+        diagonal correlations, XX and YY or RR and LL, and the image of Stokes I, their average.
 
     """
 
@@ -180,10 +180,10 @@ def weight_image(
 ) -> NDArray[Any]:
     """Compute the sum of weights of each pixel for an image with A-terms.
 
-    This is the sum of ``weight |A_p A_qᴴ|²`` over all rows and the correlations that a plan with
-    these A-terms uses. Dividing the result of `grid` by it gives the intensity, as dividing by the
-    sum of weights does without A-terms. Dividing by its square root instead gives an image with
-    uniform noise. Other packages call this the average beam.
+    This is the sum of ``weight |A_p A_qᴴ|²`` over all rows, averaged over the correlations as the
+    image is. Dividing the result of `grid` by it gives the intensity, as dividing by the sum of
+    weights does without A-terms. Dividing by its square root instead gives an image with uniform
+    noise. Other packages call this the average beam.
 
     The results for several sets of rows can be added. This does not need a GPU.
 

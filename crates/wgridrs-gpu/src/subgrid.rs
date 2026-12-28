@@ -164,7 +164,7 @@ impl Subgridder {
         }
     }
 
-    /// Adds visibilities to the grid of a stack.
+    /// Adds visibilities to the grid of a stack. With A-terms, this is the average of both correlations.
     ///
     /// # Panics
     ///
@@ -378,7 +378,8 @@ fn to_images<F: Float, N: Size>(
         let y = correlate::<F>(responses[q + 1], responses[p + 1]);
         let (a, b) = multiply::<F>(re, im, x);
         let (c, d) = multiply::<F>(sum.extract(2usize), sum.extract(3usize), y);
-        images[index] = pair::<F>((a + c) * taper, (b + d) * taper);
+        let scale = F::new(0.5_f32) * taper;
+        images[index] = pair::<F>((a + c) * scale, (b + d) * scale);
     } else {
         images[index] = pair::<F>(re * taper, im * taper);
     }
