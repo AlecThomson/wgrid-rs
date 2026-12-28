@@ -9,8 +9,8 @@ use crate::a_terms::{ATerms, Jones, Polarisation, Raster};
 use crate::taper::Taper;
 use crate::{Error, Image, Real};
 
-/// Number of baselines that a thread adds up at a time.
-const JOB: usize = 1 << 6;
+/// Number of directions for which a thread adds up the baselines at a time.
+const JOB: usize = 1 << 5;
 
 /// Computes the sum of weights of each pixel for images with A-terms.
 ///
@@ -128,29 +128,25 @@ fn coarse<const C: usize, const N: usize>(
         })
         .collect();
     rows.par_sort_by_key(|&(responses, _)| responses);
-    let baselines: Vec<_> = rows.chunk_by(|a, b| a.0 == b.0).collect();
-    let parts: Vec<Vec<[f64; N]>> = (baselines.par_chunks(JOB))
-        .map(|baselines| {
-            let mut sums = vec![[0.0; N]; area];
-            for rows in baselines {
-                let weights: [f64; C] =
-                    std::array::from_fn(|i| rows.iter().map(|(_, weights)| weights[i]).sum());
-                let [p, q] = (rows[0].0)
-                    .map(|response| &a_terms.responses[response * area..(response + 1) * area]);
-                for ((sum, p), q) in sums.iter_mut().zip(p).zip(q) {
-                    add(sum, &evaluate(p, q, weights));
-                }
-            }
-            sums
-        })
-        .collect();
-    let mut total = vec![[0.0; N]; area];
-    for part in parts {
-        for (total, value) in total.iter_mut().zip(part) {
-            add(total, &value);
+    rows.dedup_by(|row, first| {
+        let same = row.0 == first.0;
+        if same {
+            add(&mut first.1, &row.1);
         }
-    }
-    total
+        same
+    });
+    // Each thread adds up all baselines in some directions, so that there is only one array of sums.
+    let mut sums = vec![[0.0; N]; area];
+    (sums.par_chunks_mut(JOB).enumerate()).for_each(|(job, sums)| {
+        for &(baseline, weights) in &rows {
+            let [p, q] = baseline
+                .map(|response| &a_terms.responses[response * area + job * JOB..][..sums.len()]);
+            for ((sum, p), q) in sums.iter_mut().zip(p).zip(q) {
+                add(sum, &evaluate(p, q, weights));
+            }
+        }
+    });
+    sums
 }
 
 fn add<const N: usize>(sum: &mut [f64; N], values: &[f64; N]) {
