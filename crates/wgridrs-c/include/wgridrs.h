@@ -74,7 +74,7 @@ bool wgridrs_raster(const wgridrs_image *image, double extent, wgridrs_image *ra
 
 /* Which correlations a plan with A-terms uses, and which images it has. */
 typedef enum {
-  /* The diagonal correlations, XX and YY or RR and LL, and the image that is the sum of both. */
+  /* The diagonal correlations, XX and YY or RR and LL, and the image of Stokes I, their average. */
   WGRIDRS_INTENSITY = 0
 } wgridrs_polarisation;
 
@@ -82,8 +82,8 @@ typedef enum {
  *
  * A row between the stations p and q measures V = sum over pixels of A_p B A_q^H exp(−i phase),
  * where B is the intensity times the identity matrix. Plans with A-terms have two visibilities for
- * each row and channel, one after the other: the diagonal elements of V. Weights and masks still
- * have one entry for each row and channel.
+ * each row and channel, one after the other: the diagonal elements of V. Weights and masks
+ * have an entry for each of them.
  *
  * Initialise it with {0}, because later versions may add members. */
 typedef struct {
@@ -115,9 +115,9 @@ typedef struct {
 
 /* Computes the sum of weights of each pixel for an image with A-terms.
  *
- * This is the sum of weight |A_p A_q^H|^2 over all rows and the correlations that a plan with these
- * A-terms uses. Dividing the result of gridding by it gives the intensity, as dividing by the sum
- * of weights does without A-terms. Dividing by its square root instead gives an image with uniform
+ * This is the sum of weight |A_p A_q^H|^2 over all rows, averaged over the correlations as the
+ * image is. Dividing the result of gridding by it gives the intensity, as dividing by the sum of
+ * weights does without A-terms. Dividing by its square root instead gives an image with uniform
  * noise. Other packages call this the average beam.
  *
  * weight_of_row has two entries for each row, the sums of the weights of both correlations without

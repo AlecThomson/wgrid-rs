@@ -230,7 +230,9 @@ impl Exact<'_> {
             .iter()
             .map(|&source| {
                 let terms = visibilities.par_iter().enumerate();
-                terms.map(|visibility| term(source, visibility)).sum()
+                0.5 * terms
+                    .map(|visibility| term(source, visibility))
+                    .sum::<f64>()
             })
             .collect()
     }

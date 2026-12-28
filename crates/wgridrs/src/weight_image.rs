@@ -13,7 +13,7 @@ const JOB: usize = 1 << 6;
 
 /// Computes the sum of weights of each pixel for an image with A-terms.
 ///
-/// This is `∑ weight ∑ |A_p A_qᴴ|²` over all rows and the correlations that a plan with these A-terms uses.
+/// This is `∑ weight |A_p A_qᴴ|²` over all rows, averaged over the correlations as the image is.
 /// Dividing the result of [`grid`](crate::grid) by it gives the intensity, as dividing by the sum of weights
 /// does without A-terms. Dividing by its square root instead gives an image with uniform noise. Other
 /// packages call this the average beam.
@@ -85,7 +85,7 @@ fn coarse(a_terms: &ATerms<'_>, area: usize, weight_of_row: &[[f64; 2]]) -> Vec<
                 for ((sum, p), q) in sums.iter_mut().zip(p).zip(q) {
                     for ((p, q), weight) in p.iter().zip(q).zip(weights) {
                         let factor = p[0] * q[0].conj() + p[1] * q[1].conj();
-                        *sum += weight * f64::from(factor.norm_sqr());
+                        *sum += 0.5 * weight * f64::from(factor.norm_sqr());
                     }
                 }
             }
@@ -194,7 +194,7 @@ mod tests {
                 let power = |feed: usize| {
                     (p[feed][0] * q[feed][0].conj() + p[feed][1] * q[feed][1].conj()).norm_sqr()
                 };
-                weights[0] * power(0) + weights[1] * power(1)
+                f64::midpoint(weights[0] * power(0), weights[1] * power(1))
             };
             weights.into_iter().enumerate().map(row).sum::<f64>()
         });

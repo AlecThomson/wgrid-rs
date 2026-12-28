@@ -232,7 +232,7 @@ def test_weight_image() -> None:
     sets, stations = np.asarray(A_TERMS.set_of_row), np.asarray(A_TERMS.stations_of_row)
     first, second = (beams(IMAGE)[sets, stations[:, i]] for i in range(2))
     powers = np.abs((first * second.conj()).sum(axis=-1)) ** 2
-    expected = np.einsum("rc,rlmc->lm", weights, powers)
+    expected = 0.5 * np.einsum("rc,rlmc->lm", weights, powers)
     single = wgridrs.weight_image(IMAGE, A_TERMS, weights)
     assert_type(single, NDArray[np.float32])
     assert single.dtype == np.dtype(np.float32)

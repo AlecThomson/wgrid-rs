@@ -11,7 +11,7 @@ use crate::{Device, Error, Image};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Polarisation {
-    /// The diagonal correlations, XX and YY or RR and LL, and the image that is the sum of both.
+    /// The diagonal correlations, XX and YY or RR and LL, and the image of Stokes I, their average.
     #[default]
     Intensity,
 }
@@ -34,7 +34,7 @@ pub(crate) type Jones = [[Complex<f32>; 2]; 2];
 /// A row between the stations `p` and `q` measures `V = ∑ A_p B A_qᴴ exp(−i phase)` over the pixels, where
 /// `B` is the intensity times the identity matrix. A plan with A-terms has two visibilities for each row
 /// and channel, one after the other: the diagonal elements of `V`, that is XX and YY or RR and LL. The
-/// image that [`grid`](crate::grid) computes is the sum of both. Weights and masks have an entry for each
+/// image that [`grid`](crate::grid) computes is their average, which is Stokes I. Weights and masks have an entry for each
 /// of them.
 ///
 /// ```
