@@ -1,6 +1,7 @@
 # wgrid-rs
 
 [![CI](https://github.com/AlecThomson/wgrid-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AlecThomson/wgrid-rs/actions/workflows/ci.yml)
+[![Coverage](https://codecov.io/gh/AlecThomson/wgrid-rs/branch/main/graph/badge.svg)](https://codecov.io/gh/AlecThomson/wgrid-rs)
 [![Documentation](https://readthedocs.org/projects/wgrid-rs/badge/?version=latest)](https://wgrid-rs.readthedocs.io/en/latest/)
 [![PyPI](https://img.shields.io/pypi/v/wgridrs?logo=pypi&logoColor=white)](https://pypi.org/project/wgridrs/)
 [![crates.io](https://img.shields.io/crates/v/wgridrs?logo=rust)](https://crates.io/crates/wgridrs)

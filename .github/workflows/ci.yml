@@ -55,6 +55,74 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo run --release --locked --package wgridrs --example image
 
+  # Codecov merges the reports.
+  coverage:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Identifies this workflow to Codecov, in place of a token.
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [cpu, vulkan, bindings]
+    env:
+      # Keeps the compiled ducc and ska-sdp-func, which rust-cache does not.
+      CXX: sccache c++
+      # Leaves out the crates that only serve the tests.
+      IGNORE: crates/(ducc|ska-sdp-func|wgridrs-testkit)/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - run: rustup component add llvm-tools
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.tests }}
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
+        with:
+          tool: cargo-llvm-cov@0.9.4,cargo-nextest@0.9.154
+      - run: sudo apt-get update && sudo apt-get install --yes mesa-vulkan-drivers
+        if: matrix.tests != 'cpu'
+      - run: cargo llvm-cov nextest --workspace --locked --ignore-filename-regex "$IGNORE" --codecov --output-path rust.json
+        if: matrix.tests == 'cpu'
+        env: &one-thread
+          # Threads that share counters are many times slower. nextest runs each test in its own process.
+          RAYON_NUM_THREADS: 1
+      - run: >-
+          cargo llvm-cov nextest --package wgridrs --package wgridrs-gpu --package wgridrs-testkit
+          --features wgridrs-testkit/vulkan --locked
+          --ignore-filename-regex "$IGNORE" --codecov --output-path rust.json
+        if: matrix.tests == 'vulkan'
+        env: *one-thread
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: matrix.tests == 'bindings'
+      - name: Test the bindings
+        if: matrix.tests == 'bindings'
+        # Shared, because cargo-llvm-cov finds the library but not the programs that link it statically.
+        run: |
+          source <(cargo llvm-cov show-env --sh)
+          # The cache can hold results of earlier runs.
+          cargo llvm-cov clean --profraw-only
+          cmake -S crates/wgridrs-c -B target -DBUILD_SHARED_LIBS=ON -DWGRIDRS_GPU=vulkan
+          cmake --build target
+          ctest --test-dir target --output-on-failure
+          uv sync --locked --project crates/wgridrs-python --config-setting build-args="--features vulkan"
+          uv run --no-sync --project crates/wgridrs-python pytest --numprocesses auto --cov wgridrs --cov-report lcov:python.lcov crates/wgridrs-python
+          cargo llvm-cov report --release --ignore-filename-regex "$IGNORE" --codecov --output-path rust.json
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/cargo
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          TEST_GPU: 1
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        with:
+          use_oidc: true
+          files: rust.json${{ matrix.tests == 'bindings' && ',python.lcov' || '' }}
+          disable_search: true
+          flags: ${{ matrix.tests }}
+
   # A Vulkan device that runs on the CPU, for lack of a GPU.
   vulkan:
     runs-on: ubuntu-latest

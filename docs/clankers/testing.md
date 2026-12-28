@@ -22,6 +22,21 @@ of memory:
 cargo test --release --package wgridrs-testkit --features cuda --test large -- --ignored --nocapture
 ```
 
+## Coverage
+
+CI measures it separately from the other tests, and Codecov merges the reports. A covered line does not
+mean that everything it stands for was tested:
+
+- Coverage only sees code that runs on the host. For kernels, that is the Rust code which describes them to CubeCL,
+  not what the GPU does with it.
+- Generic code for SIMD counts as covered if it ran with the instructions of one processor.
+- Metal, CUDA and HIP are not included, and neither are examples in the documentation of Rust, which need a
+  nightly compiler.
+
+The counters are shared by all threads of a process, so threads that run the same loops wait for each other. With
+several threads per test, the job for the CPU took 26 minutes, 14 of them in the test of the memory estimate. Each
+Rust test therefore runs in its own process with one thread. The tests of the bindings use several threads.
+
 ## Comparing with ducc
 
 ducc is much slower if it is not compiled for the host CPU, or if `OMP_NUM_THREADS` is 1, which clusters
