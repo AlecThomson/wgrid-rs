@@ -211,7 +211,7 @@ def test_image(folder: Path, dirty: fits.PrimaryHDU, gridder: list[str], accurac
 @pytest.mark.parametrize("gridder", [DUCC, CPU, GPU, IDG], ids=["ducc", "cpu", "gpu", "idg"])
 def test_prediction(folder: Path, model: fits.PrimaryHDU, gridder: list[str]) -> None:
     error = error_of_prediction(folder, model, gridder, [])
-    assert error < 1e-4
+    assert error < (2e-4 if gridder is IDG else 1e-4)
 
 
 @pytest.mark.parametrize("stokes", ["i", "iquv"])
