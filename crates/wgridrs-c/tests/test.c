@@ -52,9 +52,9 @@ int main(void) {
     return 1;
   }
   with_a_terms.a_terms = &a_terms;
-  a_terms.polarisation = (wgridrs_polarisation)1;
+  a_terms.polarisation = (wgridrs_polarisation)2;
   if (wgridrs_plan_new_f32(&baselines, &geometry, &with_a_terms, NULL) != NULL ||
-      strstr(wgridrs_last_error(), "polarisation 1") == NULL) {
+      strstr(wgridrs_last_error(), "polarisation 2") == NULL) {
     fprintf(stderr, "accepts an unknown polarisation\n");
     return 1;
   }

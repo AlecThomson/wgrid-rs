@@ -249,7 +249,7 @@ fn a_terms() -> TestResult {
     // Begin weight image
     let mut image = grid(&plan, &visibilities)?;
     // There are four channels, whose weights are one.
-    let weights: Vec<f32> = weight_image(geometry, &a_terms, &vec![[4.0, 4.0]; rows])?;
+    let weights: Vec<f32> = weight_image(geometry, &a_terms, &vec![4.0; 2 * rows])?;
     for (pixel, weight) in image.iter_mut().zip(weights) {
         *pixel /= weight;
     }

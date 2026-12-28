@@ -5,7 +5,7 @@
 use std::error::Error;
 
 use num_complex::{Complex, Complex32, Complex64};
-use wgridrs::{ATerms, Image, Options, WTerm, degrid, grid, raster, weight_image};
+use wgridrs::{ATerms, Image, Options, Polarisation, WTerm, degrid, grid, raster, weight_image};
 use wgridrs_testkit::{
     Array, DEVICE, Jones, Narrow, Observation, a_terms, random_phasors, relative_l2,
 };
@@ -71,6 +71,7 @@ struct Case {
     w_term: WTerm,
     response: fn(usize, usize, [f64; 2]) -> Jones,
     extent: f64,
+    polarisation: Polarisation,
     epsilon: f64,
     /// Gives the correlations different weights if set, and skips some of them, both, and most channels,
     /// so that the others have a smaller range of w.
@@ -82,6 +83,7 @@ const CASE: Case = Case {
     w_term: W_TERM,
     response: smooth,
     extent: SPREAD,
+    polarisation: Polarisation::Intensity,
     epsilon: 1e-4,
     weighted: false,
 };
@@ -118,16 +120,45 @@ fn a_terms_of(case: &Case, observation: &Observation) -> Result<ATerms<'static>,
         stations_of_row: rows.iter().map(|row| row.stations).collect(),
         stations: STATIONS,
         extent: case.extent,
-        ..ATerms::default()
+        polarisation: case.polarisation,
     })
+}
+
+/// The four correlations, of which others are zero.
+fn coherency(correlations: &[Complex64]) -> Jones {
+    match *correlations {
+        [xx, yy] => Jones([[xx, Complex64::ZERO], [Complex64::ZERO, yy]]),
+        [xx, xy, yx, yy] => Jones([[xx, xy], [yx, yy]]),
+        _ => panic!("{} correlations", correlations.len()),
+    }
+}
+
+/// Stokes I, Q, U and V of a Hermitian matrix.
+fn stokes(coherency: &Jones) -> [f64; 4] {
+    let [[xx, xy], [_, yy]] = coherency.0;
+    [
+        f64::midpoint(xx.re, yy.re),
+        f64::midpoint(xx.re, -yy.re),
+        xy.re,
+        xy.im,
+    ]
+}
+
+/// The reverse of [`stokes`].
+fn sky([i, q, u, v]: [f64; 4]) -> Jones {
+    let xy = Complex64::new(u, v);
+    Jones([[(i + q).into(), xy], [xy.conj(), (i - q).into()]])
 }
 
 fn check<T: Narrow>(case: &Case) -> TestResult {
     let observation = observation();
     let baselines = observation.baselines();
-    let count = 2 * baselines.visibilities();
+    let correlations = case.polarisation.correlations();
+    let images = case.polarisation.images();
+    let count = correlations * baselines.visibilities();
     let mask: Vec<bool> = (0..count)
-        .map(|i| i % 7 != 0 && i / 2 % 5 != 0 && i / 2 % CHANNELS < 10)
+        .map(|i| (i, i / correlations))
+        .map(|(i, index)| i % 7 != 0 && index % 5 != 0 && index % CHANNELS < 10)
         .collect();
     let weights: Vec<T> = (0..count).map(|i| T::narrow((i % 4) as f64)).collect();
     // The weight of each visibility, or zero if it is not used.
@@ -157,14 +188,11 @@ fn check<T: Narrow>(case: &Case) -> TestResult {
     let weighted: Vec<Complex64> = (visibilities.iter().zip(&factors))
         .map(|(v, f)| v * f)
         .collect();
-    let jones: Vec<Jones> = (weighted.as_chunks::<2>().0.iter())
-        .map(|&[x, y]| Jones([[x, Complex64::ZERO], [Complex64::ZERO, y]]))
+    let jones: Vec<Jones> = weighted.chunks(correlations).map(coherency).collect();
+    let expected = a_terms::grid(&baselines, &case.image, case.w_term, &reference, &jones);
+    let expected: Vec<f64> = (0..images)
+        .flat_map(|image| expected.iter().map(move |pixel| stokes(pixel)[image]))
         .collect();
-    let expected: Vec<f64> =
-        a_terms::grid(&baselines, &case.image, case.w_term, &reference, &jones)
-            .iter()
-            .map(|b| f64::midpoint(b.0[0][0].re, b.0[1][1].re))
-            .collect();
     // Those that are not used can have any value.
     let visibilities: Vec<Complex<T>> = (visibilities.iter().zip(&factors))
         .map(|(z, &factor)| {
@@ -179,11 +207,15 @@ fn check<T: Narrow>(case: &Case) -> TestResult {
     let error = relative_l2(&grid(&plan, &visibilities)?, &expected);
     assert!(error < case.epsilon, "gridding: {error:e}");
 
-    let image: Vec<f64> = (random_phasors(case.image.pixels(), 9).iter())
+    let pixels = case.image.pixels();
+    let image: Vec<f64> = (random_phasors(images * pixels, 9).iter())
         .map(|z| z.re)
         .collect();
-    let coherencies: Vec<Jones> = (image.iter())
-        .map(|&i| Jones::IDENTITY * Complex64::from(i))
+    let coherencies: Vec<Jones> = (0..pixels)
+        .map(|pixel| {
+            let value = |i| image.get(i * pixels + pixel).copied().unwrap_or_default();
+            sky(std::array::from_fn(value))
+        })
         .collect();
     let expected: Vec<Complex64> = a_terms::degrid(
         &baselines,
@@ -193,7 +225,13 @@ fn check<T: Narrow>(case: &Case) -> TestResult {
         &coherencies,
     )
     .iter()
-    .flat_map(|v| [v.0[0][0], v.0[1][1]])
+    .flat_map(|v| {
+        let [[xx, xy], [yx, yy]] = v.0;
+        match case.polarisation {
+            Polarisation::Intensity => vec![xx, yy],
+            _ => vec![xx, xy, yx, yy],
+        }
+    })
     .zip(&factors)
     .map(|(v, factor)| v * factor)
     .collect();
@@ -227,6 +265,19 @@ fn weights_masks_and_division_by_n_match_the_direct_sums() -> TestResult {
 }
 
 #[test]
+fn all_correlations_match_the_direct_sums() -> TestResult {
+    let case = Case {
+        polarisation: Polarisation::Full,
+        ..CASE
+    };
+    check::<f32>(&case)?;
+    check::<f32>(&Case {
+        weighted: true,
+        ..case
+    })
+}
+
+#[test]
 fn no_w_term_matches_the_direct_sums() -> TestResult {
     check::<f32>(&Case {
         w_term: WTerm::Neglect,
@@ -252,6 +303,11 @@ fn double_precision_matches_the_direct_sums() -> TestResult {
     check::<f64>(&Case {
         epsilon: 1e-5,
         ..CASE
+    })?;
+    check::<f64>(&Case {
+        polarisation: Polarisation::Full,
+        epsilon: 1e-5,
+        ..CASE
     })
 }
 
@@ -263,7 +319,7 @@ fn weight_image_is_what_unit_sources_return() -> TestResult {
     let a_terms = a_terms_of(&CASE, &observation)?;
     let rows = observation.stations.len();
     let of_row = [1.0, 4.0].map(|square| CHANNELS as f64 * square);
-    let weights = weight_image::<f32>(&CASE.image, &a_terms, &vec![of_row; rows])?;
+    let weights = weight_image::<f32>(&CASE.image, &a_terms, &of_row.repeat(rows))?;
     let options = Options {
         device: DEVICE,
         a_terms: Some(a_terms),
@@ -278,6 +334,46 @@ fn weight_image_is_what_unit_sources_return() -> TestResult {
         let ratio = weights[pixel] / returned;
         assert!((ratio - 1.0).abs() < 1e-3, "{pixel}: {ratio}");
     }
+    Ok(())
+}
+
+/// The same for each pair of Stokes parameters, with other weights for each correlation.
+#[test]
+fn weight_images_are_what_polarised_sources_return() -> TestResult {
+    let observation = observation();
+    let case = Case {
+        polarisation: Polarisation::Full,
+        ..CASE
+    };
+    let a_terms = a_terms_of(&case, &observation)?;
+    let rows = observation.stations.len();
+    let pixels = case.image.pixels();
+    let of_row = [1.0, 4.0, 9.0, 0.0].map(|square| CHANNELS as f64 * square);
+    let weights = weight_image::<f32>(&case.image, &a_terms, &of_row.repeat(rows))?;
+    let options = Options {
+        device: DEVICE,
+        a_terms: Some(a_terms),
+        weights: Some([1.0, 2.0, 3.0, 0.0].repeat(rows * CHANNELS).into()),
+        ..Options::default()
+    };
+    let plan = wgridrs::plan::<f32>(observation.baselines(), &case.image, options)?;
+    let pixel = 7 * 64 + 50;
+    let elements: Vec<f32> = weights[pixel..].iter().step_by(pixels).copied().collect();
+    let mut element = 0;
+    for a in 0..4 {
+        let mut model = vec![0.0; plan.pixels()];
+        model[a * pixels + pixel] = 1.0;
+        let returned = grid(&plan, &degrid(&plan, &model)?)?;
+        for b in a..4 {
+            let difference = elements[element] - returned[b * pixels + pixel];
+            assert!(
+                difference.abs() < 1e-3 * elements[0],
+                "{a}, {b}: {elements:?}"
+            );
+            element += 1;
+        }
+    }
+    assert_eq!(element, elements.len());
     Ok(())
 }
 

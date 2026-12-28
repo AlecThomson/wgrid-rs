@@ -80,9 +80,18 @@ inline void check(bool succeeded) {
   if (!succeeded) throw std::runtime_error(wgridrs_last_error());
 }
 
+// Numbers of visibilities for each row and channel, and of images. The A-terms can be null.
+inline std::size_t count_correlations(const wgridrs_a_terms *a_terms) {
+  if (a_terms == nullptr) return 1;
+  return a_terms->polarisation == WGRIDRS_FULL ? 4 : 2;
+}
+inline std::size_t count_images(const wgridrs_a_terms *a_terms) {
+  return a_terms != nullptr && a_terms->polarisation == WGRIDRS_FULL ? 4 : 1;
+}
+
 inline std::size_t count_visibilities(const wgridrs_baselines &baselines,
                                       const wgridrs_options &options) {
-  const std::size_t correlations = options.a_terms == nullptr ? 1 : 2;
+  const std::size_t correlations = count_correlations(options.a_terms);
   if (baselines.band_of_row == nullptr) return correlations * baselines.rows * baselines.channels;
   std::size_t count = 0;
   for (std::size_t row = 0; row < baselines.rows; ++row) {
@@ -143,7 +152,8 @@ struct ATerms : wgridrs_a_terms {
   // The responses are std::complex<float>, with four elements for each 2 × 2 matrix.
   template <typename Responses, typename SetOfRow, typename StationsOfRow>
   ATerms(const Responses &responses, std::size_t stations, const SetOfRow &set_of_row,
-         const StationsOfRow &stations_of_row, double extent)
+         const StationsOfRow &stations_of_row, double extent,
+         wgridrs_polarisation polarisation = WGRIDRS_INTENSITY)
       : ATerms() {
     this->matrices = std::size(responses) / 4;
     const std::complex<float> *elements = internal::data("responses", responses, 4 * matrices);
@@ -153,11 +163,13 @@ struct ATerms : wgridrs_a_terms {
     this->set_of_row = std::data(set_of_row);
     this->stations_of_row = internal::data("stations_of_row", stations_of_row, 2 * rows);
     this->extent = extent;
+    this->polarisation = polarisation;
   }
 };
 
-// Overwrites weights, which has the size of the image, with the sum of weights of each pixel for an
-// image with A-terms. See wgridrs_weight_image_f32. Throws std::invalid_argument on failure.
+// Overwrites weights with the sum of weights of each pixel for images with A-terms. This is one
+// image, or ten for WGRIDRS_FULL. See wgridrs_weight_image_f32. Throws std::invalid_argument on
+// failure.
 template <typename T>
 void weight_image(const wgridrs_image &image, const wgridrs_a_terms &a_terms,
                   const double *weight_of_row, T *weights) {
@@ -171,8 +183,12 @@ internal::IfContainers<const WeightOfRow, Weights> weight_image(const wgridrs_im
                                                                 const wgridrs_a_terms &a_terms,
                                                                 const WeightOfRow &weight_of_row,
                                                                 Weights &&weights) {
-  weight_image(image, a_terms, internal::data("weight_of_row", weight_of_row, 2 * a_terms.rows),
-               internal::data("weights", weights, image.size[0] * image.size[1]));
+  const std::size_t images = internal::count_images(&a_terms);
+  weight_image(image, a_terms,
+               internal::data("weight_of_row", weight_of_row,
+                              internal::count_correlations(&a_terms) * a_terms.rows),
+               internal::data("weights", weights,
+                              images * (images + 1) / 2 * image.size[0] * image.size[1]));
 }
 
 // Accuracy and selection of the visibilities.
@@ -211,7 +227,8 @@ Plan<T> plan(const wgridrs_baselines &baselines, const wgridrs_image &image,
              const wgridrs_options &options = Options(), const T *weights = nullptr) {
   Plan<T> result{decltype(Plan<T>::handle)(
                      internal::Interface<T>::create(&baselines, &image, &options, weights)),
-                 internal::count_visibilities(baselines, options), image.size[0] * image.size[1]};
+                 internal::count_visibilities(baselines, options),
+                 internal::count_images(options.a_terms) * image.size[0] * image.size[1]};
   if (!result.handle) throw std::invalid_argument(wgridrs_last_error());
   return result;
 }

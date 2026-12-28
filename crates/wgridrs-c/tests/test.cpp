@@ -260,8 +260,8 @@ struct Beams {
     return std::polar(amplitude * (1 - l * l), double(response) * l - 2.0 * double(element) * m);
   }
 
-  wgridrs::ATerms a_terms() const {
-    return {responses, kStations, set_of_row, stations_of_row, kExtent};
+  wgridrs::ATerms a_terms(wgridrs_polarisation polarisation = WGRIDRS_INTENSITY) const {
+    return {responses, kStations, set_of_row, stations_of_row, kExtent, polarisation};
   }
 
   // Factor from the intensity to XX or YY.
@@ -334,6 +334,24 @@ void test_a_terms(const Observation &observation) {
   wgridrs::degrid(plan, model, predicted);
   check(error(predicted, expected_visibilities) < options.epsilon, "degridding with A-terms");
   check(wgridrs::memory<float>(observation.geometry, options).fixed > 0, "memory with A-terms");
+
+  // Without weights for XY and YX, the image of Stokes I does not change.
+  const wgridrs::ATerms full = beams.a_terms(WGRIDRS_FULL);
+  options.a_terms = &full;
+  options.mask = nullptr;
+  std::vector<std::complex<float>> of_all;
+  for (std::size_t i = 0; i < plan.visibilities; i += 2) {
+    const auto value = [&](std::size_t k) { return mask[k] ? weights[k] * visibilities[k] : 0; };
+    of_all.insert(of_all.end(), {value(i), 0, 0, value(i + 1)});
+  }
+  const auto of_stokes =
+      wgridrs::plan<float>(observation.baselines(), observation.geometry, options);
+  check(of_stokes.visibilities == of_all.size() && of_stokes.pixels == 4 * plan.pixels,
+        "sizes with all correlations");
+  std::vector<float> images(of_stokes.pixels);
+  wgridrs::grid(of_stokes, of_all, images);
+  images.resize(plan.pixels);
+  check(error(images, expected_image) < options.epsilon, "gridding all correlations");
 }
 #endif
 
@@ -366,6 +384,18 @@ void test_weight_image(const Observation &observation) {
   std::vector<double> weights(expected.size());
   wgridrs::weight_image(geometry, beams.a_terms(), weight_of_row, weights);
   check(error(weights, expected) < 1e-3, "weight image");
+
+  // Without weights for XY and YX, the element for Stokes I does not change.
+  const wgridrs::ATerms full = beams.a_terms(WGRIDRS_FULL);
+  std::vector<double> of_all;
+  for (std::size_t i = 0; i < weight_of_row.size(); i += 2) {
+    of_all.insert(of_all.end(), {weight_of_row[i], 0, 0, weight_of_row[i + 1]});
+  }
+  std::vector<double> matrices(10 * expected.size());
+  wgridrs::weight_image(geometry, full, of_all, matrices);
+  matrices.resize(expected.size());
+  check(error(matrices, expected) < 1e-3, "weight images");
+
   weight_of_row.pop_back();
   check(message_of([&] {
           wgridrs::weight_image(geometry, beams.a_terms(), weight_of_row, weights);

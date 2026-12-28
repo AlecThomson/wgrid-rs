@@ -17,7 +17,7 @@ use crate::shared::Chunks;
 use crate::visibilities::{OUTPUT_CHUNK, Source, Visibilities};
 use crate::{Error, Real};
 
-/// Number of pixels of all subgrids that are worked on at a time.
+/// Number of pixels of all images of the subgrids that are worked on at a time.
 const BATCH_PIXELS: usize = 1 << 23;
 
 /// Number of patches that a thread prepares at least.
@@ -25,7 +25,7 @@ const JOB: usize = 16;
 
 /// Grids and degrids on a GPU through subgrids.
 ///
-/// The number of correlations `C` is one without A-terms, and otherwise two.
+/// The number of correlations `C` is one without A-terms, and otherwise two or four.
 #[derive(Debug)]
 pub(crate) struct Engine<'p, T> {
     device: &'p Device,
@@ -50,11 +50,11 @@ impl<'p, T: Real> Engine<'p, T> {
         }
     }
 
-    /// Overwrites `image` with that of the visibilities from `source`.
+    /// Overwrites `images` with those of the visibilities from `source`.
     pub(crate) fn grid<const C: usize>(
         &self,
         source: &Source<'_, T>,
-        image: &mut [T],
+        images: &mut [T],
     ) -> Result<(), Error> {
         let subgridder = self.subgridder();
         let mut canvas = Canvas::to_image::<T>(
@@ -62,11 +62,12 @@ impl<'p, T: Real> Engine<'p, T> {
             self.visibilities.layout,
             Attenuation::Taper(self.subgrids.taper),
             self.occupied_rows(),
+            image_count(C),
         );
         for layer in self.layers() {
             // Layers on which all visibilities are zero do not have to be transformed.
             let mut is_empty = true;
-            for batch in split(layer, self.subgrids.size) {
+            for batch in split(layer, self.subgrids.size, image_count(C)) {
                 let (samples, is_zero) = self.samples::<C>(batch, Some(source));
                 if !is_zero {
                     is_empty = false;
@@ -77,13 +78,13 @@ impl<'p, T: Real> Engine<'p, T> {
                 canvas.transform::<T>(layer[0].layer);
             }
         }
-        canvas.finish(image)
+        canvas.finish(images)
     }
 
     /// Predicts the selected visibilities. Leaves the others unchanged.
     pub(crate) fn degrid<const C: usize, V: Real>(
         &self,
-        image: &[T],
+        images: &[T],
         visibilities: &mut [Complex<V>],
     ) -> Result<(), Error> {
         let subgridder = self.subgridder();
@@ -92,13 +93,13 @@ impl<'p, T: Real> Engine<'p, T> {
             self.visibilities.layout,
             Attenuation::Taper(self.subgrids.taper),
             self.occupied_rows(),
-            image,
+            images,
         );
         let sink = Chunks::new(visibilities, OUTPUT_CHUNK);
         let mut finished = VecDeque::new();
         for layer in self.layers() {
             canvas.transform::<T>(layer[0].layer);
-            for batch in split(layer, self.subgrids.size) {
+            for batch in split(layer, self.subgrids.size, image_count(C)) {
                 let (samples, _) = self.samples::<C>(batch, None);
                 let values = subgridder.degrid::<T::Number, C>(canvas.stack(), samples);
                 finished.push_back((batch, values));
@@ -274,9 +275,14 @@ impl<'p, T: Real> Engine<'p, T> {
     }
 }
 
+/// Number of images for a number of correlations.
+const fn image_count(correlations: usize) -> usize {
+    if correlations == 4 { 4 } else { 1 }
+}
+
 /// Splits patches into parts that the device works on at a time.
-fn split(patches: &[Patch], size: usize) -> impl Iterator<Item = &[Patch]> {
-    let limit = (BATCH_PIXELS / (size * size)).max(1);
+fn split(patches: &[Patch], size: usize, images: usize) -> impl Iterator<Item = &[Patch]> {
+    let limit = (BATCH_PIXELS / (images * size * size)).max(1);
     let mut rest = patches;
     std::iter::from_fn(move || {
         let mut sum = 0;

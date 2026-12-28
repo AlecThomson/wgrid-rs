@@ -48,7 +48,8 @@ pub struct Subgrid {
 
 /// Subgrids of one w-layer.
 ///
-/// The number of correlations `C` is one without A-terms, and otherwise two, one for each feed.
+/// The number of correlations `C` is one without A-terms. With them, it is two for XX and YY, or four for
+/// XX, XY, YX and YY.
 #[derive(Debug)]
 pub struct SubgridSamples<T, const C: usize> {
     /// Distance of each visibility from the centre of its subgrid, in rows, columns and layers. The last
@@ -142,12 +143,19 @@ impl Subgridder {
         unsafe { BufferArg::from_raw_parts(buffer, count) }
     }
 
+    /// Number of images for a number of correlations.
+    ///
     /// # Panics
     ///
-    /// Panics if the number of correlations does not suit the responses.
-    fn check_correlations(&self, correlations: usize) {
-        let expected = if self.responses.is_some() { 2 } else { 1 };
-        assert_eq!(correlations, expected, "number of correlations");
+    /// Panics if the correlations do not suit the responses or the stack.
+    fn images(&self, stack: &Stack, correlations: usize) -> usize {
+        let images = match (correlations, self.responses.is_some()) {
+            (1, false) | (2, true) => 1,
+            (4, true) => 4,
+            _ => panic!("number of correlations"),
+        };
+        assert_eq!(stack.grids.len(), images, "number of images");
+        images
     }
 
     fn upload<T: Real>(&self, positions: Staging<[T; 4]>, subgrids: &[Subgrid]) -> Buffers {
@@ -164,17 +172,19 @@ impl Subgridder {
         }
     }
 
-    /// Adds visibilities to the grid of a stack. With A-terms, this is the average of both correlations.
+    /// Adds visibilities to the grids of a stack. These are Stokes I, or I, Q, U and V, as averages of
+    /// correlations.
     ///
     /// # Panics
     ///
-    /// Panics if there are no values, or if the number of correlations does not suit the responses.
+    /// Panics if there are no values, or if the number of correlations does not suit the responses or the
+    /// stack.
     pub fn grid<T: Real, const C: usize>(&self, stack: &Stack, samples: SubgridSamples<T, C>) {
-        self.check_correlations(C);
+        let count = self.images(stack, C);
         let values = samples.values.expect("visibilities").send(&self.device);
         let buffers = self.upload(samples.positions, &samples.subgrids);
         let pixels = buffers.subgrids * self.area();
-        let images = self.device.client.empty(pixels * 2 * size_of::<T>());
+        let images = (self.device.client).empty(count * pixels * 2 * size_of::<T>());
         // SAFETY: The buffers have these lengths. The kernel stays within the visibilities of its
         // subgrid, and below the number of pixels, subgrids and responses.
         unsafe {
@@ -188,21 +198,31 @@ impl Subgridder {
                 BufferArg::from_raw_parts(values, buffers.count),
                 BufferArg::from_raw_parts(self.pixels.clone(), self.area()),
                 self.responses(),
-                BufferArg::from_raw_parts(images.clone(), pixels),
+                BufferArg::from_raw_parts(images.clone(), count * pixels),
                 buffers.subgrids,
                 self.size,
                 T::PRECISION.terms,
-                self.responses.is_some(),
+                C,
             );
         }
-        if self.native {
-            self.add::<T, Native<T>>(stack, &buffers, images);
-        } else {
-            self.add::<T, Exchange<T::Turns>>(stack, &buffers, images);
+        for image in 0..count {
+            if self.native {
+                self.add::<T, Native<T>>(stack, &buffers, &images, image);
+            } else {
+                self.add::<T, Exchange<T::Turns>>(stack, &buffers, &images, image);
+            }
         }
     }
 
-    fn add<T: Real, A: Accumulate>(&self, stack: &Stack, buffers: &Buffers, images: Handle) {
+    /// Adds all subgrids to the grid of one image.
+    fn add<T: Real, A: Accumulate>(
+        &self,
+        stack: &Stack,
+        buffers: &Buffers,
+        images: &Handle,
+        image: usize,
+    ) {
+        let pixels = stack.grids.len() * buffers.subgrids * self.area();
         let [rows, columns] = stack.shape.cells;
         // SAFETY: As above. Rows and columns wrap around at the size of the grid.
         unsafe {
@@ -212,9 +232,10 @@ impl Subgridder {
                 CubeDim::new_1d(to_u32(UNITS)),
                 stack.shape.addresses(),
                 BufferArg::from_raw_parts(buffers.origins.clone(), buffers.subgrids),
-                BufferArg::from_raw_parts(images, buffers.subgrids * self.area()),
+                BufferArg::from_raw_parts(images.clone(), pixels),
                 BufferArg::from_raw_parts(self.twiddles.clone(), self.size),
-                BufferArg::from_raw_parts(stack.grid.clone(), 2 * rows * columns),
+                BufferArg::from_raw_parts(stack.grids[image].clone(), 2 * rows * columns),
+                image * buffers.subgrids,
                 buffers.subgrids,
                 rows,
                 columns,
@@ -223,47 +244,33 @@ impl Subgridder {
         }
     }
 
-    /// Reads visibilities from the grid of a stack.
+    /// Reads visibilities from the grids of a stack.
     ///
     /// # Panics
     ///
-    /// Panics if the number of correlations does not suit the responses.
+    /// Panics if the number of correlations does not suit the responses or the stack.
     #[must_use]
     pub fn degrid<T: Real, const C: usize>(
         &self,
         stack: &Stack,
         samples: SubgridSamples<T, C>,
     ) -> Download<'_, [Complex<T>; C]> {
-        self.check_correlations(C);
+        let count = self.images(stack, C);
         let buffers = self.upload(samples.positions, &samples.subgrids);
         let pixels = buffers.subgrids * self.area();
-        let images = self.device.client.empty(pixels * 2 * C * size_of::<T>());
+        let mut images = (self.device.client).empty(count * pixels * 2 * size_of::<T>());
+        for image in 0..count {
+            self.load::<T>(stack, &buffers, &images, image);
+        }
+        if self.responses.is_some() {
+            images = self.respond::<T>(&buffers, images, C);
+        }
         let values = self
             .device
             .client
             .empty(buffers.count * 2 * C * size_of::<T>());
-        let [rows, columns] = stack.shape.cells;
         // SAFETY: As above. Each visibility belongs to one of the subgrids.
         unsafe {
-            load::launch_unchecked::<T>(
-                &self.device.client,
-                workgroups(buffers.subgrids),
-                CubeDim::new_1d(to_u32(UNITS)),
-                stack.shape.addresses(),
-                2 * C,
-                BufferArg::from_raw_parts(buffers.ranges, buffers.subgrids),
-                BufferArg::from_raw_parts(buffers.origins, buffers.subgrids),
-                BufferArg::from_raw_parts(stack.grid.clone(), rows * columns),
-                BufferArg::from_raw_parts(self.twiddles.clone(), self.size),
-                BufferArg::from_raw_parts(self.pixels.clone(), self.area()),
-                self.responses(),
-                BufferArg::from_raw_parts(images.clone(), pixels),
-                buffers.subgrids,
-                rows,
-                columns,
-                self.size,
-                self.responses.is_some(),
-            );
             from_images::launch_unchecked::<T>(
                 &self.device.client,
                 workgroups(buffers.count.div_ceil(UNITS)),
@@ -279,6 +286,55 @@ impl Subgridder {
             );
         }
         self.device.download(values)
+    }
+
+    /// Transforms the parts of the grid of one image that the subgrids cover.
+    fn load<T: Real>(&self, stack: &Stack, buffers: &Buffers, images: &Handle, image: usize) {
+        let [rows, columns] = stack.shape.cells;
+        let pixels = stack.grids.len() * buffers.subgrids * self.area();
+        // SAFETY: As above.
+        unsafe {
+            load::launch_unchecked::<T>(
+                &self.device.client,
+                workgroups(buffers.subgrids),
+                CubeDim::new_1d(to_u32(UNITS)),
+                stack.shape.addresses(),
+                BufferArg::from_raw_parts(buffers.origins.clone(), buffers.subgrids),
+                BufferArg::from_raw_parts(stack.grids[image].clone(), rows * columns),
+                BufferArg::from_raw_parts(self.twiddles.clone(), self.size),
+                BufferArg::from_raw_parts(self.pixels.clone(), self.area()),
+                BufferArg::from_raw_parts(images.clone(), pixels),
+                image * buffers.subgrids,
+                buffers.subgrids,
+                rows,
+                columns,
+                self.size,
+            );
+        }
+    }
+
+    /// Applies the responses to coarse images. Returns those of the correlations.
+    fn respond<T: Real>(&self, buffers: &Buffers, images: Handle, correlations: usize) -> Handle {
+        let pixels = buffers.subgrids * self.area();
+        let apparent = (self.device.client).empty(pixels * 2 * correlations * size_of::<T>());
+        let count = if correlations == 4 { 4 } else { 1 };
+        // SAFETY: As above.
+        unsafe {
+            respond::launch_unchecked::<T>(
+                &self.device.client,
+                workgroups(pixels / UNITS),
+                CubeDim::new_1d(to_u32(UNITS)),
+                2 * correlations,
+                BufferArg::from_raw_parts(buffers.ranges.clone(), buffers.subgrids),
+                self.responses(),
+                BufferArg::from_raw_parts(images, count * pixels),
+                BufferArg::from_raw_parts(apparent.clone(), pixels),
+                buffers.subgrids,
+                self.size,
+                correlations,
+            );
+        }
+        apparent
     }
 }
 
@@ -318,17 +374,70 @@ fn rotate<F: Float, N: Size>(values: Vector<F, N>, c: F, s: F) -> Vector<F, N> {
     values * Vector::new(c) + turned * Vector::new(s)
 }
 
-/// What a feed of two stations measures of an unpolarised source, as `∑ p q*` over the polarisations of
-/// the sky.
+/// `∑ p q*` over two complex numbers each.
 #[cube]
-fn correlate<F: Float>(p: Vector<f32, Const<4>>, q: Vector<f32, Const<4>>) -> Pair<F> {
-    let p = Vector::<F, Const<4>>::cast_from(p);
-    let q = Vector::<F, Const<4>>::cast_from(q);
+fn correlate<F: Float>(p: Vector<F, Const<4>>, q: Vector<F, Const<4>>) -> Pair<F> {
     let (a, b) = (p.extract(0usize), p.extract(1usize));
     let (c, d) = (p.extract(2usize), p.extract(3usize));
     let (e, f) = (q.extract(0usize), q.extract(1usize));
     let (g, h) = (q.extract(2usize), q.extract(3usize));
     pair::<F>(a * e + b * f + c * g + d * h, b * e - a * f + d * g - c * h)
+}
+
+/// A row of a complex 2 × 2 matrix.
+type Row<F> = Vector<F, Const<4>>;
+
+#[cube]
+fn row<F: Float>(a: Pair<F>, b: Pair<F>) -> Row<F> {
+    let mut value = Row::<F>::empty();
+    value.insert(0usize, a.extract(0usize));
+    value.insert(1usize, a.extract(1usize));
+    value.insert(2usize, b.extract(0usize));
+    value.insert(3usize, b.extract(1usize));
+    value
+}
+
+/// Conjugate transpose of a matrix.
+#[cube]
+fn adjoint<F: Float>(x: Row<F>, y: Row<F>) -> (Row<F>, Row<F>) {
+    (
+        row::<F>(
+            pair::<F>(x.extract(0usize), -x.extract(1usize)),
+            pair::<F>(y.extract(0usize), -y.extract(1usize)),
+        ),
+        row::<F>(
+            pair::<F>(x.extract(2usize), -x.extract(3usize)),
+            pair::<F>(y.extract(2usize), -y.extract(3usize)),
+        ),
+    )
+}
+
+/// The matrix `P M Qᴴ`, given the rows of the three matrices.
+#[cube]
+fn sandwich<F: Float>(
+    p: (Row<F>, Row<F>),
+    m: (Row<F>, Row<F>),
+    q: (Row<F>, Row<F>),
+) -> (Row<F>, Row<F>) {
+    // The rows of (M Qᴴ)ᴴ.
+    let (a, b) = (
+        row::<F>(correlate::<F>(m.0, q.0), correlate::<F>(m.0, q.1)),
+        row::<F>(correlate::<F>(m.1, q.0), correlate::<F>(m.1, q.1)),
+    );
+    let (a, b) = adjoint::<F>(a, b);
+    (
+        row::<F>(correlate::<F>(p.0, a), correlate::<F>(p.0, b)),
+        row::<F>(correlate::<F>(p.1, a), correlate::<F>(p.1, b)),
+    )
+}
+
+/// The response of a station to both polarisations of the sky, by feed.
+#[cube]
+fn response<F: Float>(responses: &[Vector<f32, Const<4>>], index: usize) -> (Row<F>, Row<F>) {
+    (
+        Row::<F>::cast_from(responses[2 * index]),
+        Row::<F>::cast_from(responses[2 * index + 1]),
+    )
 }
 
 #[expect(
@@ -346,7 +455,7 @@ fn to_images<F: Float, N: Size>(
     subgrids: usize,
     #[comptime] size: usize,
     #[comptime] terms: usize,
-    #[comptime] has_responses: bool,
+    #[comptime] correlations: usize,
 ) {
     let area = comptime!(size * size);
     let index = group() * UNITS + UNIT_POS as usize;
@@ -369,20 +478,90 @@ fn to_images<F: Float, N: Size>(
         sum += partial;
     }
     let taper = pixels[pixel].extract(1usize);
-    let (re, im) = (sum.extract(0usize), sum.extract(1usize));
-    if comptime!(has_responses) {
-        let p = 2 * (range.extract(2usize) as usize * area + pixel);
-        let q = 2 * (range.extract(3usize) as usize * area + pixel);
-        // The conjugate of what a visibility measures.
-        let x = correlate::<F>(responses[q], responses[p]);
-        let y = correlate::<F>(responses[q + 1], responses[p + 1]);
-        let (a, b) = multiply::<F>(re, im, x);
-        let (c, d) = multiply::<F>(sum.extract(2usize), sum.extract(3usize), y);
-        let scale = F::new(0.5_f32) * taper;
-        images[index] = pair::<F>((a + c) * scale, (b + d) * scale);
+    let first = pair::<F>(sum.extract(0usize), sum.extract(1usize)) * Vector::new(taper);
+    if comptime!(correlations == 1) {
+        images[index] = first;
     } else {
-        images[index] = pair::<F>(re * taper, im * taper);
+        let p = response::<F>(responses, range.extract(2usize) as usize * area + pixel);
+        let q = response::<F>(responses, range.extract(3usize) as usize * area + pixel);
+        // Images are averages of correlations.
+        let half = Vector::new(F::new(0.5_f32));
+        if comptime!(correlations == 2) {
+            let second = pair::<F>(sum.extract(2usize), sum.extract(3usize)) * Vector::new(taper);
+            // The conjugate of what a visibility measures.
+            let x = correlate::<F>(q.0, p.0);
+            let y = correlate::<F>(q.1, p.1);
+            let (a, b) = multiply::<F>(first.extract(0usize), first.extract(1usize), x);
+            let (c, d) = multiply::<F>(second.extract(0usize), second.extract(1usize), y);
+            images[index] = pair::<F>(a + c, b + d) * half;
+        } else {
+            let scale = Vector::new(taper);
+            let xy = pair::<F>(sum.extract(2usize), sum.extract(3usize)) * scale;
+            let yx = pair::<F>(sum.extract(4usize), sum.extract(5usize)) * scale;
+            let yy = pair::<F>(sum.extract(6usize), sum.extract(7usize)) * scale;
+            let measured = (row::<F>(first, xy), row::<F>(yx, yy));
+            // The coherency on the sky.
+            let (x, y) = sandwich::<F>(adjoint::<F>(p.0, p.1), measured, adjoint::<F>(q.0, q.1));
+            let xx = pair::<F>(x.extract(0usize), x.extract(1usize));
+            let xy = pair::<F>(x.extract(2usize), x.extract(3usize));
+            let yx = pair::<F>(y.extract(0usize), y.extract(1usize));
+            let yy = pair::<F>(y.extract(2usize), y.extract(3usize));
+            let area = subgrids * area;
+            images[index] = (xx + yy) * half;
+            images[area + index] = (xx - yy) * half;
+            images[2 * area + index] = (xy + yx) * half;
+            // V = i (YX − XY) / 2
+            let difference = (xy - yx) * half;
+            images[3 * area + index] =
+                pair::<F>(difference.extract(1usize), -difference.extract(0usize));
+        }
     }
+}
+
+/// Applies the responses to coarse images of Stokes I, or of I, Q, U and V. This gives the correlations.
+#[cube(launch_unchecked)]
+fn respond<F: Float, N: Size>(
+    ranges: &[Vector<u32, Const<4>>],
+    responses: &[Vector<f32, Const<4>>],
+    images: &[Pair<F>],
+    apparent: &mut [Vector<F, N>],
+    subgrids: usize,
+    #[comptime] size: usize,
+    #[comptime] correlations: usize,
+) {
+    let area = comptime!(size * size);
+    let index = group() * UNITS + UNIT_POS as usize;
+    let (subgrid, pixel) = (index / area, index % area);
+    if subgrid >= subgrids {
+        terminate!();
+    }
+    let range = ranges[subgrid];
+    let p = response::<F>(responses, range.extract(2usize) as usize * area + pixel);
+    let q = response::<F>(responses, range.extract(3usize) as usize * area + pixel);
+    let mut value = Vector::<F, N>::empty();
+    if comptime!(correlations == 2) {
+        let intensity = images[index];
+        let (re, im) = (intensity.extract(0usize), intensity.extract(1usize));
+        let (a, b) = multiply::<F>(re, im, correlate::<F>(p.0, q.0));
+        let (c, d) = multiply::<F>(re, im, correlate::<F>(p.1, q.1));
+        value.insert(0usize, a);
+        value.insert(1usize, b);
+        value.insert(2usize, c);
+        value.insert(3usize, d);
+    } else {
+        let area = subgrids * area;
+        let (i, q_) = (images[index], images[area + index]);
+        let (u, v) = (images[2 * area + index], images[3 * area + index]);
+        let iv = pair::<F>(-v.extract(1usize), v.extract(0usize));
+        let sky = (row::<F>(i + q_, u + iv), row::<F>(u - iv, i - q_));
+        let (x, y) = sandwich::<F>(p, sky, q);
+        #[unroll]
+        for lane in 0..4usize {
+            value.insert(lane, x.extract(lane));
+            value.insert(comptime!(lane + 4), y.extract(lane));
+        }
+    }
+    apparent[index] = value;
 }
 
 #[cube(launch_unchecked)]
@@ -424,7 +603,7 @@ fn twiddle(cell: usize, pixel: usize, #[comptime] size: usize) -> usize {
     (cell * pixel + (cell + pixel) * comptime!(size / 2)) % size
 }
 
-/// Transforms the images and adds them to the grid. A workgroup does this for one subgrid.
+/// Transforms the images from an offset on and adds them to the grid. A workgroup does this for one subgrid.
 #[expect(
     clippy::too_many_arguments,
     reason = "a kernel gets its data as separate arguments"
@@ -435,6 +614,7 @@ fn add<F: Float, A: Accumulate>(
     images: &[Pair<F>],
     twiddles: &[Pair<F>],
     grid: &[Atomic<A::Cell>],
+    offset: usize,
     subgrids: usize,
     rows: usize,
     columns: usize,
@@ -445,7 +625,7 @@ fn add<F: Float, A: Accumulate>(
         terminate!();
     }
     let runs = comptime!(size * size / UNITS);
-    let first = subgrid * comptime!(size * size);
+    let first = (offset + subgrid) * comptime!(size * size);
     let mut partial = Shared::<[Pair<F>]>::new_slice(comptime!(size * size));
     for run in 0..runs {
         let index = run * UNITS + UNIT_POS as usize;
@@ -484,25 +664,23 @@ fn add<F: Float, A: Accumulate>(
     }
 }
 
-/// Transforms parts of the grid to images, and applies the responses and the taper.
+/// Transforms parts of the grid to images from an offset on, and applies the taper.
 #[expect(
     clippy::too_many_arguments,
     reason = "a kernel gets its data as separate arguments"
 )]
 #[cube(launch_unchecked, address_type = "dynamic")]
-fn load<F: Float, N: Size>(
-    ranges: &[Vector<u32, Const<4>>],
+fn load<F: Float>(
     origins: &[Vector<u32, Const<2>>],
     grid: &[Pair<F>],
     twiddles: &[Pair<F>],
     pixels: &[Pair<F>],
-    responses: &[Vector<f32, Const<4>>],
-    images: &mut [Vector<F, N>],
+    images: &mut [Pair<F>],
+    offset: usize,
     subgrids: usize,
     rows: usize,
     columns: usize,
     #[comptime] size: usize,
-    #[comptime] has_responses: bool,
 ) {
     let subgrid = group();
     if subgrid >= subgrids {
@@ -528,7 +706,6 @@ fn load<F: Float, N: Size>(
         partial[pixel * size + row] = pair::<F>(re, im);
     }
     sync_cube();
-    let range = ranges[subgrid];
     for run in 0..runs {
         let index = run * UNITS + UNIT_POS as usize;
         let (column, row) = (index / size, index % size);
@@ -543,23 +720,6 @@ fn load<F: Float, N: Size>(
         }
         let pixel = row * size + column;
         let taper = pixels[pixel].extract(1usize);
-        let (re, im) = (re * taper, im * taper);
-        let mut value = Vector::<F, N>::empty();
-        if comptime!(has_responses) {
-            let p = 2 * (range.extract(2usize) as usize * area + pixel);
-            let q = 2 * (range.extract(3usize) as usize * area + pixel);
-            let x = correlate::<F>(responses[p], responses[q]);
-            let y = correlate::<F>(responses[p + 1], responses[q + 1]);
-            let (a, b) = multiply::<F>(re, im, x);
-            let (c, d) = multiply::<F>(re, im, y);
-            value.insert(0usize, a);
-            value.insert(1usize, b);
-            value.insert(2usize, c);
-            value.insert(3usize, d);
-        } else {
-            value.insert(0usize, re);
-            value.insert(1usize, im);
-        }
-        images[subgrid * area + pixel] = value;
+        images[(offset + subgrid) * area + pixel] = pair::<F>(re * taper, im * taper);
     }
 }

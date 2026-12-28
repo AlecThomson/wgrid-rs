@@ -136,7 +136,6 @@ pub struct RawMemory {
 #[derive(Debug)]
 pub struct Handle<T: Real> {
     plan: Plan<'static, T>,
-    pixels: usize,
     /// Absent if the plan uses the threads that all plans share.
     pool: Option<ThreadPool>,
 }
@@ -178,6 +177,7 @@ const fn read_image(image: &Image) -> wgridrs::Image {
 unsafe fn read_a_terms(a_terms: &ATerms) -> Result<wgridrs::ATerms<'static>, Error> {
     let polarisation = match a_terms.polarisation {
         0 => Polarisation::Intensity,
+        1 => Polarisation::Full,
         unknown => return Err(Error::Polarisation(unknown)),
     };
     // SAFETY: guaranteed by the caller.
@@ -226,8 +226,7 @@ unsafe fn read_options<T: Real>(options: &Options) -> Result<wgridrs::Options<'s
 
 /// # Safety
 ///
-/// The arrays of the A-terms must have the documented lengths. There must be two weights for each of their
-/// rows, and `result` must have the number of pixels of the image.
+/// The arrays of the A-terms, the weights and the result must have the documented lengths.
 unsafe fn weight_image<T: Real>(
     image: &Image,
     a_terms: &ATerms,
@@ -237,11 +236,13 @@ unsafe fn weight_image<T: Real>(
     let image = read_image(image);
     // SAFETY: guaranteed by the caller.
     let weights = unsafe {
-        let weight_of_row = slice(weight_of_row.cast(), a_terms.rows);
-        wgridrs::weight_image(&image, &read_a_terms(a_terms)?, weight_of_row)?
+        let a_terms = read_a_terms(a_terms)?;
+        let correlations = a_terms.polarisation.correlations();
+        let weight_of_row = slice(weight_of_row, correlations * a_terms.set_of_row.len());
+        wgridrs::weight_image(&image, &a_terms, weight_of_row)?
     };
-    // SAFETY: guaranteed by the caller. The image is valid, so the number of pixels does not overflow.
-    unsafe { slice_mut(result, image.pixels()) }.copy_from_slice(&weights);
+    // SAFETY: guaranteed by the caller.
+    unsafe { slice_mut(result, weights.len()) }.copy_from_slice(&weights);
     Ok(())
 }
 
@@ -276,28 +277,27 @@ unsafe fn make_plan<T: Real>(
     // SAFETY: guaranteed by the caller.
     let baselines = unsafe { read_baselines(baselines) };
     let image = read_image(image);
-    let correlations = if options.a_terms.is_null() { 1 } else { 2 };
+    let pool = make_pool(options.threads)?;
+    let mask = options.mask;
+    // SAFETY: guaranteed by the caller.
+    let options = unsafe { read_options(options)? };
+    let correlations =
+        (options.a_terms.as_ref()).map_or(1, |a_terms| a_terms.polarisation.correlations());
     let visibilities = correlations * baselines.visibilities();
     // SAFETY: guaranteed by the caller.
     let (weights, mask) = unsafe {
         (
             (!weights.is_null()).then(|| slice(weights, visibilities).into()),
-            (!options.mask.is_null()).then(|| slice(options.mask, visibilities).into()),
+            (!mask.is_null()).then(|| slice(mask, visibilities).into()),
         )
     };
-    let pool = make_pool(options.threads)?;
     let options = wgridrs::Options {
         weights,
         mask,
-        // SAFETY: guaranteed by the caller.
-        ..unsafe { read_options(options)? }
+        ..options
     };
     let plan = install(pool.as_ref(), || wgridrs::plan(baselines, &image, options))?;
-    Ok(Handle {
-        plan,
-        pixels: image.pixels(),
-        pool,
-    })
+    Ok(Handle { plan, pool })
 }
 
 /// # Safety
@@ -312,7 +312,7 @@ unsafe fn grid<T: Real, V: Real>(
     let (visibilities, image) = unsafe {
         (
             slice(visibilities, handle.plan.visibilities()),
-            slice_mut(image, handle.pixels),
+            slice_mut(image, handle.plan.pixels()),
         )
     };
     let result = install(handle.pool.as_ref(), || {
@@ -333,7 +333,7 @@ unsafe fn grid_from<T: Real>(
 ) -> bool {
     let context = Context(context);
     // SAFETY: guaranteed by the caller.
-    let image = unsafe { slice_mut(image, handle.pixels) };
+    let image = unsafe { slice_mut(image, handle.plan.pixels()) };
     let read = |run: Run, visibilities: &mut [Complex<T>]| {
         // SAFETY: guaranteed by the caller.
         unsafe { read(context.get(), &run.into(), visibilities.as_mut_ptr()) };
@@ -355,7 +355,7 @@ unsafe fn degrid<T: Real, V: Real>(
     // SAFETY: guaranteed by the caller.
     let (image, visibilities) = unsafe {
         (
-            slice(image, handle.pixels),
+            slice(image, handle.plan.pixels()),
             slice_mut(visibilities, handle.plan.visibilities()),
         )
     };
@@ -459,8 +459,7 @@ macro_rules! define {
         ///
         /// # Safety
         ///
-        /// The arrays of the A-terms must have the documented lengths. There must be two weights for each
-        /// of their rows, and `weights` must have the number of pixels of the image.
+        /// The arrays of the A-terms, and the other two, must have the documented lengths.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $weight_image(
             image: &Image,

@@ -14,28 +14,50 @@ pub enum Polarisation {
     /// The diagonal correlations, XX and YY or RR and LL, and the image of Stokes I, their average.
     #[default]
     Intensity,
+    /// All four correlations, XX, XY, YX and YY, and the images of Stokes I, Q, U and V.
+    Full,
 }
 
 impl Polarisation {
     /// Number of visibilities for each row and channel.
-    pub(crate) const fn correlations(self) -> usize {
+    #[must_use]
+    pub const fn correlations(self) -> usize {
         match self {
             Self::Intensity => 2,
+            Self::Full => 4,
         }
+    }
+
+    /// Number of images.
+    #[must_use]
+    pub const fn images(self) -> usize {
+        match self {
+            Self::Intensity => 1,
+            Self::Full => 4,
+        }
+    }
+
+    /// Number of images that [`weight_image`](crate::weight_image) computes.
+    #[must_use]
+    pub const fn weight_images(self) -> usize {
+        self.images() * (self.images() + 1) / 2
     }
 }
 
 /// Response of a station in one direction, by feed and polarisation of the sky.
-#[cfg(feature = "gpu")]
 pub(crate) type Jones = [[Complex<f32>; 2]; 2];
 
 /// Responses of the stations that depend on direction, for [`Options::a_terms`](crate::Options::a_terms).
 ///
 /// A row between the stations `p` and `q` measures `V = ∑ A_p B A_qᴴ exp(−i phase)` over the pixels, where
-/// `B` is the intensity times the identity matrix. A plan with A-terms has two visibilities for each row
-/// and channel, one after the other: the diagonal elements of `V`, that is XX and YY or RR and LL. The
-/// image that [`grid`](crate::grid) computes is their average, which is Stokes I. Weights and masks have an entry for each
-/// of them.
+/// `B = [[I + Q, U + iV], [U − iV, I − Q]]` is the coherency of the sky.
+///
+/// A plan with A-terms has several visibilities for each row and channel, one after the other. They are
+/// elements of `V`, and weights and masks have an entry for each of them. The images that
+/// [`grid`](crate::grid) computes are averages of correlations. [`Polarisation`] chooses between:
+///
+/// - the diagonal, that is XX and YY or RR and LL, and an image of Stokes I, for a sky without polarisation;
+/// - all of `V` by rows, and images of Stokes I, Q, U and V, one after the other.
 ///
 /// ```
 /// use num_complex::Complex;
@@ -66,7 +88,7 @@ pub(crate) type Jones = [[Complex<f32>; 2]; 2];
 #[derive(Debug, Clone, Default)]
 pub struct ATerms<'a> {
     /// Response of every station in the directions of [`raster`], for one set after the other. The first
-    /// index of a matrix is the feed, the second the polarisation of the sky.
+    /// index of a matrix is the feed, the second the polarisation X or Y of the sky.
     ///
     /// A set can be a time interval, a frequency or a pointing.
     pub responses: Cow<'a, [[[Complex<f32>; 2]; 2]]>,
