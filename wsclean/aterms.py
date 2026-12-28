@@ -1,6 +1,6 @@
 """Makes A-terms for WSClean, and checks its predictions with them against direct sums.
 
-    aterms.py images <ms> <name> <degrees> <integrations per A-term> [<pixels>]
+    aterms.py images <ms> <name> <degrees> <integrations per A-term> [<pixels>] [exact]
     aterms.py small <ms> <copy> <integrations> [<first integration>]
     aterms.py model <name>
     aterms.py check <ms> <name> [<integrations per A-term>]
@@ -8,10 +8,10 @@
     aterms.py zeros <ms>
 
 `images` writes <name>.fits and <name>.conf, for -aterm-config. The gains are Gaussian beams of 1.3 degrees that
-differ between antennas and drift. `small` copies some integrations. `model` puts a few sources into a model
-image with the header of <name>-dirty.fits, and `check` compares what WSClean predicted from it with a direct sum.
-`clear` removes predictions, and `zeros` prints how many visibilities WSClean predicted, by channel, time and
-length of the baseline.
+differ between antennas and drift. With `exact`, EveryBeam does not smooth them, and takes the nearest pixel.
+`small` copies some integrations. `model` puts a few sources into a model image with the header of
+<name>-dirty.fits, and `check` compares what WSClean predicted from it with a direct sum. `clear` removes
+predictions, and `zeros` prints how many visibilities WSClean predicted, by channel, time and length of the baseline.
 """
 
 import sys
@@ -48,7 +48,7 @@ def centres(times, step, each):
     return times[0] + step * (each * np.arange(count) + (each - 1) / 2)
 
 
-def images(ms, name, degrees, each, size=128):
+def images(ms, name, degrees, each, size=128, *exact):
     times, step = integrations(ms)
     middle = centres(times, step, each)
     antennas = ct.table(f"{ms}::ANTENNA", ack=False).nrows()
@@ -83,6 +83,8 @@ def images(ms, name, degrees, each, size=128):
     fits.writeto(f"{name}.fits", cube, header, overwrite=True)
     with open(f"{name}.conf", "w") as config:
         config.write(f"aterms = [ diagonal ]\ndiagonal.images = [ {name}.fits ]\n")
+        if exact:
+            config.write("diagonal.downsample = false\n")
     print(f"{name}: {len(middle)} times, {antennas} antennas, every {interval:.0f} s")
 
 
@@ -167,7 +169,7 @@ def zeros(ms):
 if __name__ == "__main__":
     command, *arguments = sys.argv[1:]
     if command == "images":
-        images(*arguments[:2], float(arguments[2]), *map(int, arguments[3:]))
+        images(*arguments[:2], float(arguments[2]), *map(int, arguments[3:5]), *arguments[5:])
     elif command == "small":
         small(*arguments)
     elif command == "model":

@@ -27,19 +27,22 @@ rm -rf run/small.ms
 aterms small "$ms" run/small.ms 40 2
 aterms images run/small.ms run/error-slow 7 10 512
 aterms images run/small.ms run/error-fast 7 1 256
+# The errors above are mostly those of smoothing the gains. Here, the pixels contain all directions that wgridrs asks for,
+# as they cover its grid of 10240 cells, and are so fine that the nearest one is close to those of IDG.
+aterms images run/small.ms run/error-exact 7.1111111 10 960 exact
 logged error-dirty ours -name run/error -no-update-model-required run/small.ms
 aterms model run/error
 for gridder in "ours -gridder wgridrs -wgridrs-gpu 0" "ours -gridder wgridrs" \
     "idg -gridder idg -idg-mode gpu" "idg -gridder idg -idg-mode cpu"; do
     echo "== $gridder"
-    for case in none slow fast; do
+    for case in none slow fast exact; do
         for suffix in model model-pb model-fpb; do
             ln -sf "error-$suffix.fits" "run/error-$case-$suffix.fits"
         done
         options=()
         each=()
         case $case in
-            slow) each=(10) ;;
+            slow | exact) each=(10) ;;
             fast) each=(1) ;;
         esac
         [ $case = none ] || options=(-aterm-config "run/error-$case.conf" -aterm-kernel-size 16)
