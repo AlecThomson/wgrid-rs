@@ -25,7 +25,7 @@ loop over w-planes: gridding, FFT and w-screen.
 - Phases 6 and 7 share their code. Their parts, in this order:
   1. Phase 6: subgrids without A-terms, where they are faster. Done for GPUs.
   2. Phase 7: A-terms for all polarisations, in the library and in WSClean. Done.
-  3. Phase 7: A-terms on the CPU. Done in the library. WSClean still asks for a GPU.
+  3. Phase 7: A-terms on the CPU, in the library and in WSClean. Done.
   4. Benchmarks of all of this, with a comparison with IDG in WSClean on real data.
 
 ## Phases
