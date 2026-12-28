@@ -190,8 +190,8 @@ def weight_image(
     intensity, as dividing by the sum of weights does without A-terms. Dividing by its square root
     instead gives an image with uniform noise. Other packages call this the average beam.
 
-    For ``"full"``, each pixel has a symmetric 4 × 4 matrix, whose rows and columns stand for Stokes
-    I, Q, U and V. The images that `grid` computes are its product with the Stokes parameters on
+    For ``"full"``, each pixel has a symmetric matrix, whose rows and columns stand for Stokes I, Q,
+    U and V. The images that `grid` computes are its product with the Stokes parameters on
     the sky, and solving for these corrects the leakage between them. The result has another axis
     at the start, for the ten elements II, IQ, IU, IV, QQ, QU, QV, UU, UV and VV.
 
