@@ -36,11 +36,12 @@ uv run pytest
 ```
 
 To see which lines the Rust tests run, install
-[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov). CI also does this with Vulkan and with the tests
+[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) and [cargo-nextest](https://nexte.st). Use one
+thread per test, because threads that share counters are many times slower. CI also does this with Vulkan and with the tests
 of the other languages, and sends the results to [Codecov](https://codecov.io/gh/AlecThomson/wgrid-rs):
 
 ```bash
-cargo llvm-cov --workspace --open
+RAYON_NUM_THREADS=1 cargo llvm-cov nextest --workspace --open
 ```
 
 ## Build the documentation

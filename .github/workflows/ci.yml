@@ -82,16 +82,20 @@ jobs:
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with:
-          tool: cargo-llvm-cov@0.9.4
+          tool: cargo-llvm-cov@0.9.4,cargo-nextest@0.9.154
       - run: sudo apt-get update && sudo apt-get install --yes mesa-vulkan-drivers
         if: matrix.tests != 'cpu'
-      - run: cargo llvm-cov --workspace --locked --ignore-filename-regex "$IGNORE" --codecov --output-path rust.json
+      - run: cargo llvm-cov nextest --workspace --locked --ignore-filename-regex "$IGNORE" --codecov --output-path rust.json
         if: matrix.tests == 'cpu'
+        env: &one-thread
+          # Threads that share counters are many times slower. nextest runs each test in its own process.
+          RAYON_NUM_THREADS: 1
       - run: >-
-          cargo llvm-cov --package wgridrs --package wgridrs-gpu --package wgridrs-testkit
+          cargo llvm-cov nextest --package wgridrs --package wgridrs-gpu --package wgridrs-testkit
           --features wgridrs-testkit/vulkan --locked
           --ignore-filename-regex "$IGNORE" --codecov --output-path rust.json
         if: matrix.tests == 'vulkan'
+        env: *one-thread
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: matrix.tests == 'bindings'
       - name: Test the bindings
@@ -100,7 +104,7 @@ jobs:
         run: |
           source <(cargo llvm-cov show-env --sh)
           # The cache can hold results of earlier runs.
-          cargo llvm-cov clean --workspace --profraw-only
+          cargo llvm-cov clean --profraw-only
           cmake -S crates/wgridrs-c -B target -DBUILD_SHARED_LIBS=ON -DWGRIDRS_GPU=vulkan
           cmake --build target
           ctest --test-dir target --output-on-failure

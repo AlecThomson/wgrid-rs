@@ -33,6 +33,10 @@ mean that everything it stands for was tested:
 - Metal, CUDA and HIP are not included, and neither are examples in the documentation of Rust, which need a
   nightly compiler.
 
+The counters are shared by all threads of a process, so threads that run the same loops wait for each other. With
+several threads per test, the job for the CPU took 26 minutes, 14 of them in the test of the memory estimate. Each
+Rust test therefore runs in its own process with one thread. The tests of the bindings use several threads.
+
 ## Comparing with ducc
 
 ducc is much slower if it is not compiled for the host CPU, or if `OMP_NUM_THREADS` is 1, which clusters
