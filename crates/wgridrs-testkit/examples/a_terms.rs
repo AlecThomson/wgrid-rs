@@ -1,4 +1,4 @@
-//! Times gridding with and without A-terms on a GPU, and compares the former with direct sums.
+//! Times gridding with and without A-terms, and compares the former with direct sums.
 //!
 //! The arguments are the numbers of pixels, stations, integrations and channels. The field has the same
 //! size for any number of pixels.

@@ -1,6 +1,4 @@
-//! Checks gridding with A-terms on GPUs against direct sums.
-
-#![cfg(feature = "gpu")]
+//! Checks gridding with A-terms against direct sums.
 
 use std::error::Error;
 

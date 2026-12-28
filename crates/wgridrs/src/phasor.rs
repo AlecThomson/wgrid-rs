@@ -1,5 +1,6 @@
 //! Complex exponentials written so that the compiler can vectorise loops over them.
 
+use fearless_simd::prelude::*;
 use num_complex::Complex;
 
 use crate::Real;
@@ -57,6 +58,29 @@ fn polynomial<T: Real, const N: usize>(coefficients: &[T; N], x: T) -> T {
 fn reduce(turns: f64) -> f64 {
     const SHIFT: f64 = 6_755_399_441_055_744.0;
     turns - ((turns + SHIFT) - SHIFT)
+}
+
+/// Computes the real and imaginary parts of `exp(2πi turns)`.
+#[inline(always)]
+pub(crate) fn vector<S: Simd, T: Real>(simd: S, turns: T::Vector<S>) -> [T::Vector<S>; 2] {
+    let r = turns - turns.round_ties_even();
+    let r2 = r * r;
+    let s = r * vector_polynomial::<S, T>(simd, T::SIN, r2);
+    let c = vector_polynomial::<S, T>(simd, T::COS, r2);
+    [c.mul_sub(c, s * s), (s + s) * c]
+}
+
+#[inline(always)]
+fn vector_polynomial<S: Simd, T: Real>(
+    simd: S,
+    coefficients: &[T],
+    x: T::Vector<S>,
+) -> T::Vector<S> {
+    let mut value = T::Vector::<S>::splat(simd, coefficients[0]);
+    for &c in &coefficients[1..] {
+        value = value.mul_add(x, T::Vector::<S>::splat(simd, c));
+    }
+    value
 }
 
 /// Computes `exp(2πi turns)` given the coefficients for the precision `T`.

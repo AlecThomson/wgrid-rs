@@ -15,8 +15,8 @@ use crate::shared::Chunks;
 use crate::visibilities::{OUTPUT_CHUNK, Source, Visibilities};
 
 mod kernels;
-#[cfg(feature = "subgrid-prototype")]
-pub mod subgrid;
+mod pixels;
+pub(crate) mod subgrids;
 mod tile;
 mod transform;
 
@@ -268,4 +268,24 @@ fn transpose<T: Real>(image: &[T], width: usize, result: &mut [T]) {
                 *value = row[column];
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every instruction set that this CPU supports.
+    pub(super) fn levels() -> impl Iterator<Item = Level> {
+        let best = Level::new();
+        #[cfg(target_arch = "x86_64")]
+        let others = [
+            best.as_sse4_2().map(Level::Sse4_2),
+            best.as_avx2().map(Level::Avx2),
+        ];
+        #[cfg(not(target_arch = "x86_64"))]
+        let others = [None; 2];
+        [Level::baseline(), best]
+            .into_iter()
+            .chain(others.into_iter().flatten())
+    }
 }

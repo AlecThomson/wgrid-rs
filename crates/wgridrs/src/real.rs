@@ -64,6 +64,10 @@ mod internal {
         /// Kernels for `(u, v, w)`.
         const WIDE_KERNELS: &'static [Parameters];
 
+        /// Taylor coefficients of `sin(πr) / r` and `cos(πr)` in powers of `r²`, highest order first.
+        const SIN: &'static [Self];
+        const COS: &'static [Self];
+
         /// Relative distance between adjacent numbers.
         const PRECISION: f64;
 
@@ -82,6 +86,8 @@ mod internal {
         const PRECISION: f64 = Self::EPSILON as f64;
         const FLAT_KERNELS: &'static [Parameters] = table::FLAT_SINGLE;
         const WIDE_KERNELS: &'static [Parameters] = table::WIDE_SINGLE;
+        const SIN: &'static [Self] = &phasor::SIN_SINGLE;
+        const COS: &'static [Self] = &phasor::COS_SINGLE;
 
         #[inline(always)]
         fn to_f64_exact(self) -> f64 {
@@ -105,6 +111,8 @@ mod internal {
         const PRECISION: Self = Self::EPSILON;
         const FLAT_KERNELS: &'static [Parameters] = table::FLAT_DOUBLE;
         const WIDE_KERNELS: &'static [Parameters] = table::WIDE_DOUBLE;
+        const SIN: &'static [Self] = &phasor::SIN_DOUBLE;
+        const COS: &'static [Self] = &phasor::COS_DOUBLE;
 
         #[inline(always)]
         fn to_f64_exact(self) -> f64 {

@@ -220,24 +220,10 @@ pub(super) fn drain_row<T: Real>(level: Level, cells: &mut [T], grid: &mut [Comp
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::levels;
     use super::*;
     use crate::kernel::Parameters;
     use crate::real::Internal;
-
-    /// Every instruction set that this CPU supports.
-    fn levels() -> impl Iterator<Item = Level> {
-        let best = Level::new();
-        #[cfg(target_arch = "x86_64")]
-        let others = [
-            best.as_sse4_2().map(Level::Sse4_2),
-            best.as_avx2().map(Level::Avx2),
-        ];
-        #[cfg(not(target_arch = "x86_64"))]
-        let others = [None; 2];
-        [Level::baseline(), best]
-            .into_iter()
-            .chain(others.into_iter().flatten())
-    }
 
     /// Kernel values along one axis, without SIMD.
     fn scalar(kernel: &Polynomials<f64>, x: f64) -> Vec<f64> {

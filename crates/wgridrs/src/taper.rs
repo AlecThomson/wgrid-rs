@@ -1,29 +1,20 @@
 //! The taper of subgrids, and the error that comes from their size.
 
-#[cfg(feature = "gpu")]
-use std::{f64::consts::TAU, sync::Arc};
+use std::f64::consts::TAU;
+use std::sync::Arc;
 
-#[cfg(feature = "gpu")]
-use num_complex::Complex64;
-#[cfg(feature = "gpu")]
+use num_complex::{Complex, Complex64};
 use rayon::prelude::*;
-#[cfg(feature = "gpu")]
 use rustfft::{Fft, FftPlanner};
 
-#[cfg(feature = "gpu")]
+use crate::Real;
 use crate::a_terms::{ATerms, Raster};
-#[cfg(feature = "gpu")]
-use crate::layout::Axis;
-#[cfg(any(feature = "gpu", feature = "subgrid-prototype"))]
-use crate::layout::Layout;
+use crate::layout::{Axis, Layout};
 
 /// The function `exp(β (√(1 − 4x²) − 1))` on `[−1/2, 1/2]`, the extent of a coarse image.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Taper {
     beta: f64,
-    /// Coordinate of the image edge.
-    #[cfg(feature = "subgrid-prototype")]
-    pub(crate) edge: f64,
 }
 
 impl Taper {
@@ -31,7 +22,6 @@ impl Taper {
     ///
     /// Rounding adds noise of the same strength to all cells of a subgrid, and thus to all pixels of its
     /// image. The final division amplifies it at the edge.
-    #[cfg(feature = "gpu")]
     pub(crate) fn new(layout: &Layout, epsilon: f64, limit: f64, precision: f64) -> Self {
         /// Noise in units of the precision. Measurements gave 0.7 to 1.4.
         const NOISE: f64 = 2.0;
@@ -44,7 +34,6 @@ impl Taper {
     }
 
     /// The taper that `epsilon` needs without rounding errors, for the image of a layout.
-    #[cfg(any(feature = "gpu", feature = "subgrid-prototype"))]
     pub(crate) fn unlimited(layout: &Layout, epsilon: f64) -> Self {
         let edge = [layout.rows, layout.columns]
             .map(|axis| 0.5 * axis.pixels as f64 / axis.cells as f64)
@@ -57,16 +46,12 @@ impl Taper {
     pub(crate) fn up_to(edge: f64, epsilon: f64) -> Self {
         // The transform falls to exp(−β) of its peak. The final division amplifies this by the
         // inverse of the taper, so their ratio has to reach epsilon.
-        let beta = -epsilon.ln() / (1.0 - 4.0 * edge * edge).sqrt();
         Self {
-            beta,
-            #[cfg(feature = "subgrid-prototype")]
-            edge,
+            beta: -epsilon.ln() / (1.0 - 4.0 * edge * edge).sqrt(),
         }
     }
 
     /// Ratio by which the taper and its division increase noise in the image, relative to the signal.
-    #[cfg(feature = "gpu")]
     fn amplification(self, layout: &Layout) -> f64 {
         const POINTS: usize = 64;
         let mean_square = |edge: f64, f: &dyn Fn(f64) -> f64| {
@@ -82,7 +67,6 @@ impl Taper {
     }
 
     /// The pixels of a coarse image with `size` pixels along each axis, by rows.
-    #[cfg(feature = "gpu")]
     pub(crate) fn pixels(self, layout: &Layout, size: usize) -> Vec<Pixel> {
         let axes = [layout.rows, layout.columns];
         (0..size * size)
@@ -110,7 +94,6 @@ impl Taper {
 }
 
 /// A pixel of a coarse image.
-#[cfg(feature = "gpu")]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Pixel {
     pub(crate) taper: f64,
@@ -121,7 +104,6 @@ pub(crate) struct Pixel {
 }
 
 /// Measures how much of the visibilities would fall outside their subgrids, for some of the responses.
-#[cfg(feature = "gpu")]
 pub(crate) struct Probe {
     /// Number of pixels along each axis of the raster.
     pub(crate) size: usize,
@@ -133,7 +115,6 @@ pub(crate) struct Probe {
     inverse: Arc<dyn Fft<f64>>,
 }
 
-#[cfg(feature = "gpu")]
 impl Probe {
     /// Number of rows whose responses are used.
     const ROWS: usize = 16;
@@ -170,6 +151,7 @@ impl Probe {
     }
 
     /// Without A-terms.
+    #[cfg(feature = "gpu")]
     pub(crate) fn uniform(size: usize, layout: &Layout) -> Self {
         Self::new(vec![vec![Complex64::ONE; size * size]], size, layout)
     }
@@ -204,13 +186,15 @@ impl Probe {
                         value * Complex64::from_polar(pixel.taper, TAU * offset * pixel.screen)
                     })
                     .collect();
-                transform(&*self.forward, &mut values);
+                let mut scratch = vec![Complex64::ZERO; self.forward.get_inplace_scratch_len()];
+                transform(&*self.forward, &mut values, &mut scratch);
                 for (cell, value) in values.iter_mut().enumerate() {
                     if distance(cell / size).max(distance(cell % size)) <= margin {
                         *value = Complex64::ZERO;
                     }
                 }
-                transform(&*self.inverse, &mut values);
+                scratch.resize(self.inverse.get_inplace_scratch_len(), Complex64::ZERO);
+                transform(&*self.inverse, &mut values, &mut scratch);
                 (values.iter().zip(pixels))
                     .filter(|(_, pixel)| pixel.inside)
                     .map(|(value, pixel)| value.norm_sqr() / (pixel.taper * pixel.taper))
@@ -228,11 +212,14 @@ impl Probe {
 }
 
 /// Transforms a square array along both axes, which returns it to its original order.
-#[cfg(feature = "gpu")]
-fn transform(fft: &dyn Fft<f64>, values: &mut [Complex64]) {
+pub(crate) fn transform<T: Real>(
+    fft: &dyn Fft<T>,
+    values: &mut [Complex<T>],
+    scratch: &mut [Complex<T>],
+) {
     let size = fft.len();
     for _ in 0..2 {
-        fft.process(values);
+        fft.process_with_scratch(values, scratch);
         for row in 0..size {
             for column in 0..row {
                 values.swap(row * size + column, column * size + row);

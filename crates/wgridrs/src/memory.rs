@@ -5,7 +5,6 @@ use crate::a_terms::{ATerms, Raster};
 use crate::gpu;
 use crate::index::Index;
 use crate::layout::MAX_CELLS;
-#[cfg(feature = "gpu")]
 use crate::patches::Subgrids;
 use crate::{Device, Error, Image, Options, Real, WTerm, cost, cpu, kernel};
 
@@ -76,32 +75,29 @@ pub fn memory<T: Real>(image: &Image, options: &Options<'_, T>) -> Result<Memory
     Ok(memory)
 }
 
-#[cfg_attr(
-    not(feature = "gpu"),
-    expect(
-        clippy::extra_unused_type_parameters,
-        reason = "only GPUs have A-terms"
-    )
-)]
 fn with_a_terms<T: Real>(
     image: &Image,
     a_terms: &ATerms<'_>,
     device: Device,
 ) -> Result<Memory, Error> {
-    Raster::new(image, a_terms.extent)?;
-    #[cfg(feature = "gpu")]
-    let correlations = a_terms.polarisation.correlations();
-    match device {
-        Device::Cpu => Err(Error::ATermDevice),
+    let raster = Raster::new(image, a_terms.extent)?;
+    let polarisation = a_terms.polarisation;
+    let (fixed, per_visibility) = match device {
+        Device::Cpu => (
+            cpu::subgrids::fixed_memory::<T>(image.size, &raster, polarisation),
+            0,
+        ),
         #[cfg(feature = "gpu")]
-        Device::Gpu(_) => Ok(Memory {
-            fixed: gpu::fixed_memory::<T>(image.size, a_terms.polarisation.images())
+        Device::Gpu(_) => (
+            gpu::fixed_memory::<T>(image.size, polarisation.images())
                 + gpu::subgrids::fixed_memory(&a_terms.responses),
-            per_visibility: (Subgrids::PER_VISIBILITY
-                + gpu::subgrids::per_visibility::<T>(correlations))
-            .max(Subgrids::PEAK_BY_BASELINE),
-        }),
+            gpu::subgrids::per_visibility::<T>(polarisation.correlations()),
+        ),
         #[cfg(not(feature = "gpu"))]
-        Device::Gpu(index) => Err(Error::NoDevice(index)),
-    }
+        Device::Gpu(index) => return Err(Error::NoDevice(index)),
+    };
+    Ok(Memory {
+        fixed,
+        per_visibility: (Subgrids::PER_VISIBILITY + per_visibility).max(Subgrids::PEAK_BY_BASELINE),
+    })
 }

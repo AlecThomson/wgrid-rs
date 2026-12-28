@@ -98,8 +98,6 @@ the responses of two stations spread a visibility. For dishes, it is their diame
 Making a plan measures how much some of the responses spread, and fails if the result would miss the
 accuracy. A larger extent then helps. In single precision, the limit is about 5 × 10⁻⁵.
 
-For now, A-terms need a GPU.
-
 Without A-terms, dividing an image by the sum of weights gives the intensity. With them, each pixel has its own
 sum of weights, which `weight_image` computes. Other packages call this the average beam. Dividing by its
 square root instead gives an image with uniform noise, for example for deconvolution. Divide the model from

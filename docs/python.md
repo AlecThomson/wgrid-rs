@@ -111,7 +111,7 @@ Run on a GPU, here the first one:
 :dedent:
 ```
 
-Apply the [responses of the stations](conventions.md#a-terms), which needs a GPU. Here `beam` is your
+Apply the [responses of the stations](conventions.md#a-terms). Here `beam` is your
 function for the 2 × 2 responses of a station in a grid of directions:
 
 ```{literalinclude} ../crates/wgridrs-python/tests/test_guide.py

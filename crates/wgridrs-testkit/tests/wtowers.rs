@@ -1,15 +1,13 @@
-//! Checks the gridder and the prototype of w-towers against the w-towers of ska-sdp-func.
+//! Checks the gridder against the w-towers of ska-sdp-func.
 //!
 //! The accuracy of ska-sdp-func follows from the size of its kernels and subgrids. With the
 //! parameters used here, it is limited to a few 10⁻⁵.
 
 use std::error::Error;
 
-use num_complex::Complex64;
 use ska_sdp_func::WTowers;
-use wgridrs::subgrid::{ATerms, RowATerms, SubgridPlan};
 use wgridrs::{Image, Options, WTerm};
-use wgridrs_testkit::{Array, Jones, Observation, direct, random_phasors, relative_l2};
+use wgridrs_testkit::{Array, Observation, direct, random_phasors, relative_l2};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -73,34 +71,15 @@ fn reference_agrees_with_the_direct_sums() -> TestResult {
 }
 
 #[test]
-fn gridders_agree_with_the_reference() -> TestResult {
+fn gridder_agrees_with_the_reference() -> TestResult {
     const EPSILON: f64 = 1e-6;
     let observation = observation(24, 16);
     let baselines = observation.baselines();
     let visibilities = random_phasors(baselines.visibilities(), 1);
-    let row = RowATerms {
-        slot: 0,
-        stations: [0; 2],
-    };
-    let rows = vec![row; observation.uvw.len()];
-    let identity = ATerms {
-        rows: &rows,
-        response: |_, _, _| Jones::IDENTITY.0,
-        support: 0,
-    };
     for geometry in wide_fields([480, 400]) {
         let image = random_image(&geometry);
         let gridded = REFERENCE.grid(&baselines, &geometry, &visibilities)?;
         let degridded = REFERENCE.degrid(&baselines, &geometry, &image)?;
-        let check = |name: &str, image: &[f64], visibilities: &[Complex64]| {
-            let gridding = relative_l2(image, &gridded);
-            let degridding = relative_l2(visibilities, &degridded);
-            assert!(
-                gridding.max(degridding) < TOLERANCE,
-                "{name}: {gridding:e}, {degridding:e}"
-            );
-        };
-
         let plan = wgridrs::plan(
             baselines.clone(),
             &geometry,
@@ -111,18 +90,12 @@ fn gridders_agree_with_the_reference() -> TestResult {
                 ..Options::default()
             },
         )?;
-        check(
-            "gridder",
-            &wgridrs::grid(&plan, &visibilities)?,
-            &wgridrs::degrid(&plan, &image)?,
+        let gridding = relative_l2(&wgridrs::grid(&plan, &visibilities)?, &gridded);
+        let degridding = relative_l2(&wgridrs::degrid(&plan, &image)?, &degridded);
+        assert!(
+            gridding.max(degridding) < TOLERANCE,
+            "{gridding:e}, {degridding:e}"
         );
-
-        // This height results in several towers.
-        let towers = SubgridPlan::new(&plan, &identity, 3, EPSILON)?.ok_or("no visibilities")?;
-        assert!(towers.planes() > 1);
-        let [towers_image, ..] = towers.grid([&visibilities; 4]);
-        let [towers_visibilities, ..] = towers.degrid([&image; 4]);
-        check("prototype", &towers_image, &towers_visibilities);
     }
     Ok(())
 }

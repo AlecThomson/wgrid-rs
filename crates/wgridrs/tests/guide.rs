@@ -202,7 +202,6 @@ fn gpu() -> TestResult {
 }
 
 #[test]
-#[cfg_attr(not(feature = "gpu"), ignore = "needs a GPU")]
 fn a_terms() -> TestResult {
     let example = Example::new()?;
     let (baselines, geometry) = (example.baselines(), &example.geometry);
@@ -241,7 +240,6 @@ fn a_terms() -> TestResult {
     };
     let options = Options {
         a_terms: Some(a_terms.clone()),
-        device: Device::Gpu(0),
         ..Options::default()
     };
     let plan = plan(baselines, geometry, options)?;

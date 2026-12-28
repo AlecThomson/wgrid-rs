@@ -7,7 +7,6 @@ use crate::Real;
 use crate::image::n_minus_one;
 use crate::kernel::{Correction, Parameters};
 use crate::layout::Layout;
-#[cfg(feature = "gpu")]
 use crate::taper::Taper;
 
 /// What visibilities on the grid have been multiplied by, as seen from the image.
@@ -16,7 +15,6 @@ pub(crate) enum Attenuation<'p> {
     /// The transform of the gridding kernel.
     Kernel(&'p Parameters),
     /// The taper of subgrids, which does not act along w.
-    #[cfg(feature = "gpu")]
     Taper(Taper),
 }
 
@@ -47,7 +45,6 @@ impl Factors {
                 });
                 (factors, layout.w_planes.map(|_| correction))
             }
-            #[cfg(feature = "gpu")]
             Attenuation::Taper(taper) => {
                 let factor = |x| taper.evaluate(x).recip();
                 let factors = offsets.map(|offsets| offsets.into_iter().map(factor).collect());
