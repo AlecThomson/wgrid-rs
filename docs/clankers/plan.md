@@ -122,6 +122,8 @@ visibilities:
   for the responses of 16 rows. For a pair of 12 m dishes at 1.4 GHz and a field of 5.7°, this gives a margin of 12
   of the 32 cells and four w-planes between the layers.
 - The extent only sets the size of the raster.
+- Responses have single precision. If they vary, their rounding errors seem to limit the accuracy that `Probe` finds to
+  about 10⁻⁵, also for `f64`. The same responses for all directions allow 10⁻⁷.
 - The kernels keep a subgrid in memory that a workgroup shares. NVIDIA GPUs have 48 KB of it, enough for
   64² cells in single precision and 48² in double precision.
 - All responses are on the GPU at once, 64 KB for each station and set with 32² pixels.

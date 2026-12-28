@@ -33,6 +33,8 @@ struct Problem {
     w_term: WTerm,
     /// Applies responses of two stations if set.
     polarisation: Option<Polarisation>,
+    /// Extent of the responses in wavelengths, which sets the size of the raster.
+    extent: f64,
 }
 
 /// Returns the ratio of the memory used to the estimate.
@@ -45,6 +47,7 @@ fn check<T: Narrow>(problem: &Problem, epsilon: f64) -> Result<f64, Box<dyn Erro
         height,
         w_term,
         polarisation,
+        extent,
     } = problem;
     let pixel_size = 1e-5;
     let longest = reach * 0.5 / pixel_size * SPEED_OF_LIGHT / 1.2e9;
@@ -77,7 +80,7 @@ fn check<T: Narrow>(problem: &Problem, epsilon: f64) -> Result<f64, Box<dyn Erro
         [Complex32::ONE, Complex32::ZERO],
         [Complex32::ZERO, Complex32::ONE],
     ];
-    let (extent, stations) = (10.0, 2);
+    let stations = 2;
     let responses = vec![unit; stations * raster(&geometry, extent)?.pixels()];
     let (set_of_row, stations_of_row) = (vec![0; rows], vec![[0, 1]; rows]);
     let options = Options {
@@ -130,6 +133,7 @@ fn estimate_is_an_upper_bound() -> Result<(), Box<dyn Error>> {
                 height,
                 w_term,
                 polarisation: None,
+                extent: 0.0,
             };
             ratios.push(check::<f32>(&problem, 1e-4)?);
             if DOUBLE {
@@ -139,7 +143,19 @@ fn estimate_is_an_upper_bound() -> Result<(), Box<dyn Error>> {
     }
     let mut with_a_terms = Vec::new();
     for polarisation in [Polarisation::Intensity, Polarisation::Full] {
-        for (rows, channels, size) in [(1, 1, 256), (30_000, 1, 256), (500, 100, 1024)] {
+        for (rows, channels, size, extent) in [
+            (1, 1, 256, 10.0),
+            (30_000, 1, 256, 10.0),
+            (500, 100, 1024, 10.0),
+            // Rasters of 160² and 512² pixels, which take more memory than the visibilities. Subgrids of this
+            // size do not fit into the shared memory of a GPU.
+            (100, 1, 256, 1.4e4),
+            (1, 1, 1024, 1.4e4),
+            (100, 1, 1024, 1.4e4),
+        ] {
+            if cfg!(feature = "gpu") && extent > 10.0 {
+                continue;
+            }
             let problem = Problem {
                 rows,
                 channels,
@@ -148,6 +164,7 @@ fn estimate_is_an_upper_bound() -> Result<(), Box<dyn Error>> {
                 height: 0.5,
                 w_term: correct,
                 polarisation: Some(polarisation),
+                extent,
             };
             with_a_terms.push(check::<f32>(&problem, 1e-4)?);
             if DOUBLE {

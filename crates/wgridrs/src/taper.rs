@@ -119,6 +119,20 @@ impl Probe {
     /// Number of rows whose responses are used.
     const ROWS: usize = 16;
 
+    /// Number of feeds, each of which has its own product.
+    const FEEDS: usize = 2;
+
+    /// Upper bound to the memory needed to divide visibilities with responses, in bytes, apart from the
+    /// visibilities.
+    pub(crate) fn fixed_memory(raster: &Raster) -> usize {
+        let products = Self::FEEDS * Self::ROWS;
+        // Each thread transforms a product. Its scratch space takes a few times the length of a row.
+        let threads = rayon::current_num_threads().min(products);
+        let thread = raster.area() + 8 * raster.size;
+        (products * raster.area() + threads * thread) * size_of::<Complex64>()
+            + raster.area() * size_of::<Pixel>()
+    }
+
     /// Uses the responses of some rows.
     pub(crate) fn of_responses(a_terms: &ATerms<'_>, raster: &Raster, layout: &Layout) -> Self {
         /// Spreads multiples evenly, whatever the order of the rows.
@@ -134,7 +148,7 @@ impl Probe {
                     a_terms.responses[response * area..(response + 1) * area].iter()
                 });
                 let pairs: Vec<_> = p.zip(q).collect();
-                [0, 1].map(|feed| {
+                std::array::from_fn::<_, { Self::FEEDS }, _>(|feed| {
                     let product = |(p, q): &(&[_; 2], &[_; 2])| {
                         let widen =
                             |z: num_complex::Complex32| Complex64::new(z.re.into(), z.im.into());
