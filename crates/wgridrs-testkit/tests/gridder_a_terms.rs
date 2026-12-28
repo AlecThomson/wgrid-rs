@@ -446,6 +446,80 @@ fn weight_images_are_what_polarised_sources_return() -> TestResult {
     Ok(())
 }
 
+/// A station lacks the response of feed Y, and nothing else uses that feed.
+#[test]
+fn missing_responses_are_only_needed_for_visibilities_that_are_used() -> TestResult {
+    const STATION: usize = 2;
+    let observation = observation();
+    let rows = observation.stations.len();
+    for polarisation in [Polarisation::Intensity, Polarisation::Full] {
+        let case = Case {
+            polarisation,
+            ..CASE
+        };
+        let correlations = polarisation.correlations();
+        let uses_missing = |row: usize, correlation: usize| {
+            let feeds = match polarisation {
+                Polarisation::Intensity => [correlation; 2],
+                _ => [correlation / 2, correlation % 2],
+            };
+            let stations = observation.stations[row].stations;
+            (0..2).any(|i| stations[i] == STATION && feeds[i] == 1)
+        };
+        let complete = a_terms_of(&case, &observation)?;
+        let mut incomplete = complete.clone();
+        let area = complete.responses.len() / (SETS * STATIONS);
+        for (i, response) in incomplete.responses.to_mut().iter_mut().enumerate() {
+            if i / area % STATIONS == STATION {
+                response[1] = [Complex::new(f32::NAN, 0.0); 2];
+            }
+        }
+        let mask: Vec<bool> = (0..rows * CHANNELS * correlations)
+            .map(|i| !uses_missing(i / (CHANNELS * correlations), i % correlations))
+            .collect();
+        let weights: Vec<f64> = (0..rows * correlations)
+            .map(|i| f64::from(mask[i / correlations * CHANNELS * correlations + i % correlations]))
+            .collect();
+        let plan = |a_terms: &ATerms<'static>, mask: Option<&Vec<bool>>| {
+            let options = Options {
+                device: DEVICE,
+                a_terms: Some(a_terms.clone()),
+                mask: mask.map(|mask| mask.clone().into()),
+                ..Options::default()
+            };
+            wgridrs::plan::<f32>(observation.baselines(), &case.image, options)
+        };
+        let visibilities = vec![Complex32::ONE; mask.len()];
+        let model = vec![1.0; polarisation.images() * case.image.pixels()];
+        let results = |a_terms| -> Result<_, wgridrs::Error> {
+            let plan = plan(a_terms, Some(&mask))?;
+            Ok((
+                grid(&plan, &visibilities)?,
+                degrid(&plan, &model)?,
+                weight_image::<f32>(&case.image, a_terms, &weights)?,
+            ))
+        };
+        let (expected, actual) = (results(&complete)?, results(&incomplete)?);
+        let widen = |values: &[f32]| values.iter().map(|&x| f64::from(x)).collect::<Vec<_>>();
+        assert!(relative_l2(&actual.0, &widen(&expected.0)) < case.epsilon);
+        let exact: Vec<Complex64> = (expected.1.iter())
+            .map(|z| Complex64::new(z.re.into(), z.im.into()))
+            .collect();
+        assert!(relative_l2(&actual.1, &exact) < case.epsilon);
+        assert!(relative_l2(&actual.2, &widen(&expected.2)) < 1e-6);
+
+        let row = (observation.stations.iter()).position(|row| row.stations.contains(&STATION));
+        let error = row.map(|row| wgridrs::Error::MissingResponse { row });
+        assert_eq!(plan(&incomplete, None).err(), error);
+        let all = vec![1.0; weights.len()];
+        assert_eq!(
+            weight_image::<f32>(&case.image, &incomplete, &all).err(),
+            error
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn responses_that_vary_too_fast_are_rejected() {
     let case = Case {

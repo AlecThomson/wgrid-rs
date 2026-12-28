@@ -89,6 +89,13 @@ pub enum Error {
         row: usize,
     },
 
+    /// A row uses a response that is not finite.
+    #[error("row {row} uses a response that is not finite")]
+    MissingResponse {
+        /// The offending row.
+        row: usize,
+    },
+
     /// The extent of the responses must be finite, not negative, and small enough for the image. It must
     /// be large enough for how fast the responses vary.
     #[error("the extent {0} does not suit the image or the responses")]

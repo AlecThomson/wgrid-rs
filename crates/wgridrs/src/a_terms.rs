@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use num_complex::Complex;
+use rayon::prelude::*;
 
 use crate::layout::{MAX_CELLS, to_count};
 use crate::{Device, Error, Image};
@@ -91,6 +92,9 @@ pub struct ATerms<'a> {
     /// index of a matrix is the feed, the second the polarisation X or Y of the sky.
     ///
     /// A set can be a time interval, a frequency or a pointing.
+    ///
+    /// Those that are missing, for example of stations without data, can be NaN if a mask or weights of zero
+    /// exclude all correlations that would use them.
     pub responses: Cow<'a, [[[Complex<f32>; 2]; 2]]>,
     /// Index of the set that each row uses.
     pub set_of_row: Cow<'a, [usize]>,
@@ -207,8 +211,58 @@ impl ATerms<'_> {
     }
 }
 
+/// Whether all elements of the response of a feed, or of a station, are finite.
+pub(crate) fn is_finite<const N: usize>(elements: &[Complex<f32>; N]) -> bool {
+    elements.iter().all(|element| element.is_finite())
+}
+
 /// How the visibilities of a row use the responses.
 impl ATerms<'_> {
+    /// Copies the responses with zeros in place of those that are not finite. Returns nothing if there are none.
+    ///
+    /// Fails if a row needs one of them. `is_used` tells whether it uses a correlation, given their indices.
+    pub(crate) fn without_missing(
+        &self,
+        raster: &Raster,
+        is_used: impl Fn(usize, usize) -> bool + Sync,
+    ) -> Result<Option<Vec<Jones>>, Error> {
+        // For both feeds of each response.
+        let complete: Vec<[bool; 2]> = (self.responses.par_chunks_exact(raster.area()))
+            .map(|response| [0, 1].map(|feed| response.iter().all(|jones| is_finite(&jones[feed]))))
+            .collect();
+        if complete.iter().all(|&feeds| feeds == [true; 2]) {
+            return Ok(None);
+        }
+        let correlations = self.polarisation.correlations();
+        let needs_missing = |&row: &usize| {
+            let [p, q] = self.of_row(row).map(|response| complete[response]);
+            (0..correlations).any(|correlation| {
+                let [a, b] = match self.polarisation {
+                    Polarisation::Intensity => [correlation; 2],
+                    Polarisation::Full => [correlation / 2, correlation % 2],
+                };
+                !(p[a] && q[b]) && is_used(row, correlation)
+            })
+        };
+        let rows = (0..self.set_of_row.len()).into_par_iter();
+        if let Some(row) = rows.find_first(needs_missing) {
+            return Err(Error::MissingResponse { row });
+        }
+        let finite = |value: Complex<f32>| {
+            if value.is_finite() {
+                value
+            } else {
+                Complex::ZERO
+            }
+        };
+        let responses = self.responses.par_iter();
+        Ok(Some(
+            responses
+                .map(|jones| jones.map(|feed| feed.map(finite)))
+                .collect(),
+        ))
+    }
+
     /// Indices of the responses of the two stations of a row.
     pub(crate) fn of_row(&self, row: usize) -> [usize; 2] {
         let set = self.set_of_row[row] * self.stations;

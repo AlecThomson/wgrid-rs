@@ -153,7 +153,8 @@ fn correlations(a_terms: Option<&ATerms<'_>>) -> usize {
 ///
 /// Fails if the baselines, the image or the options are inconsistent or not finite, if the accuracy
 /// is out of reach, if the problem is too large to index, or if the device is missing or unsuitable. With
-/// A-terms, the accuracy is also out of reach if the responses change faster than their extent allows.
+/// A-terms, the accuracy is also out of reach if the responses change faster than their extent allows, and
+/// responses that are used have to be finite.
 pub fn plan<'a, T: Real>(
     baselines: Baselines<'a>,
     image: &Image,
@@ -166,7 +167,7 @@ pub fn plan<'a, T: Real>(
         w_term,
         epsilon,
         oversampling,
-        a_terms,
+        mut a_terms,
         weights,
         mask,
         device,
@@ -211,9 +212,16 @@ pub fn plan<'a, T: Real>(
         extent,
     };
     let is_empty = extent.visibilities == 0;
-    let work = if let Some(a_terms) = &a_terms {
+    let work = if let Some(a_terms) = &mut a_terms {
         let raster = Raster::new(&geometry, a_terms.extent)?;
         a_terms.check(baselines.rows(), &raster)?;
+        let is_used = |row: usize, correlation: usize| {
+            (baselines.visibility_range(row))
+                .any(|index| selection.contains(correlations * index + correlation))
+        };
+        if let Some(responses) = a_terms.without_missing(&raster, is_used)? {
+            a_terms.responses = responses.into();
+        }
         (!is_empty)
             .then(|| problem.with_subgrids::<T>(&baselines, a_terms, &raster, epsilon, selected))
             .transpose()?

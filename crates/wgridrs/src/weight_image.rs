@@ -28,11 +28,14 @@ const JOB: usize = 1 << 5;
 /// that are not used. The correlations of a row are next to each other. The weight images of several sets of
 /// rows can be added.
 ///
+/// Responses that are not finite count as missing. Only correlations whose weight is zero can do without one.
+///
 /// This does not need a GPU. It runs on the current [`rayon`] pool.
 ///
 /// # Errors
 ///
-/// Fails if the image or the A-terms are not valid, or do not match each other or the weights.
+/// Fails if the image or the A-terms are not valid, or do not match each other or the weights, or if a response is
+/// missing.
 pub fn weight_image<T: Real>(
     image: &Image,
     a_terms: &ATerms<'_>,
@@ -48,13 +51,18 @@ pub fn weight_image<T: Real>(
     if actual != expected {
         return Err(Error::SelectionLength { expected, actual });
     }
+    let correlations = a_terms.polarisation.correlations();
+    let without_missing = a_terms.without_missing(&raster, |row, correlation| {
+        weight_of_row[row * correlations + correlation] != 0.0
+    })?;
+    let responses = without_missing.as_deref().unwrap_or(&a_terms.responses);
     Ok(match a_terms.polarisation {
         Polarisation::Intensity => {
-            let coarse = coarse(a_terms, raster.area(), weight_of_row, intensity);
+            let coarse = coarse(a_terms, responses, raster.area(), weight_of_row, intensity);
             interpolate(image, &raster, &coarse)
         }
         Polarisation::Full => {
-            let coarse = coarse(a_terms, raster.area(), weight_of_row, stokes);
+            let coarse = coarse(a_terms, responses, raster.area(), weight_of_row, stokes);
             interpolate(image, &raster, &coarse)
         }
     })
@@ -106,6 +114,7 @@ fn interpolate<T: Real, const N: usize>(
 /// weights of its `C` correlations.
 fn coarse<const C: usize, const N: usize>(
     a_terms: &ATerms<'_>,
+    responses: &[Jones],
     area: usize,
     weight_of_row: &[f64],
     evaluate: impl Fn(&Jones, &Jones, [f64; C]) -> [f64; N] + Sync,
@@ -139,8 +148,8 @@ fn coarse<const C: usize, const N: usize>(
     let mut sums = vec![[0.0; N]; area];
     (sums.par_chunks_mut(JOB).enumerate()).for_each(|(job, sums)| {
         for &(baseline, weights) in &rows {
-            let [p, q] = baseline
-                .map(|response| &a_terms.responses[response * area + job * JOB..][..sums.len()]);
+            let [p, q] =
+                baseline.map(|response| &responses[response * area + job * JOB..][..sums.len()]);
             for ((sum, p), q) in sums.iter_mut().zip(p).zip(q) {
                 add(sum, &evaluate(p, q, weights));
             }

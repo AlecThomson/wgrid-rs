@@ -1,6 +1,8 @@
 //! Memory needed by plans and transforms.
 
-use crate::a_terms::{ATerms, Raster};
+use rayon::prelude::*;
+
+use crate::a_terms::{ATerms, Jones, Raster, is_finite};
 #[cfg(feature = "gpu")]
 use crate::gpu;
 use crate::index::Index;
@@ -97,9 +99,19 @@ fn with_a_terms<T: Real>(
         #[cfg(not(feature = "gpu"))]
         Device::Gpu(index) => return Err(Error::NoDevice(index)),
     };
+    // If some are missing, a plan has a copy of its own.
+    let copy = if a_terms
+        .responses
+        .par_iter()
+        .all(|jones| jones.iter().all(is_finite))
+    {
+        0
+    } else {
+        size_of_val::<[Jones]>(&a_terms.responses)
+    };
     Ok(Memory {
         // Only a plan that is being made needs the probe.
-        fixed: fixed.max(Probe::fixed_memory(&raster)),
+        fixed: copy + fixed.max(Probe::fixed_memory(&raster)),
         per_visibility: (Subgrids::PER_VISIBILITY + per_visibility).max(Subgrids::PEAK_BY_BASELINE),
     })
 }

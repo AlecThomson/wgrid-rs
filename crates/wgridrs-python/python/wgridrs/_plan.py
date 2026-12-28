@@ -75,6 +75,8 @@ class ATerms:
     responses
         Responses in the directions of `raster`, with the axes set, station, l, m, feed, and
         polarisation X or Y of the sky. A set can be a time interval, a frequency or a pointing.
+        Those that are missing, for example of stations without data, can be NaN if a mask or
+        weights of zero exclude all correlations that would use them.
     set_of_row
         Index of the set that each row uses.
     stations_of_row

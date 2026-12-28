@@ -158,8 +158,6 @@ impl Probe {
                     pairs.iter().map(product).collect::<Vec<_>>()
                 })
             })
-            // Stations without data may not have a response.
-            .filter(|product| product.iter().all(|value| value.is_finite()))
             .collect();
         Self::new(products, raster.size, layout)
     }
