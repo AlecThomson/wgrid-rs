@@ -299,6 +299,7 @@ def test_a_term_errors() -> None:
         ({"set_of_row": np.zeros(39, int)}, "set_of_row must have the shape"),
         ({"set_of_row": np.full(40, -1)}, "row 0 refers to a missing response"),
         ({"stations_of_row": np.zeros((2, 40), int)}, "stations_of_row must have the shape"),
+        ({"responses": np.full_like(A_TERMS.responses, np.nan)}, "row 0 uses a response"),
         ({"polarisation": "half"}, "polarisation must be 'intensity' or 'full', not 'half'"),
     ]
     for change, message in wrong:

@@ -76,7 +76,8 @@ cargo build --release --package wgridrs-c
 Here, `--features cuda` adds support for GPUs from NVIDIA.
 
 Then add `crates/wgridrs-c/include` to the include path and link to `target/release/libwgridrs.a`, or to
-the shared library next to it.
+the shared library next to it. With support for GPUs, the static library needs others, which
+`crates/wgridrs-c/CMakeLists.txt` lists as `dependencies`.
 
 ## Example in C++
 

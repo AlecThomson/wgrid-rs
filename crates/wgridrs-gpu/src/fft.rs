@@ -95,6 +95,9 @@ pub(crate) struct Fft {
 /// Largest number of cells along an axis.
 const MAX_SIZE: usize = 1 << 16;
 
+/// Largest number of workgroups along each axis.
+const MAX_GROUPS: usize = (1 << 16) - 1;
+
 /// Smallest even number of cells along an axis, from `minimum`, that the transforms support.
 #[must_use]
 pub fn size_at_least(minimum: usize) -> Option<usize> {
@@ -218,31 +221,39 @@ impl Fft {
                 Axis::Row => [count.div_ceil(pass.lines), across.count],
                 Axis::Column => [across.count.div_ceil(pass.lines), count],
             };
-            // SAFETY: The buffers have these lengths. The indices of cells are below the number of
-            // cells, because they are combined from one below each dimension. Those of pixels are
-            // only used inside the image.
-            unsafe {
-                transform::launch_unchecked::<T, T::Turns>(
-                    &device.client,
-                    CubeCount::Static(to_u32(groups[0]), to_u32(groups[1]), 1),
-                    CubeDim::new_1d(to_u32(pass.lines * pass.radices[0].max(pass.radices[1]))),
-                    self.shape.addresses(),
-                    BufferArg::from_raw_parts(from.clone(), cells),
-                    BufferArg::from_raw_parts(roots.clone(), size),
-                    BufferArg::from_raw_parts(screen[0].clone(), turns),
-                    BufferArg::from_raw_parts(screen[1].clone(), turns),
-                    BufferArg::from_raw_parts(to.clone(), cells),
-                    BufferArg::from_raw_parts(image.clone(), pixels),
-                    to_u32(plane),
-                    size,
-                    other,
-                    count,
-                    along.first,
-                    along.count,
-                    across.first,
-                    across.count,
-                    pass,
-                );
+            // Only the rows of the largest grids need more than one part.
+            for done in (0..groups[1]).step_by(MAX_GROUPS) {
+                let part = MAX_GROUPS.min(groups[1] - done);
+                let (first, lines) = match pass.axis {
+                    Axis::Row => ((across.first + done) % other, part),
+                    Axis::Column => (across.first, across.count),
+                };
+                // SAFETY: The buffers have these lengths. The indices of cells are below the number of
+                // cells, because they are combined from one below each dimension. Those of pixels are
+                // only used inside the image.
+                unsafe {
+                    transform::launch_unchecked::<T, T::Turns>(
+                        &device.client,
+                        CubeCount::Static(to_u32(groups[0]), to_u32(part), 1),
+                        CubeDim::new_1d(to_u32(pass.lines * pass.radices[0].max(pass.radices[1]))),
+                        self.shape.addresses(),
+                        BufferArg::from_raw_parts(from.clone(), cells),
+                        BufferArg::from_raw_parts(roots.clone(), size),
+                        BufferArg::from_raw_parts(screen[0].clone(), turns),
+                        BufferArg::from_raw_parts(screen[1].clone(), turns),
+                        BufferArg::from_raw_parts(to.clone(), cells),
+                        BufferArg::from_raw_parts(image.clone(), pixels),
+                        to_u32(plane),
+                        size,
+                        other,
+                        count,
+                        along.first,
+                        along.count,
+                        first,
+                        lines,
+                        pass,
+                    );
+                }
             }
         }
     }

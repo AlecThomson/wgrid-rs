@@ -133,18 +133,24 @@ impl Probe {
             + raster.area() * size_of::<Pixel>()
     }
 
-    /// Uses the responses of some rows.
-    pub(crate) fn of_responses(a_terms: &ATerms<'_>, raster: &Raster, layout: &Layout) -> Self {
+    /// Uses the responses of some of `rows`, or a uniform one if these are zero.
+    pub(crate) fn of_responses(
+        a_terms: &ATerms<'_>,
+        rows: &[usize],
+        raster: &Raster,
+        layout: &Layout,
+    ) -> Self {
         /// Spreads multiples evenly, whatever the order of the rows.
         const GOLDEN_RATIO: f64 = 0.618_033_988_749_895;
         let area = raster.area();
-        let rows = a_terms.set_of_row.len();
         let row = |i: usize| {
-            crate::layout::to_count((i as f64 * GOLDEN_RATIO).fract() * rows as f64).min(rows - 1)
+            let position = (i as f64 * GOLDEN_RATIO).fract() * rows.len() as f64;
+            rows.get(crate::layout::to_count(position).min(rows.len().saturating_sub(1)))
         };
         let products = (0..Self::ROWS)
-            .flat_map(|i| {
-                let [p, q] = a_terms.of_row(row(i)).map(|response| {
+            .filter_map(row)
+            .flat_map(|&row| {
+                let [p, q] = a_terms.of_row(row).map(|response| {
                     a_terms.responses[response * area..(response + 1) * area].iter()
                 });
                 let pairs: Vec<_> = p.zip(q).collect();
@@ -158,14 +164,16 @@ impl Probe {
                     pairs.iter().map(product).collect::<Vec<_>>()
                 })
             })
-            // Stations without data may not have a response.
-            .filter(|product| product.iter().all(|value| value.is_finite()))
             .collect();
-        Self::new(products, raster.size, layout)
+        let probe = Self::new(products, raster.size, layout);
+        if probe.power > 0.0 {
+            probe
+        } else {
+            Self::uniform(raster.size, layout)
+        }
     }
 
     /// Without A-terms.
-    #[cfg(feature = "gpu")]
     pub(crate) fn uniform(size: usize, layout: &Layout) -> Self {
         Self::new(vec![vec![Complex64::ONE; size * size]], size, layout)
     }

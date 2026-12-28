@@ -25,6 +25,13 @@ else()
     # For LLVM, which compiles the kernels.
     list(APPEND dependencies stdc++)
   endif()
+  if("metal" IN_LIST WGRIDRS_GPU)
+    # From `cargo rustc --crate-type staticlib -- --print native-static-libs`.
+    foreach(framework CoreFoundation CoreGraphics Foundation IOKit Metal QuartzCore)
+      list(APPEND dependencies "-framework ${framework}")
+    endforeach()
+    list(APPEND dependencies objc iconv)
+  endif()
 endif()
 set(directory ${CMAKE_CURRENT_BINARY_DIR}/cargo)
 set(filename ${CMAKE_${type}_LIBRARY_PREFIX}wgridrs${CMAKE_${type}_LIBRARY_SUFFIX})

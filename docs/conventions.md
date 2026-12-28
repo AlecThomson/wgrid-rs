@@ -90,6 +90,8 @@ Choose between two kinds of polarisation:
 - Weights and masks have an entry for each correlation, as the visibilities do.
 - The two stations of a row can be in either order.
 - For circular feeds and full polarisation, the responses have to include the conversion from X and Y.
+- Responses that are missing, for example of stations without data, can be NaN. A mask or weights of zero then have to
+  exclude every correlation that would use them. Otherwise, `plan` and `weight_image` fail.
 
 `raster` gives the directions in which the responses are needed. They form an image of 32 × 32 pixels or a
 few more, about 1.25 times as wide as yours. Its argument `extent` is the largest distance in wavelengths by which

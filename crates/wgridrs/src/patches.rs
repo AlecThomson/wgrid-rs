@@ -231,14 +231,15 @@ fn w_range(layout: &Layout, [low, high]: [f64; 2]) -> f64 {
     (layout.w_planes).map_or(0.0, |planes| (high - low) / planes.step)
 }
 
-/// Fails if no division reaches the accuracy.
+/// Finds the best division for the responses that `rows` use. Fails if none reaches the accuracy.
 fn choose(
     layout: &Layout,
     a_terms: &ATerms<'_>,
+    rows: &[usize],
     raster: &Raster,
     Accuracy { epsilon, precision }: Accuracy,
 ) -> Result<Division, Error> {
-    let probe = Probe::of_responses(a_terms, raster, layout);
+    let probe = Probe::of_responses(a_terms, rows, raster, layout);
     let usual = to_count(Raster::MARGIN * raster.size as f64);
     let margins = [usual, usize::midpoint(usual, raster.size / 2)];
     let division = |epsilon: f64| Division::new(layout, &probe, epsilon, precision, margins);
@@ -310,7 +311,13 @@ impl Subgrids {
         accuracy: Accuracy,
         selected: impl Fn(usize) -> bool + Sync,
     ) -> Result<(Self, Layout), Error> {
-        let division = choose(layout, a_terms, raster, accuracy)?;
+        // The others can lack responses.
+        let rows: Vec<usize> = (0..baselines.rows())
+            .into_par_iter()
+            .filter(|&row| baselines.visibility_range(row).any(&selected))
+            .collect();
+        let division = choose(layout, a_terms, &rows, raster, accuracy)?;
+        drop(rows);
         let layers = division.layers(w_range(layout, w_extent), REACH);
         if layers as f64 > MAX_CELLS {
             return Err(Error::TooLarge("w-layers"));
@@ -633,7 +640,7 @@ mod tests {
             extent: 0.0,
             ..ATerms::default()
         };
-        choose(&layout, &a_terms, &raster, accuracy)
+        choose(&layout, &a_terms, &[0], &raster, accuracy)
     }
 
     fn layers(size: usize, epsilon: f64) -> usize {

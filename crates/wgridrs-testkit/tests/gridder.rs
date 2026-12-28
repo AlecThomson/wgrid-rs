@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use num_complex::{Complex, Complex64};
-use wgridrs::{Bands, Baselines, Image, Options, Plan, Real, Run, WTerm};
+use wgridrs::{Bands, Baselines, Image, Options, Plan, Real, Run, SPEED_OF_LIGHT, WTerm};
 use wgridrs_testkit::{
     Array, DEVICE, DOUBLE, Narrow, Observation, direct, random_phasors, relative_l2,
 };
@@ -303,6 +303,30 @@ fn handles_elongated_coverage() -> TestResult {
         check(&baselines, &geometry, &[1e-10], &[])?;
     }
     Ok(())
+}
+
+/// All 65 536 rows of the largest grid hold visibilities. GPUs start at most 65 535 workgroups along an axis.
+#[test]
+fn fills_the_largest_grid() -> TestResult {
+    let geometry = Image {
+        // With a ratio of at least 1.5, only a grid of 65 536 rows is large enough.
+        size: [43_684, 16],
+        pixel_size: [1e-5; 2],
+        ..Image::default()
+    };
+    // In wavelengths, up to the longest baseline that the pixels allow. With the same sign of w, no baseline is
+    // reversed.
+    let longest = 0.5 / geometry.pixel_size[0];
+    let uvw: Vec<[f64; 3]> = (-20..=20)
+        .map(|i| [0.9999 * longest * f64::from(i) / 20.0, f64::from(i), 1.0])
+        .collect();
+    let baselines = Baselines {
+        uvw: uvw.into(),
+        frequencies: vec![SPEED_OF_LIGHT].into(),
+        ..Baselines::default()
+    };
+    let reference = Reference::new(&baselines, &geometry, WTerm::Correct { divide_by_n: false });
+    reference.check_plan::<f32>(1e-4, &reference.plan(1e-4, 1.5..=2.6)?)
 }
 
 /// Many visibilities per tile exercise dense blocks and tiles shared between threads.
