@@ -1,10 +1,11 @@
 //! Checks the gridder against the direct sums.
 
 use std::error::Error;
+use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use num_complex::{Complex, Complex64};
-use wgridrs::{Bands, Baselines, Image, Options, Real, Run, WTerm};
+use wgridrs::{Bands, Baselines, Image, Options, Plan, Real, Run, WTerm};
 use wgridrs_testkit::{
     Array, DEVICE, DOUBLE, Narrow, Observation, direct, random_phasors, relative_l2,
 };
@@ -50,6 +51,11 @@ fn random_image(geometry: &Image) -> Vec<f64> {
         .collect()
 }
 
+/// Whether a plan collects the visibilities in subgrids. Its interface does not tell.
+fn uses_subgrids<T: Narrow>(plan: &Plan<'_, T>) -> bool {
+    format!("{plan:?}").contains("Subgrids")
+}
+
 /// Inputs and exact results of both transforms.
 struct Reference<'a> {
     baselines: &'a Baselines<'a>,
@@ -77,15 +83,33 @@ impl<'a> Reference<'a> {
     }
 
     fn check<T: Narrow>(&self, epsilon: f64) -> TestResult {
-        let plan = wgridrs::plan(
+        let plan = self.plan(epsilon, 1.1..=2.6)?;
+        self.check_plan::<T>(epsilon, &plan)?;
+        if uses_subgrids(&plan) {
+            // This range rules them out.
+            self.check_plan::<T>(epsilon, &self.plan(epsilon, 1.3..=2.6)?)?;
+        }
+        Ok(())
+    }
+
+    fn plan<T: Narrow>(
+        &self,
+        epsilon: f64,
+        oversampling: RangeInclusive<f64>,
+    ) -> Result<Plan<'a, T>, wgridrs::Error> {
+        wgridrs::plan(
             self.baselines.clone(),
             self.geometry,
             Options {
                 w_term: self.w_term,
                 epsilon,
+                oversampling,
                 ..options()
             },
-        )?;
+        )
+    }
+
+    fn check_plan<T: Narrow>(&self, epsilon: f64, plan: &Plan<'_, T>) -> TestResult {
         let visibilities: Vec<Complex<T>> = self
             .visibilities
             .iter()
@@ -93,8 +117,8 @@ impl<'a> Reference<'a> {
             .collect();
         let image: Vec<T> = self.image.iter().map(|&x| T::narrow(x)).collect();
         let errors = [
-            relative_l2(&wgridrs::grid(&plan, &visibilities)?, &self.gridded),
-            relative_l2(&wgridrs::degrid(&plan, &image)?, &self.degridded),
+            relative_l2(&wgridrs::grid(plan, &visibilities)?, &self.gridded),
+            relative_l2(&wgridrs::degrid(plan, &image)?, &self.degridded),
         ];
         assert!(
             errors.iter().all(|&error| error < epsilon),
@@ -158,6 +182,33 @@ fn handles_thousands_of_planes() -> TestResult {
         ..Image::default()
     };
     check(&baselines, &geometry, &[1e-9], &[1e-4])
+}
+
+/// Subgrids are faster for a few visibilities with a large range of w.
+#[cfg(feature = "gpu")]
+#[test]
+fn uses_subgrids_for_many_planes() -> TestResult {
+    let array = Array {
+        stations: 7,
+        radius: 3.0e4,
+        latitude: -0.5,
+        seed: 1,
+    };
+    let observation = array.observe(-0.7, 5, vec![1.4e9, 1.15e9, 1.1e9, 1.0e9]);
+    let baselines = observation.baselines();
+    let shifted = Image {
+        centre: [0.2, -0.3],
+        ..WIDE_FIELD
+    };
+    for geometry in [&WIDE_FIELD, &shifted] {
+        for divide_by_n in [false, true] {
+            let reference = Reference::new(&baselines, geometry, WTerm::Correct { divide_by_n });
+            let plan = reference.plan::<f32>(1e-4, 1.1..=2.6)?;
+            assert!(uses_subgrids(&plan), "the method");
+        }
+        check(&baselines, geometry, &[1e-3, 1e-6], &[1e-2, 1e-4])?;
+    }
+    Ok(())
 }
 
 #[test]
@@ -553,7 +604,8 @@ fn accepts_visibilities_of_either_precision() -> TestResult {
     let plan = wgridrs::plan(baselines, &geometry, options())?;
     let mut gridded = vec![0.0; geometry.pixels()];
     wgridrs::grid_into(&plan, &wide, &mut gridded)?;
-    assert!(relative_l2(&gridded, &wgridrs::grid(&plan, &narrow)?) < 1e-5);
+    // A GPU rounds differently each time, by less than the accuracy.
+    assert!(relative_l2(&gridded, &wgridrs::grid(&plan, &narrow)?) < 1e-4);
     Ok(())
 }
 

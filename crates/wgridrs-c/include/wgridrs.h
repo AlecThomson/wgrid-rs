@@ -142,7 +142,9 @@ typedef struct {
   /* Relative accuracy, as the root mean square error over the result. Default: 1e-4. */
   double epsilon;
 
-  /* Limits to the ratio of grid to image size. Lower values save memory. Default: 1.1 and 2.6. */
+  /* Limits to the ratio of grid to image size. Lower values save memory. GPUs have a method that is
+   * faster for few visibilities and needs a ratio of 1.25 within the limits. Default: 1.1 and 2.6.
+   */
   double oversampling[2];
 
   /* If not null, only visibilities whose entry is true are used. With A-terms, there is one for

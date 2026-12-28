@@ -1,4 +1,4 @@
-//! Gridding with A-terms, through subgrids.
+//! Gridding through subgrids, with or without A-terms.
 
 use std::collections::VecDeque;
 
@@ -23,12 +23,15 @@ const BATCH_PIXELS: usize = 1 << 23;
 /// Number of patches that a thread prepares at least.
 const JOB: usize = 16;
 
-/// Grids and degrids on a GPU with A-terms.
+/// Grids and degrids on a GPU through subgrids.
+///
+/// The number of correlations `C` is one without A-terms, and otherwise two.
 #[derive(Debug)]
 pub(crate) struct Engine<'p, T> {
     device: &'p Device,
     visibilities: Visibilities<'p, T>,
     subgrids: &'p Subgrids,
+    /// Empty without A-terms.
     responses: &'p [Jones],
 }
 
@@ -48,7 +51,11 @@ impl<'p, T: Real> Engine<'p, T> {
     }
 
     /// Overwrites `image` with that of the visibilities from `source`.
-    pub(crate) fn grid(&self, source: &Source<'_, T>, image: &mut [T]) -> Result<(), Error> {
+    pub(crate) fn grid<const C: usize>(
+        &self,
+        source: &Source<'_, T>,
+        image: &mut [T],
+    ) -> Result<(), Error> {
         let subgridder = self.subgridder();
         let mut canvas = Canvas::to_image::<T>(
             self.device,
@@ -60,10 +67,10 @@ impl<'p, T: Real> Engine<'p, T> {
             // Layers on which all visibilities are zero do not have to be transformed.
             let mut is_empty = true;
             for batch in split(layer, self.subgrids.size) {
-                let (samples, is_zero) = self.samples(batch, Some(source));
+                let (samples, is_zero) = self.samples::<C>(batch, Some(source));
                 if !is_zero {
                     is_empty = false;
-                    subgridder.grid::<T::Number>(canvas.stack(), samples);
+                    subgridder.grid::<T::Number, C>(canvas.stack(), samples);
                 }
             }
             if !is_empty {
@@ -74,7 +81,7 @@ impl<'p, T: Real> Engine<'p, T> {
     }
 
     /// Predicts the selected visibilities. Leaves the others unchanged.
-    pub(crate) fn degrid<V: Real>(
+    pub(crate) fn degrid<const C: usize, V: Real>(
         &self,
         image: &[T],
         visibilities: &mut [Complex<V>],
@@ -92,8 +99,8 @@ impl<'p, T: Real> Engine<'p, T> {
         for layer in self.layers() {
             canvas.transform::<T>(layer[0].layer);
             for batch in split(layer, self.subgrids.size) {
-                let (samples, _) = self.samples(batch, None);
-                let values = subgridder.degrid::<T::Number>(canvas.stack(), samples);
+                let (samples, _) = self.samples::<C>(batch, None);
+                let values = subgridder.degrid::<T::Number, C>(canvas.stack(), samples);
                 finished.push_back((batch, values));
                 if finished.len() > PENDING
                     && let Some((batch, values)) = finished.pop_front()
@@ -110,7 +117,7 @@ impl<'p, T: Real> Engine<'p, T> {
 
     /// Subgrids that share a layer.
     fn layers(&self) -> impl Iterator<Item = &'p [Patch]> {
-        self.subgrids.patches.chunk_by(|a, b| a.layer == b.layer)
+        self.subgrids.patches().chunk_by(|a, b| a.layer == b.layer)
     }
 
     fn subgridder(&self) -> Subgridder {
@@ -134,7 +141,7 @@ impl<'p, T: Real> Engine<'p, T> {
     /// The grid rows from the first to the last that a subgrid covers.
     fn occupied_rows(&self) -> Window {
         let cells = self.visibilities.layout.rows.cells;
-        let centres = self.subgrids.patches.iter().map(|patch| patch.centre[0]);
+        let centres = self.subgrids.patches().iter().map(|patch| patch.centre[0]);
         let [low, high] = centres.fold([i32::MAX, i32::MIN], |[low, high], row| {
             [low.min(row), high.max(row)]
         });
@@ -153,19 +160,20 @@ impl<'p, T: Real> Engine<'p, T> {
     /// Prepares the visibilities of patches for the device. Without a source, there are no values.
     ///
     /// Also returns whether all of them are zero.
-    fn samples(
+    fn samples<const C: usize>(
         &self,
         patches: &[Patch],
         source: Option<&Source<'_, T>>,
-    ) -> (SubgridSamples<T::Number>, bool) {
+    ) -> (SubgridSamples<T::Number, C>, bool) {
         let layout = self.visibilities.layout;
         let total = patches.iter().map(|patch| patch.count).sum();
         let mut positions = self.device.staging::<[T::Number; 4]>(total);
-        let mut values = source.map(|_| self.device.staging::<[Complex<T::Number>; 2]>(total));
+        let mut values = source.map(|_| self.device.staging::<[Complex<T::Number>; C]>(total));
         let mut rest_positions = bytemuck::cast_slice_mut(positions.as_mut_slice());
-        let mut rest_values = values.as_mut().map_or_else(Default::default, |values| {
-            bytemuck::cast_slice_mut(values.as_mut_slice())
-        });
+        let mut rest_values: &mut [[Complex<T>; C]] =
+            values.as_mut().map_or_else(Default::default, |values| {
+                bytemuck::cast_slice_mut(values.as_mut_slice())
+            });
         let mut jobs = Vec::with_capacity(patches.len());
         let mut subgrids = Vec::with_capacity(patches.len());
         let mut start = 0;
@@ -209,20 +217,20 @@ impl<'p, T: Real> Engine<'p, T> {
         (samples, is_zero)
     }
 
-    fn prepare(
+    fn prepare<const C: usize>(
         &self,
         index: usize,
         patch: &Patch,
         source: Option<&Source<'_, T>>,
         positions: &mut [[T; 4]],
-        values: &mut [[Complex<T>; 2]],
+        values: &mut [[Complex<T>; C]],
     ) {
         let planes = self.visibilities.layout.w_planes;
         let layer = planes.map_or(0.0, |planes| planes.position(patch.layer) / planes.step);
         let [row, column] = patch.centre.map(f64::from);
-        values.fill([Complex::ZERO; 2]);
+        values.fill([Complex::ZERO; C]);
         let mut start = 0;
-        for span in &patch.spans {
+        for span in self.subgrids.spans(patch) {
             let end = start + span.count as usize;
             if let Some(source) = source {
                 self.visibilities
@@ -239,14 +247,14 @@ impl<'p, T: Real> Engine<'p, T> {
     }
 
     /// Writes the visibilities that come back from the device.
-    fn store<V: Real>(
+    fn store<const C: usize, V: Real>(
         &self,
         patches: &[Patch],
-        values: Download<'_, [Complex<T::Number>; 2]>,
+        values: Download<'_, [Complex<T::Number>; C]>,
         sink: &Chunks<'_, Complex<V>>,
     ) -> Result<(), Error> {
         Ok(values.read(|values| {
-            let mut rest: &[[Complex<T>; 2]] = bytemuck::cast_slice(values);
+            let mut rest: &[[Complex<T>; C]] = bytemuck::cast_slice(values);
             let mut jobs = Vec::with_capacity(patches.len());
             for patch in patches {
                 let (values, remainder) = rest.split_at(patch.count);
@@ -257,7 +265,7 @@ impl<'p, T: Real> Engine<'p, T> {
                 .with_min_len(JOB)
                 .for_each(|(patch, values)| {
                     let mut values = values.iter().copied();
-                    for span in &patch.spans {
+                    for span in self.subgrids.spans(patch) {
                         let part = values.by_ref().take(span.count as usize);
                         self.visibilities.write(*span, part, sink);
                     }
@@ -290,9 +298,9 @@ pub(crate) const fn fixed_memory(responses: &[Jones]) -> usize {
 
 /// Upper bound to the memory of the host for each visibility during the transforms, in bytes, apart from
 /// [`Subgrids`].
-pub(crate) const fn per_visibility<T: Real>() -> usize {
-    // Its position and two values.
-    super::COPIES * 8 * size_of::<T>()
+pub(crate) const fn per_visibility<T: Real>(correlations: usize) -> usize {
+    // Its position and values.
+    super::COPIES * (4 + 2 * correlations) * size_of::<T>()
 }
 
 #[expect(

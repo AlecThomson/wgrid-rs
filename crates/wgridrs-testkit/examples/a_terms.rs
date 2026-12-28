@@ -1,4 +1,4 @@
-//! Times gridding with A-terms on a GPU, and compares it with direct sums.
+//! Times gridding with and without A-terms on a GPU, and compares the former with direct sums.
 //!
 //! The arguments are the numbers of pixels, stations, integrations and channels. The field has the same
 //! size for any number of pixels.
@@ -125,10 +125,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     println!("{pixels} pixels, {count} visibilities, times in s");
 
-    let (scalar, planning) = time(|| plan::<f32>(baselines.clone(), &image, options.clone()))?;
-    let (dirty, gridding) = time(|| grid(&scalar, &visibilities[..count]))?;
-    let (_, degridding) = time(|| degrid(&scalar, &dirty))?;
-    println!("No A-terms: plan {planning:.3}, gridding {gridding:.3}, degridding {degridding:.3}");
+    // The first range rules out subgrids.
+    for (method, oversampling) in [("kernel", 1.3..=2.6), ("fastest method", 1.1..=2.6)] {
+        let options = Options {
+            oversampling,
+            ..options.clone()
+        };
+        let (scalar, planning) = time(|| plan::<f32>(baselines.clone(), &image, options.clone()))?;
+        let (dirty, gridding) = time(|| grid(&scalar, &visibilities[..count]))?;
+        let (_, degridding) = time(|| degrid(&scalar, &dirty))?;
+        println!(
+            "No A-terms, {method}: plan {planning:.3}, gridding {gridding:.3}, degridding {degridding:.3}"
+        );
+    }
 
     // Pixels on a spiral that covers the main beam.
     let sources: Vec<usize> = (0..SOURCES)

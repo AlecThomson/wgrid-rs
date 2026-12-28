@@ -13,11 +13,11 @@ use crate::device::{Backend, Device};
 #[cfg(feature = "gpu")]
 use crate::gpu;
 use crate::image::{Image, WTerm};
-use crate::index::Index;
+use crate::index::{Index, split_cell};
 use crate::kernel::{self, Parameters};
 use crate::layout::{Curvature, Extent, Layout, MAX_CELLS};
 #[cfg(feature = "gpu")]
-use crate::patches::{Accuracy, Subgrids};
+use crate::patches::{Accuracy, Search, Subgrids};
 use crate::real::convert;
 use crate::visibilities::{Selection, Visibilities};
 use crate::{Error, Real, cpu};
@@ -40,6 +40,7 @@ pub struct Options<'a, T: Real> {
     /// Relative accuracy, as the root mean square error over the result. 10⁻⁴ by default.
     pub epsilon: f64,
     /// Limits to the ratio of grid to image size. Lower values save memory. 1.1 to 2.6 by default.
+    /// GPUs have a method that is faster for few visibilities and needs a ratio of 1.25 within the limits.
     /// With A-terms, the ratio is always about 1.25.
     pub oversampling: RangeInclusive<f64>,
     /// Responses of the stations that depend on direction. They need a GPU for now, and give each
@@ -101,7 +102,7 @@ enum Method {
         kernel: Parameters,
         index: Index,
     },
-    /// Collects visibilities in subgrids, for A-terms.
+    /// Collects visibilities in subgrids, for A-terms or because it is faster.
     #[cfg(feature = "gpu")]
     Subgrids {
         device: wgridrs_gpu::Device,
@@ -223,8 +224,12 @@ pub fn plan<'a, T: Real>(
     } else {
         let w_correction = matches!(w_term, WTerm::Correct { .. });
         let kernels = kernel::candidates::<T>(w_correction, epsilon, &oversampling)?;
+        let subgrids = oversampling.contains(&Raster::OVERSAMPLING);
         (!is_empty)
-            .then(|| problem.with_kernel::<T>(&baselines, &kernels, selected))
+            .then(|| {
+                let epsilon = subgrids.then_some(epsilon);
+                problem.without_a_terms::<T>(&baselines, &kernels, epsilon, selected)
+            })
             .transpose()?
     };
     Ok(Plan {
@@ -247,11 +252,18 @@ struct Problem {
 }
 
 impl Problem {
-    /// Chooses a kernel, and sorts the visibilities for which `selected` is true.
-    fn with_kernel<T: Real>(
+    /// Chooses a method, and sorts the visibilities for which `selected` is true.
+    ///
+    /// `epsilon` is the accuracy of subgrids, unless they are not allowed.
+    #[cfg_attr(
+        not(feature = "gpu"),
+        expect(unused_variables, reason = "only GPUs have subgrids")
+    )]
+    fn without_a_terms<T: Real>(
         &self,
         baselines: &Coordinates<'_>,
         kernels: &[Parameters],
+        epsilon: Option<f64>,
         selected: impl Fn(usize) -> bool + Sync,
     ) -> Result<Work, Error> {
         let Self {
@@ -269,7 +281,23 @@ impl Problem {
                 return Err(Error::TooLarge("grid cells or w-planes"));
             }
             backend.check::<T>(choice.cells, geometry.size, choice.kernel.support)
-        })?;
+        });
+        #[cfg(feature = "gpu")]
+        if let Backend::Gpu(device) = &backend
+            && let Some(epsilon) = epsilon
+        {
+            let accuracy = Accuracy {
+                epsilon,
+                precision: T::PRECISION,
+            };
+            let limit = (choice.as_ref()).map_or(f64::INFINITY, |choice| workload.time(choice));
+            if let Some(work) =
+                self.with_tiles::<T>(device, baselines, &workload, accuracy, limit, &selected)
+            {
+                return Ok(work);
+            }
+        }
+        let choice = choice?;
         self.check_reach(choice.cells)?;
         let layout = Layout::new(
             geometry,
@@ -280,7 +308,7 @@ impl Problem {
             choice.kernel.support,
             workload.prefers_transposed(choice.cells),
         );
-        let index = Index::new(baselines, &layout, selected);
+        let index = Index::new(baselines, &layout, |cell| split_cell(cell).0, selected);
         Ok(Work {
             layout,
             method: Method::Kernel {
@@ -291,7 +319,74 @@ impl Problem {
         })
     }
 
-    /// Divides the visibilities for which `selected` is true among subgrids.
+    /// Divides the visibilities for which `selected` is true among subgrids without A-terms, if this is
+    /// possible and its estimated run time is below `limit`.
+    #[cfg(feature = "gpu")]
+    fn with_tiles<T: Real>(
+        &self,
+        device: &wgridrs_gpu::Device,
+        baselines: &Coordinates<'_>,
+        workload: &Workload,
+        accuracy: Accuracy,
+        limit: f64,
+        selected: impl Fn(usize) -> bool + Sync,
+    ) -> Option<Work> {
+        /// Sizes of the subgrids. Larger ones need fewer w-planes.
+        const SIZES: [usize; 3] = [32, 48, 64];
+        let cells = Raster::cells(&self.geometry);
+        if cells.iter().any(|&cells| cells as f64 > MAX_CELLS) || self.check_reach(cells).is_err() {
+            return None;
+        }
+        let sizes: Vec<usize> = (SIZES.into_iter())
+            .filter(|size| {
+                let shared = wgridrs_gpu::Subgridder::shared_memory::<T::Number>(*size);
+                cells.iter().all(|cells| size <= cells)
+                    && wgridrs_gpu::Stack::check::<T::Number>(
+                        device,
+                        cells,
+                        self.geometry.size,
+                        shared,
+                        0,
+                    )
+                    .is_ok()
+            })
+            .collect();
+        let (subgrids, layout) = Subgrids::cheapest(
+            baselines,
+            &self.unit_layout(cells),
+            &self.extent,
+            Search {
+                sizes: &sizes,
+                accuracy,
+                time: |layers, size, subgrids| workload.subgrid_time(cells, layers, size, subgrids),
+                limit,
+            },
+            selected,
+        )?;
+        Some(Work {
+            layout,
+            method: Method::Subgrids {
+                device: device.clone(),
+                subgrids,
+            },
+        })
+    }
+
+    /// The layout of a grid without a kernel.
+    #[cfg(feature = "gpu")]
+    fn unit_layout(&self, cells: [usize; 2]) -> Layout {
+        Layout::new(
+            &self.geometry,
+            self.w_term,
+            &self.curvature,
+            self.extent.w,
+            cells,
+            1,
+            true,
+        )
+    }
+
+    /// Divides the visibilities for which `selected` is true among subgrids, for A-terms.
     #[cfg_attr(
         not(feature = "gpu"),
         expect(
@@ -320,18 +415,9 @@ impl Problem {
                     size_of_val::<[Jones]>(&a_terms.responses),
                 )?;
                 self.check_reach(raster.cells)?;
-                let planes = Layout::new(
-                    &self.geometry,
-                    self.w_term,
-                    &self.curvature,
-                    self.extent.w,
-                    raster.cells,
-                    1,
-                    true,
-                );
                 let (subgrids, layout) = Subgrids::new(
                     baselines,
-                    &planes,
+                    &self.unit_layout(raster.cells),
                     a_terms,
                     raster,
                     self.extent.w,
@@ -455,8 +541,11 @@ pub fn grid_from<T: Real>(
             },
             #[cfg(feature = "gpu")]
             Method::Subgrids { device, subgrids } => wgridrs_gpu::with_stream(|| {
-                gpu::subgrids::Engine::new(device, access, subgrids, plan.responses())
-                    .grid(&read, image)
+                let engine = gpu::subgrids::Engine::new(device, access, subgrids, plan.responses());
+                match &plan.a_terms {
+                    None => engine.grid::<1>(&read, image),
+                    Some(_) => engine.grid::<2>(&read, image),
+                }
             })?,
         }
     }
@@ -521,8 +610,11 @@ pub fn degrid_into<T: Real, V: Real>(
             },
             #[cfg(feature = "gpu")]
             Method::Subgrids { device, subgrids } => wgridrs_gpu::with_stream(|| {
-                gpu::subgrids::Engine::new(device, access, subgrids, plan.responses())
-                    .degrid(image, visibilities)
+                let engine = gpu::subgrids::Engine::new(device, access, subgrids, plan.responses());
+                match &plan.a_terms {
+                    None => engine.degrid::<1, _>(image, visibilities),
+                    Some(_) => engine.degrid::<2, _>(image, visibilities),
+                }
             })?,
         }
     }

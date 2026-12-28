@@ -46,7 +46,8 @@ impl Span {
     }
 }
 
-/// The visibilities whose kernels start in the same tile and on the same w-plane.
+/// The visibilities whose kernels start in the same tile and on the same w-plane. In subgrids, these
+/// are the visibilities whose nearest cell and w-plane are there.
 ///
 /// Fields are declared in sorting order, which is the order of processing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -107,10 +108,12 @@ impl Index {
     /// Upper bound to the size of an index per visibility.
     pub(crate) const PER_VISIBILITY: usize = size_of::<Entry>();
 
-    /// Groups the visibilities for which `selected`, given their index, is true.
+    /// Groups the visibilities for which `selected`, given their index, is true. `tile` returns the tile
+    /// of a row or column of cells.
     pub(crate) fn new(
         baselines: &Coordinates<'_>,
         layout: &Layout,
+        tile: impl Fn(i32) -> i32 + Sync,
         selected: impl Fn(usize) -> bool + Sync,
     ) -> Self {
         let rows = baselines.rows();
@@ -118,7 +121,7 @@ impl Index {
         let parts = (0..rows)
             .into_par_iter()
             .fold_chunks(rows.div_ceil(parts).max(1), Vec::new, |mut entries, row| {
-                split_row(baselines, layout, row, &selected, &mut entries);
+                split_row(baselines, layout, row, &tile, &selected, &mut entries);
                 entries
             })
             .collect();
@@ -132,6 +135,18 @@ impl Index {
     /// Entries whose first w-plane is `plane`, in ascending order of tiles.
     pub(crate) fn plane(&self, plane: usize) -> Entries<'_> {
         &self.entries[self.planes[plane]..self.planes[plane + 1]]
+    }
+
+    /// Number of spans.
+    #[cfg(feature = "gpu")]
+    pub(crate) const fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// The entries of each w-plane.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn planes(&self) -> impl Iterator<Item = Entries<'_>> {
+        (0..self.planes.len() - 1).map(|plane| self.plane(plane))
     }
 
     /// Smallest and largest tile along the grid rows.
@@ -206,6 +221,7 @@ fn split_row(
     baselines: &Coordinates<'_>,
     layout: &Layout,
     row: usize,
+    tile: impl Fn(i32) -> i32,
     selected: impl Fn(usize) -> bool,
     entries: &mut Vec<(Key, Span)>,
 ) {
@@ -216,7 +232,7 @@ fn split_row(
         let first = layout.place(&frame, frequencies[channel]).first;
         Key {
             plane: first[2].unsigned_abs(),
-            tile: [split_cell(first[0]).0, split_cell(first[1]).0],
+            tile: [tile(first[0]), tile(first[1])],
         }
     };
     let channels = 0..frequencies.len();
