@@ -518,7 +518,10 @@ int main() {
 #ifdef TEST_GPU
   observation.gpu = 0;
   test_results<float>(observation, 1e-4, true, "single on a GPU");
+#ifndef __APPLE__
+  // Apple GPUs only support single precision.
   test_results<double>(observation, 1e-9, false, "double on a GPU");
+#endif
   test_a_terms(observation);
 #endif
   return failures == 0 ? 0 : 1;
