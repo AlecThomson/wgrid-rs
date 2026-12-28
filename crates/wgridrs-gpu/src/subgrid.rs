@@ -224,6 +224,11 @@ impl Subgridder {
     ) {
         let pixels = stack.grids.len() * buffers.subgrids * self.area();
         let [rows, columns] = stack.shape.cells;
+        let remainders = stack.remainders(image).map_or_else(
+            // The kernel does not use it.
+            || (self.device.client.empty(size_of::<T>()), 1),
+            |remainders| (remainders.clone(), 2 * rows * columns),
+        );
         // SAFETY: As above. Rows and columns wrap around at the size of the grid.
         unsafe {
             add::launch_unchecked::<T, A>(
@@ -235,11 +240,14 @@ impl Subgridder {
                 BufferArg::from_raw_parts(images.clone(), pixels),
                 BufferArg::from_raw_parts(self.twiddles.clone(), self.size),
                 BufferArg::from_raw_parts(stack.grids[image].clone(), 2 * rows * columns),
+                BufferArg::from_raw_parts(remainders.0, remainders.1),
                 image * buffers.subgrids,
                 buffers.subgrids,
                 rows,
                 columns,
+                1,
                 self.size,
+                stack.remainders(image).is_some(),
             );
         }
     }
@@ -603,6 +611,17 @@ fn twiddle(cell: usize, pixel: usize, #[comptime] size: usize) -> usize {
     (cell * pixel + (cell + pixel) * comptime!(size / 2)) % size
 }
 
+/// What rounding takes from the sum of two numbers.
+///
+/// The factor is one. Vulkan drivers may simplify `(a + b) − a`, unless a factor is only known at run
+/// time.
+#[cube]
+fn remainder<F: Float>(a: F, b: F, one: F) -> F {
+    let sum = (a + b) * one;
+    let rounded = (sum - a) * one;
+    (a - (sum - rounded)) + (b - rounded)
+}
+
 /// Transforms the images from an offset on and adds them to the grid. A workgroup does this for one subgrid.
 #[expect(
     clippy::too_many_arguments,
@@ -614,11 +633,14 @@ fn add<F: Float, A: Accumulate>(
     images: &[Pair<F>],
     twiddles: &[Pair<F>],
     grid: &[Atomic<A::Cell>],
+    remainders: &[Atomic<A::Cell>],
     offset: usize,
     subgrids: usize,
     rows: usize,
     columns: usize,
+    one: u32,
     #[comptime] size: usize,
+    #[comptime] has_remainders: bool,
 ) {
     let subgrid = group();
     if subgrid >= subgrids {
@@ -644,6 +666,7 @@ fn add<F: Float, A: Accumulate>(
     }
     sync_cube();
     let origin = origins[subgrid];
+    let one = F::cast_from(one);
     for run in 0..runs {
         let index = run * UNITS + UNIT_POS as usize;
         let (column, cell) = (index / size, index % size);
@@ -659,8 +682,12 @@ fn add<F: Float, A: Accumulate>(
         let row = wrap(origin.extract(0usize) as usize + cell, rows);
         let column = wrap(origin.extract(1usize) as usize + column, columns);
         let target = 2 * (row * columns + column);
-        A::add::<F>(&grid[target], re);
-        A::add::<F>(&grid[target + 1], im);
+        let old_re = A::add::<F>(&grid[target], re);
+        let old_im = A::add::<F>(&grid[target + 1], im);
+        if comptime!(has_remainders) {
+            A::add::<F>(&remainders[target], remainder::<F>(old_re, re, one));
+            A::add::<F>(&remainders[target + 1], remainder::<F>(old_im, im, one));
+        }
     }
 }
 

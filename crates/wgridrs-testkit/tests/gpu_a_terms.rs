@@ -5,9 +5,12 @@
 use std::error::Error;
 
 use num_complex::{Complex, Complex32, Complex64};
-use wgridrs::{ATerms, Image, Options, Polarisation, WTerm, degrid, grid, raster, weight_image};
+use wgridrs::{
+    ATerms, Baselines, Image, Options, Polarisation, SPEED_OF_LIGHT, WTerm, degrid, grid, raster,
+    weight_image,
+};
 use wgridrs_testkit::{
-    Array, DEVICE, Jones, Narrow, Observation, a_terms, random_phasors, relative_l2,
+    Array, DEVICE, Jones, Narrow, Observation, a_terms, direct, random_phasors, relative_l2,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -309,6 +312,57 @@ fn double_precision_matches_the_direct_sums() -> TestResult {
         epsilon: 1e-5,
         ..CASE
     })
+}
+
+/// Most subgrids cover the same cells. If rounding errors added up, the error would be 2·10⁻⁴.
+#[test]
+fn many_subgrids_keep_single_precision() -> TestResult {
+    const ROWS: usize = 3000;
+    /// Longest baseline, in wavelengths.
+    const LENGTH: f64 = 150.0;
+    let image = Image {
+        size: [64; 2],
+        pixel_size: [8e-4; 2],
+        ..Image::default()
+    };
+    let extent = 100.0;
+    let uvw: Vec<[f64; 3]> = (random_phasors(2 * ROWS, 3).as_chunks::<2>().0.iter())
+        .map(|[u, v]| [LENGTH * u.re, LENGTH * v.re, 0.0])
+        .collect();
+    let baselines = Baselines {
+        uvw: uvw.into(),
+        frequencies: vec![SPEED_OF_LIGHT].into(),
+        ..Baselines::default()
+    };
+    let unit = [
+        [Complex32::ONE, Complex32::ZERO],
+        [Complex32::ZERO, Complex32::ONE],
+    ];
+    let a_terms = ATerms {
+        responses: vec![unit; ROWS * raster(&image, extent)?.pixels()].into(),
+        set_of_row: vec![0; ROWS].into(),
+        // Each row gets a subgrid of its own.
+        stations_of_row: (0..ROWS).map(|row| [row, 0]).collect(),
+        stations: ROWS,
+        extent,
+        ..ATerms::default()
+    };
+    let expected = direct::grid(&baselines, &image, W_TERM, &vec![Complex64::ONE; ROWS]);
+    let plan = wgridrs::plan::<f32>(
+        baselines,
+        &image,
+        Options {
+            w_term: W_TERM,
+            epsilon: 1e-4,
+            device: DEVICE,
+            a_terms: Some(a_terms),
+            ..Options::default()
+        },
+    )?;
+    let image = grid(&plan, &vec![Complex32::ONE; 2 * ROWS])?;
+    let error = relative_l2(&image, &expected);
+    assert!(error < 1e-4, "{error:e}");
+    Ok(())
 }
 
 /// Predicting a source and gridding it again multiplies it by the weights of its pixel, with the squares of

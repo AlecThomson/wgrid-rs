@@ -87,7 +87,10 @@ pub struct Stack {
     pub(crate) shape: Shape,
     fft: Fft,
     pub(crate) grids: Vec<Handle>,
-    scratch: Handle,
+    /// Memory for the transforms, one for all grids or one for each. The latter hold the
+    /// [remainders](Self::keep_remainders) before a transform.
+    scratch: Vec<Handle>,
+    has_remainders: bool,
     images: Vec<Handle>,
     /// Phase of the first plane in turns, and the step from one plane to the next.
     screen: Option<[Handle; 2]>,
@@ -109,11 +112,16 @@ impl Stack {
         other: usize,
     ) -> Result<(), Error> {
         let grid = 2 * cells[0] * cells[1] * size_of::<T>();
+        let scratch = if Self::needs_remainders::<T>() {
+            images
+        } else {
+            1
+        };
         let image = pixels[0] * pixels[1] * size_of::<T>();
         device.check::<T>(
             grid,
-            // The transforms need another grid, and the w-screen takes up as much as two images.
-            (images + 1) * grid + (images + 2) * image + other,
+            // The w-screen takes up as much as two images.
+            (images + scratch) * grid + (images + 2) * image + other,
             shared,
         )
     }
@@ -156,7 +164,8 @@ impl Stack {
             shape: *shape,
             fft: Fft::new::<T>(device, shape, direction),
             grids,
-            scratch,
+            scratch: vec![scratch],
+            has_remainders: false,
             images,
             screen: None,
         };
@@ -164,6 +173,32 @@ impl Stack {
             stack.clear_grids::<T>();
         }
         stack
+    }
+
+    /// Whether subgrids are added with [remainders](Self::keep_remainders).
+    const fn needs_remainders<T>() -> bool {
+        size_of::<T>() < size_of::<f64>()
+    }
+
+    /// Adds up what rounding takes from the sums in the grids, and corrects these before a transform. Double
+    /// precision does not need this.
+    ///
+    /// Otherwise, the error of a cell grows with the number of subgrids that cover it, and the taper amplifies it
+    /// at the edge of the image.
+    pub fn keep_remainders<T: Real>(&mut self) {
+        if !Self::needs_remainders::<T>() {
+            return;
+        }
+        let size = 2 * self.shape.cells[0] * self.shape.cells[1] * size_of::<T>();
+        self.scratch
+            .resize_with(self.grids.len(), || self.device.allocate(size));
+        self.has_remainders = true;
+        self.clear_grids::<T>();
+    }
+
+    /// The remainders of a grid, if they are kept.
+    pub(crate) fn remainders(&self, image: usize) -> Option<&Handle> {
+        self.has_remainders.then(|| &self.scratch[image])
     }
 
     /// Sets the w-screen.
@@ -237,10 +272,16 @@ impl Stack {
     ///
     /// Panics if the w-screen is missing.
     pub fn transform<T: Real>(&self, plane: usize) {
-        for (grid, image) in self.grids.iter().zip(&self.images) {
+        for (i, (grid, image)) in self.grids.iter().zip(&self.images).enumerate() {
+            let scratch = self.scratch.get(i).unwrap_or(&self.scratch[0]);
+            if self.has_remainders {
+                for (first, count) in self.occupied() {
+                    add::<T>(&self.device, grid, scratch, first, count);
+                }
+            }
             self.fft.run::<T>(
                 &self.device,
-                [grid, &self.scratch],
+                [grid, scratch],
                 image,
                 self.screen.as_ref(),
                 plane,
@@ -256,16 +297,23 @@ impl Stack {
         (self.images.iter()).map(|image| self.device.download(image.clone()))
     }
 
-    /// Sets the occupied rows of the grids to zero.
-    fn clear_grids<T: Real>(&self) {
+    /// The occupied rows of a grid as one or two ranges, each with its first number and their count.
+    fn occupied(&self) -> impl Iterator<Item = (usize, usize)> {
         let [rows, columns] = self.shape.cells;
         let Window { first, count } = self.shape.occupied;
         let before_end = count.min(rows - first);
-        for (first, count) in [(first, before_end), (0, count - before_end)] {
-            if count > 0 {
-                for grid in &self.grids {
-                    clear::<T>(&self.device, grid, 2 * first * columns, 2 * count * columns);
-                }
+        [(first, before_end), (0, count - before_end)]
+            .into_iter()
+            .filter(|&(_, count)| count > 0)
+            .map(move |(first, count)| (2 * first * columns, 2 * count * columns))
+    }
+
+    /// Sets the occupied rows of the grids and their remainders to zero.
+    fn clear_grids<T: Real>(&self) {
+        let remainders = self.scratch.iter().filter(|_| self.has_remainders);
+        for grid in self.grids.iter().chain(remainders) {
+            for (first, count) in self.occupied() {
+                clear::<T>(&self.device, grid, first, count);
             }
         }
     }
@@ -289,7 +337,25 @@ fn clear<T: Real>(device: &Device, buffer: &Handle, first: usize, count: usize) 
     }
 }
 
-/// Number of elements that a unit sets to zero.
+/// Adds part of a buffer to the same part of another one.
+fn add<T: Real>(device: &Device, buffer: &Handle, other: &Handle, first: usize, count: usize) {
+    let groups = count.div_ceil(UNITS * RUN);
+    // SAFETY: As above, for both buffers.
+    unsafe {
+        accumulate::launch_unchecked::<T>(
+            &device.client,
+            workgroups(groups),
+            CubeDim::new_1d(to_u32(UNITS)),
+            addresses(first + count),
+            BufferArg::from_raw_parts(buffer.clone(), first + count),
+            BufferArg::from_raw_parts(other.clone(), first + count),
+            first,
+            first + count,
+        );
+    }
+}
+
+/// Number of elements that a unit sets to zero or adds.
 const RUN: usize = 16;
 
 /// How kernels count this many numbers. They only use 64 bits if necessary.
@@ -310,6 +376,18 @@ fn fill<F: Float>(buffer: &mut [F], first: usize, end: usize) {
         let index = start + i * UNITS;
         if index < end {
             buffer[index] = F::new(0.0_f32);
+        }
+    }
+}
+
+#[cube(launch_unchecked, address_type = "dynamic")]
+fn accumulate<F: Float>(buffer: &mut [F], other: &[F], first: usize, end: usize) {
+    let start = first + group() * UNITS * RUN + UNIT_POS as usize;
+    #[unroll]
+    for i in 0..RUN {
+        let index = start + i * UNITS;
+        if index < end {
+            buffer[index] += other[index];
         }
     }
 }
