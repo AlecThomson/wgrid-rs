@@ -455,10 +455,12 @@ pub(crate) fn fixed_memory<T: Real>(
     let copies = if has_remainders::<T>() { 2 } else { 1 };
     let grid = copies * cells[0] * cells[1] * complex;
     let image = pixels[0] * pixels[1] * size_of::<T>();
+    // The taper and the screen.
+    let tables = 2 * area * size_of::<T>();
     // A position and two copies of the values. Vectors can take up twice their length while they grow.
     let sample = 2 * (3 * size_of::<T>() + 2 * correlations * complex);
     let thread = MAX_VISIBILITIES * sample
         + (correlations + images) * area * complex
         + transform::memory_per_thread::<T>(cells);
-    images * (grid + image) + rayon::current_num_threads() * thread
+    images * (grid + image) + tables + rayon::current_num_threads() * thread
 }

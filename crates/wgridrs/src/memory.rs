@@ -6,6 +6,7 @@ use crate::gpu;
 use crate::index::Index;
 use crate::layout::MAX_CELLS;
 use crate::patches::Subgrids;
+use crate::taper::Probe;
 use crate::{Device, Error, Image, Options, Real, WTerm, cost, cpu, kernel};
 
 /// Upper bounds to the memory needed for a problem, in bytes.
@@ -97,7 +98,8 @@ fn with_a_terms<T: Real>(
         Device::Gpu(index) => return Err(Error::NoDevice(index)),
     };
     Ok(Memory {
-        fixed,
+        // Only a plan that is being made needs the probe.
+        fixed: fixed.max(Probe::fixed_memory(&raster)),
         per_visibility: (Subgrids::PER_VISIBILITY + per_visibility).max(Subgrids::PEAK_BY_BASELINE),
     })
 }
