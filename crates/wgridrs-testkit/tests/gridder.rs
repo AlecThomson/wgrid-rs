@@ -305,7 +305,6 @@ fn handles_elongated_coverage() -> TestResult {
     Ok(())
 }
 
-/// Many visibilities per tile exercise dense blocks and tiles shared between threads.
 /// All 65 536 rows of the largest grid hold visibilities. GPUs start at most 65 535 workgroups along an axis.
 #[test]
 fn fills_the_largest_grid() -> TestResult {
@@ -330,6 +329,7 @@ fn fills_the_largest_grid() -> TestResult {
     reference.check_plan::<f32>(1e-4, &reference.plan(1e-4, 1.5..=2.6)?)
 }
 
+/// Many visibilities per tile exercise dense blocks and tiles shared between threads.
 #[test]
 fn handles_dense_coverage() -> TestResult {
     let array = Array {

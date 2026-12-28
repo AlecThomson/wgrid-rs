@@ -218,7 +218,7 @@ pub(crate) fn is_finite<const N: usize>(elements: &[Complex<f32>; N]) -> bool {
 
 /// How the visibilities of a row use the responses.
 impl ATerms<'_> {
-    /// Copies the responses with zeros in place of those that are not finite. Returns nothing if there are none.
+    /// Copies the responses with zeros for each feed of a station that lacks some. Returns nothing if there are none.
     ///
     /// Fails if a row needs one of them. `is_used` tells whether it uses a correlation, given their indices.
     pub(crate) fn without_missing(
@@ -248,19 +248,18 @@ impl ATerms<'_> {
         if let Some(row) = rows.find_first(needs_missing) {
             return Err(Error::MissingResponse { row });
         }
-        let finite = |value: Complex<f32>| {
-            if value.is_finite() {
-                value
-            } else {
-                Complex::ZERO
-            }
-        };
-        let responses = self.responses.par_iter();
-        Ok(Some(
-            responses
-                .map(|jones| jones.map(|feed| feed.map(finite)))
-                .collect(),
-        ))
+        // Zeros in only some of the directions would be a step, for which no subgrid is large enough.
+        let mut responses = self.responses.to_vec();
+        (responses.par_chunks_exact_mut(raster.area()))
+            .zip(&complete)
+            .for_each(|(response, complete)| {
+                for feed in (0..2).filter(|&feed| !complete[feed]) {
+                    for jones in &mut *response {
+                        jones[feed] = [Complex::ZERO; 2];
+                    }
+                }
+            });
+        Ok(Some(responses))
     }
 
     /// Indices of the responses of the two stations of a row.
