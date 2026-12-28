@@ -27,3 +27,9 @@ wsclean -gridder wgridrs -wgridrs-gpu 0 -no-min-grid-resolution -parallel-griddi
 `setup.sh` downloads WSClean and small data. `test.sh` builds it, and compares images and times with those of ducc.
 `run.sh` does this for other data and options, and `compare.py` prints the result. `facets.py` divides an
 image into facets for `-facet-regions`.
+
+## Testing on NVIDIA and comparing with IDG
+
+`nvidia.sh` runs the tests of the library on a GPU from NVIDIA. It then builds WSClean with A-terms, and compares its
+images, times and errors with those of IDG on the GPU and the CPU. The first lines of the script say what it needs.
+`aterms-run.sh`, `idg.sh`, `aterms-error.sh` and `aterms-compare.py` do the parts of the comparison.
