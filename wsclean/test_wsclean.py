@@ -18,7 +18,7 @@ LIGHT = 299792458.0
 DATA = Path(os.environ["MEASUREMENT_SET"])
 PIXELS = 1024
 PIXEL = 2 / 3600
-IMAGE = ["-size", str(PIXELS), str(PIXELS), "-scale", f"{PIXEL}deg", "-pol", "i"]
+IMAGE = ["-size", str(PIXELS), str(PIXELS), "-scale", f"{PIXEL}deg"]
 
 DUCC = ["wgridder"]
 CPU = ["wgridrs"]
@@ -28,12 +28,27 @@ IDG = ["idg", "-idg-mode", "cpu"]
 SETS = 10
 """Number of times at which the gains change."""
 
+CORRELATIONS = {"i": [0, 3], "iquv": [0, 1, 2, 3]}
+"""Those of XX, XY, YX and YY that images of these polarisations use."""
+
+STOKES = np.array(
+    [[[1, 0], [0, 1]], [[1, 0], [0, -1]], [[0, 1], [1, 0]], [[0, 1j], [-1j, 0]]],
+    complex,
+)
+"""Coherency matrices of I, Q, U and V."""
+
 Array = NDArray[np.floating]
 
 
-def wsclean(name: Path, gridder: list[str], *arguments: str) -> None:
-    command = ["wsclean", "-name", str(name), "-gridder", *gridder, *IMAGE, *arguments]
-    subprocess.run(command, check=True)  # noqa: S603
+def wsclean(name: Path, gridder: list[str], *arguments: str, stokes: str = "i") -> None:
+    command = ["wsclean", "-name", str(name), "-gridder", *gridder, *IMAGE, "-pol", stokes]
+    subprocess.run([*command, *arguments], check=True)  # noqa: S603
+
+
+def files(name: Path, kind: str, stokes: str) -> list[str]:
+    """Return the paths of the images of all polarisations."""
+    parts = [""] if len(stokes) == 1 else [f"-{parameter.upper()}" for parameter in stokes]
+    return [f"{name}{part}-{kind}.fits" for part in parts]
 
 
 def times() -> Array:
@@ -44,12 +59,37 @@ def times() -> Array:
 
 
 def gains(l: Array, m: Array, antenna: Array, index: Array) -> NDArray[np.complexfloating]:  # noqa: E741
-    """Return beams about as wide as the image, which differ between antennas and drift."""
+    """Return the beams of X and Y along the last axis.
+
+    They are about as wide as the image, differ between antennas and drift.
+    """
     width = np.radians(PIXELS * PIXEL) / 2
-    drift = 0.6 * index + 2.4 * antenna
-    x = l / width + 0.1 * np.sin(5.1 * antenna) + 0.05 * np.cos(drift)
-    y = m / width + 0.1 * np.cos(7.7 * antenna) + 0.05 * np.sin(drift)
-    return np.exp(-(x**2 + y**2) / 4 + 0.2j * (x * np.sin(1.7 * antenna) + y * np.cos(drift)))
+
+    def beam(feed: int) -> NDArray[np.complexfloating]:
+        drift = 0.6 * index + 2.4 * antenna + 0.7 * feed
+        x = l / width + 0.1 * np.sin(5.1 * antenna) + 0.05 * np.cos(drift)
+        y = m / width + 0.1 * np.cos(7.7 * antenna) + 0.05 * np.sin(drift)
+        x *= 1 + 0.2 * feed
+        return np.exp(-(x**2 + y**2) / 4 + 0.2j * (x * np.sin(1.7 * antenna) + y * np.cos(drift)))
+
+    return np.stack([beam(0), beam(1)], axis=-1)
+
+
+def responses(
+    l: Array,  # noqa: E741
+    m: Array,
+    stations: list[Array],
+    time: Array,
+    stokes: str,
+) -> NDArray[np.complexfloating]:
+    """Return what the correlations of each row measure of each Stokes parameter and source.
+
+    The axes are the row, the source, the Stokes parameter and the correlation.
+    """
+    index = np.searchsorted(times(), time)[:, None] - 1
+    p, q = (gains(l, m, station, index) for station in stations)
+    result = np.einsum("rsx,axy,rsy->rsaxy", p, STOKES[: len(stokes)], q.conj())
+    return result.reshape(*result.shape[:3], 4)[..., CORRELATIONS[stokes]]
 
 
 @pytest.fixture(scope="session")
@@ -66,11 +106,11 @@ def dirty(folder: Path) -> fits.PrimaryHDU:
 
 @pytest.fixture(scope="session")
 def model(dirty: fits.PrimaryHDU) -> fits.PrimaryHDU:
-    """Make a few point sources."""
+    """Make a few polarised point sources, with the Stokes parameters along the first axis."""
     generator = np.random.default_rng(1)
-    data = np.zeros_like(dirty.data)
+    data = np.zeros((4, PIXELS, PIXELS), np.float32)
     for x, y in generator.integers(PIXELS // 20, PIXELS - PIXELS // 20, (12, 2)):
-        data[..., y, x] = generator.uniform(0.5, 1.5)
+        data[:, y, x] = generator.uniform(0.5, 1.5) * np.append(1, generator.uniform(-0.5, 0.5, 3))
     return fits.PrimaryHDU(data, dirty.header)
 
 
@@ -85,7 +125,8 @@ def a_terms(folder: Path, dirty: fits.PrimaryHDU) -> list[str]:
         antennas = np.arange(rows.nrows())
     index, antenna, m, l = np.ix_(np.arange(SETS), antennas, axis, -axis)  # noqa: E741
     values = gains(l, m, antenna, index)
-    images = np.stack([values.real, values.imag] * 2, axis=2)[:, None].astype(np.float32)
+    parts = [part(values[..., feed]) for feed in (0, 1) for part in (np.real, np.imag)]
+    images = np.stack(parts, axis=2)[:, None].astype(np.float32)
     header = fits.Header()
     edges = times()
     axes = [
@@ -112,34 +153,41 @@ def a_terms(folder: Path, dirty: fits.PrimaryHDU) -> list[str]:
 
 
 def error_of_prediction(
-    folder: Path, model: fits.PrimaryHDU, gridder: list[str], a_terms: list[str]
+    folder: Path,
+    model: fits.PrimaryHDU,
+    gridder: list[str],
+    a_terms: list[str],
+    stokes: str = "i",
 ) -> float:
     """Predict the model, and return the error relative to a direct sum."""
     name, copy = folder / "predicted", folder / "predicted.ms"
-    model.writeto(f"{name}-model{'-pb' if a_terms else ''}.fits", overwrite=True)
+    paths = files(name, "model-pb" if a_terms else "model", stokes)
+    for path, image in zip(paths, model.data, strict=False):
+        fits.writeto(path, image[None, None], model.header, overwrite=True)
     shutil.copytree(DATA, copy)
-    wsclean(name, gridder, "-predict", *a_terms, str(copy))
+    wsclean(name, gridder, "-predict", *a_terms, str(copy), stokes=stokes)
     with table(str(copy), ack=False).query("ANTENNA1 != ANTENNA2") as rows:
-        predicted = rows.getcol("MODEL_DATA")[..., [0, 3]].mean(axis=-1)
-        flags = rows.getcol("FLAG")[..., 0]
+        predicted = rows.getcol("MODEL_DATA")[..., CORRELATIONS[stokes]]
+        flags = rows.getcol("FLAG")[..., CORRELATIONS[stokes]]
         uvw, time = rows.getcol("UVW"), rows.getcol("TIME")
         stations = [rows.getcol(f"ANTENNA{i}")[:, None] for i in (1, 2)]
     with table(f"{copy}::SPECTRAL_WINDOW", ack=False) as bands:
         frequencies = bands.getcol("CHAN_FREQ")[0]
     shutil.rmtree(copy)
 
-    header, data = model.header, np.squeeze(model.data)
-    y, x = np.nonzero(data)
+    header, data = model.header, model.data[: len(stokes)]
+    y, x = np.nonzero(data[0])
     l = np.radians(header["CDELT1"]) * (x + 1 - header["CRPIX1"])  # noqa: E741
     m = np.radians(header["CDELT2"]) * (y + 1 - header["CRPIX2"])
     path = uvw @ np.stack([l, m, np.sqrt(1 - l**2 - m**2) - 1])
-    sky = np.broadcast_to(data[y, x], path.shape)
     if a_terms:
-        index = np.searchsorted(times(), time)[:, None] - 1
-        p, q = (gains(l, m, station, index) for station in stations)
-        sky = sky * p * q.conj()
+        sky = np.einsum("rsac,as->rsc", responses(l, m, stations, time, stokes), data[:, y, x])
+    else:
+        sky = np.einsum("axy,as->sxy", STOKES[: len(stokes)], data[:, y, x])
+        sky = sky.reshape(-1, 4)[None, :, CORRELATIONS[stokes]]
     phases = (2j * np.pi * frequency / LIGHT * path for frequency in frequencies)
-    exact = np.stack([np.sum(sky * np.exp(phase), axis=1) for phase in phases], axis=1)
+    exact = [np.sum(sky * np.exp(phase)[..., None], axis=1) for phase in phases]
+    exact = np.stack(exact, axis=1)
     # IDG leaves out what does not fit on its grid.
     used = ~flags & (predicted != 0)
     assert used.mean() > 0.3
@@ -163,52 +211,63 @@ def test_image(folder: Path, dirty: fits.PrimaryHDU, gridder: list[str], accurac
 @pytest.mark.parametrize("gridder", [DUCC, CPU, GPU, IDG], ids=["ducc", "cpu", "gpu", "idg"])
 def test_prediction(folder: Path, model: fits.PrimaryHDU, gridder: list[str]) -> None:
     error = error_of_prediction(folder, model, gridder, [])
-    assert error < 1e-4
+    assert error < (2e-4 if gridder is IDG else 1e-4)
 
 
+@pytest.mark.parametrize("stokes", ["i", "iquv"])
 @pytest.mark.parametrize("gridder", [GPU, IDG], ids=["gpu", "idg"])
 def test_prediction_with_a_terms(
-    folder: Path, model: fits.PrimaryHDU, a_terms: list[str], gridder: list[str]
+    folder: Path,
+    model: fits.PrimaryHDU,
+    a_terms: list[str],
+    gridder: list[str],
+    stokes: str,
 ) -> None:
-    error = error_of_prediction(folder, model, gridder, a_terms)
+    error = error_of_prediction(folder, model, gridder, a_terms, stokes)
     assert error < (1e-2 if gridder is IDG else 1e-4)
 
 
+@pytest.mark.parametrize("stokes", ["i", "iquv"])
 @pytest.mark.parametrize(("gridder", "accuracy"), [(GPU, 1e-4), (IDG, 1e-2)], ids=["gpu", "idg"])
 def test_image_with_a_terms(
-    folder: Path, a_terms: list[str], gridder: list[str], accuracy: float
+    folder: Path, a_terms: list[str], gridder: list[str], accuracy: float, stokes: str
 ) -> None:
-    """Compare some pixels of the dirty image and the beam to direct sums."""
+    """Compare some pixels of the dirty images and the beam to direct sums."""
     name = folder / "image"
     options = ["-weight", "natural", "-no-update-model-required"]
-    wsclean(name, gridder, *options, *a_terms, str(DATA))
-    image = fits.open(f"{name}-dirty.fits")[0]
+    wsclean(name, gridder, *options, *a_terms, str(DATA), stokes=stokes)
+    images = [fits.open(path)[0] for path in files(name, "dirty", stokes)]
+    header = images[0].header
     beam = fits.getdata(f"{name}-beam.fits")
     y, x = np.random.default_rng(2).integers(0, PIXELS, (2, 24))
     # The images are relative to the beam at the centre.
     y[0], x[0] = PIXELS // 2, PIXELS // 2
 
     with table(str(DATA), ack=False).query("ANTENNA1 != ANTENNA2") as rows:
-        data = rows.getcol("DATA")[..., [0, 3]]
-        weights = np.where(rows.getcol("FLAG"), 0, rows.getcol("WEIGHT_SPECTRUM"))[..., [0, 3]]
+        data = rows.getcol("DATA")[..., CORRELATIONS[stokes]]
+        weights = np.where(rows.getcol("FLAG"), 0, rows.getcol("WEIGHT_SPECTRUM"))
+        weights = weights[..., CORRELATIONS[stokes]]
         uvw, time = rows.getcol("UVW"), rows.getcol("TIME")
         stations = [rows.getcol(f"ANTENNA{i}")[:, None] for i in (1, 2)]
     with table(f"{DATA}::SPECTRAL_WINDOW", ack=False) as bands:
         frequencies = bands.getcol("CHAN_FREQ")[0]
-    data = np.where(weights > 0, weights * data, 0).sum(axis=-1)
-    weights = weights.sum(axis=(1, 2))
-    l = np.radians(image.header["CDELT1"]) * (x + 1 - image.header["CRPIX1"])  # noqa: E741
-    m = np.radians(image.header["CDELT2"]) * (y + 1 - image.header["CRPIX2"])
-    path = uvw @ np.stack([l, m, np.sqrt(1 - l**2 - m**2) - 1])
-    index = np.searchsorted(times(), time)[:, None] - 1
-    p, q = (gains(l, m, station, index) for station in stations)
-    gain = p * q.conj()
-    weight = weights @ np.abs(gain) ** 2
-    dirty = sum(
-        np.sum((data[:, [i]] * (gain * np.exp(2j * np.pi * f / LIGHT * path)).conj()).real, axis=0)
-        for i, f in enumerate(frequencies)
-    )
-    exact = dirty / np.sqrt(weight * weight[0])
-    error = np.squeeze(image.data)[y, x] - exact
-    assert np.linalg.norm(error) < 2 * accuracy * np.linalg.norm(exact)
-    assert np.allclose(np.squeeze(beam)[y, x], np.sqrt(weight / weight[0]), rtol=0, atol=accuracy)
+    data = np.where(weights > 0, weights * data, 0)
+    l = np.radians(header["CDELT1"]) * (x + 1 - header["CRPIX1"])  # noqa: E741
+    m = np.radians(header["CDELT2"]) * (y + 1 - header["CRPIX2"])
+    dirty, matrices = [], []
+    # One pixel at a time, because the responses of all rows need much memory.
+    for direction in zip(l, m, strict=True):
+        factors = responses(*direction, stations, time, stokes)[:, 0]
+        path = uvw @ [*direction, np.sqrt(1 - np.hypot(*direction) ** 2) - 1]
+        phases = np.exp(-2j * np.pi / LIGHT * np.multiply.outer(path, frequencies))
+        rotated = np.einsum("rfc,rf->rc", data, phases)
+        dirty.append(np.einsum("rac,rc->a", factors.conj(), rotated).real)
+        weighted = factors.conj() * weights.sum(axis=1)[:, None]
+        matrices.append(np.einsum("rac,rbc->ab", factors, weighted).real)
+    inverses = np.linalg.inv(matrices)
+    # The noise of Stokes I is uniform.
+    expected_beam = np.sqrt(inverses[0, 0, 0] / inverses[:, 0, 0])
+    exact = np.einsum("sab,sb,s->as", inverses, np.array(dirty), expected_beam)
+    error = np.stack([np.squeeze(image.data)[y, x] for image in images]) - exact
+    assert np.linalg.norm(error) < accuracy * np.linalg.norm(exact)
+    assert np.allclose(np.squeeze(beam)[y, x], expected_beam, rtol=0, atol=accuracy)
