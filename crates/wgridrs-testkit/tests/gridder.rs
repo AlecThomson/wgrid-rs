@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use num_complex::{Complex, Complex64};
-use wgridrs::{Bands, Baselines, Image, Options, Plan, Real, Run, WTerm};
+use wgridrs::{Bands, Baselines, Image, Options, Plan, Real, Run, SPEED_OF_LIGHT, WTerm};
 use wgridrs_testkit::{
     Array, DEVICE, DOUBLE, Narrow, Observation, direct, random_phasors, relative_l2,
 };
@@ -306,6 +306,29 @@ fn handles_elongated_coverage() -> TestResult {
 }
 
 /// Many visibilities per tile exercise dense blocks and tiles shared between threads.
+/// All 65 536 rows of the largest grid hold visibilities. GPUs start at most 65 535 workgroups along an axis.
+#[test]
+fn fills_the_largest_grid() -> TestResult {
+    let geometry = Image {
+        size: [43_000, 16],
+        pixel_size: [1e-5; 2],
+        ..Image::default()
+    };
+    // In wavelengths, up to the longest baseline that the pixels allow.
+    let longest = 0.5 / geometry.pixel_size[0];
+    let uvw: Vec<[f64; 3]> = (-20..=20)
+        .map(|i| [0.9999 * longest * f64::from(i) / 20.0, f64::from(i), 0.0])
+        .collect();
+    let baselines = Baselines {
+        uvw: uvw.into(),
+        frequencies: vec![SPEED_OF_LIGHT].into(),
+        ..Baselines::default()
+    };
+    let reference = Reference::new(&baselines, &geometry, WTerm::Neglect);
+    // Smaller grids do not reach this ratio.
+    reference.check_plan::<f32>(1e-4, &reference.plan(1e-4, 1.5..=2.6)?)
+}
+
 #[test]
 fn handles_dense_coverage() -> TestResult {
     let array = Array {
