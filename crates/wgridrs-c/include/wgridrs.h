@@ -167,7 +167,7 @@ typedef struct {
    * this kind of GPU. Default: -1. */
   int gpu;
 
-  /* If not null, the responses of the stations. They need a GPU for now. Default: null. */
+  /* If not null, the responses of the stations. Default: null. */
   const wgridrs_a_terms *a_terms;
 } wgridrs_options;
 

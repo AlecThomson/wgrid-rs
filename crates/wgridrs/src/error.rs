@@ -64,10 +64,6 @@ pub enum Error {
         actual: usize,
     },
 
-    /// The CPU does not have A-terms yet.
-    #[error("A-terms need a GPU for now")]
-    ATermDevice,
-
     /// Every row needs exactly one set of responses and one pair of stations.
     #[error("{rows} rows but {actual} entries of the A-terms")]
     ATermRows {

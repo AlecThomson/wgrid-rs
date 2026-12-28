@@ -334,7 +334,7 @@ def plan(
         is faster for few visibilities and needs a ratio of 1.25 within the limits. Has no effect
         with A-terms.
     a_terms
-        Responses of the stations that depend on direction. They need a GPU for now.
+        Responses of the stations that depend on direction.
     weights
         Factor for each visibility, applied before gridding and after degridding, with the shape of
         the visibilities. Those with zero weight are not used.

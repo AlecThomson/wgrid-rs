@@ -15,6 +15,11 @@ from wgridrs import ATerms, Baselines, Image, degrid, grid, raster
 
 SPEED_OF_LIGHT = 299792458.0
 IMAGE = Image((24, 36), (0.02, 0.01), (0.1, -0.2))
+# The CPU, and a GPU if there is one to test. CI selects tests on a GPU by the name.
+DEVICES = [
+    pytest.param(None, id="cpu"),
+    *([pytest.param(0, id="gpu")] if "TEST_GPU" in os.environ else []),
+]
 FREQUENCIES = np.array([1.4e8, 1.1e8, 1.0e8])
 RNG = np.random.default_rng(1)
 UVW = RNG.uniform(-50, 50, (40, 3))
@@ -206,12 +211,12 @@ def test_gpu() -> None:
     assert wgridrs.memory(IMAGE, gpu=0) != wgridrs.memory(IMAGE)
 
 
-@pytest.mark.skipif("TEST_GPU" not in os.environ, reason="needs a GPU")
-def test_a_terms_on_gpu() -> None:
+@pytest.mark.parametrize("gpu", DEVICES)
+def test_a_terms(gpu: int | None) -> None:
     weights = np.arange(240).reshape(40, 3, 2) % 5
     mask = np.arange(240).reshape(40, 3, 2) % 7 != 0
     plan = wgridrs.plan(
-        Baselines(UVW, FREQUENCIES), IMAGE, a_terms=A_TERMS, weights=weights, mask=mask, gpu=0
+        Baselines(UVW, FREQUENCIES), IMAGE, a_terms=A_TERMS, weights=weights, mask=mask, gpu=gpu
     )
     assert plan.visibility_shape == (40, 3, 2)
     sets, stations = np.asarray(A_TERMS.set_of_row), np.asarray(A_TERMS.stations_of_row)
@@ -224,7 +229,7 @@ def test_a_terms_on_gpu() -> None:
     assert error(grid(plan, visibilities), expected) < 1e-4
     expected = np.einsum("lmvc,lm->vc", factors, MODEL).reshape(40, 3, 2)
     assert error(degrid(plan, MODEL), expected) < 1e-4
-    assert wgridrs.memory(IMAGE, a_terms=A_TERMS, gpu=0) != wgridrs.memory(IMAGE, gpu=0)
+    assert wgridrs.memory(IMAGE, a_terms=A_TERMS, gpu=gpu) != wgridrs.memory(IMAGE, gpu=gpu)
 
 
 def measured(a_terms: ATerms) -> NDArray[np.complex128]:
@@ -238,10 +243,10 @@ def measured(a_terms: ATerms) -> NDArray[np.complex128]:
     return result.reshape(40, 4, *IMAGE.size, 4)
 
 
-@pytest.mark.skipif("TEST_GPU" not in os.environ, reason="needs a GPU")
-def test_all_correlations_on_gpu() -> None:
+@pytest.mark.parametrize("gpu", DEVICES)
+def test_all_correlations(gpu: int | None) -> None:
     a_terms = replace(A_TERMS, polarisation="full")
-    plan = wgridrs.plan(Baselines(UVW, FREQUENCIES), IMAGE, a_terms=a_terms, gpu=0)
+    plan = wgridrs.plan(Baselines(UVW, FREQUENCIES), IMAGE, a_terms=a_terms, gpu=gpu)
     assert plan.visibility_shape == (40, 3, 4)
     assert plan.image_shape == (4, *IMAGE.size)
     phasors = PHASORS.reshape(*IMAGE.size, 40, 3)
@@ -287,10 +292,6 @@ def test_weight_image() -> None:
 
 def test_a_term_errors() -> None:
     baselines = Baselines(UVW, FREQUENCIES)
-    with pytest.raises(ValueError, match="need a GPU"):
-        wgridrs.plan(baselines, IMAGE, a_terms=A_TERMS)
-    with pytest.raises(ValueError, match="need a GPU"):
-        wgridrs.memory(IMAGE, a_terms=A_TERMS)
     with pytest.raises(ValueError, match="extent -1"):
         raster(IMAGE, -1)
     wrong: list[tuple[dict[str, Any], str]] = [

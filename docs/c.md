@@ -177,7 +177,7 @@ Run on a GPU, here the first one:
 :dedent:
 ```
 
-Apply the [responses of the stations](conventions.md#a-terms), which needs a GPU. Here `beam` is your
+Apply the [responses of the stations](conventions.md#a-terms). Here `beam` is your
 function for the four elements of the response of a station in a direction:
 
 ```{literalinclude} ../crates/wgridrs-c/tests/guide.cpp

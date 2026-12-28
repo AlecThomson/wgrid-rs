@@ -4,9 +4,7 @@ use std::ops::{Range, RangeInclusive};
 use num_complex::Complex;
 use rayon::prelude::*;
 
-use crate::a_terms::{ATerms, Raster};
-#[cfg(feature = "gpu")]
-use crate::a_terms::{Jones, Polarisation};
+use crate::a_terms::{ATerms, Jones, Polarisation, Raster};
 use crate::baselines::{Baselines, Coordinates};
 use crate::cost::{self, Workload};
 use crate::device::{Backend, Device};
@@ -17,7 +15,8 @@ use crate::index::{Index, split_cell};
 use crate::kernel::{self, Parameters};
 use crate::layout::{Curvature, Extent, Layout, MAX_CELLS};
 #[cfg(feature = "gpu")]
-use crate::patches::{Accuracy, Search, Subgrids};
+use crate::patches::Search;
+use crate::patches::{Accuracy, Subgrids};
 use crate::real::convert;
 use crate::visibilities::{Selection, Visibilities};
 use crate::{Error, Real, cpu};
@@ -43,8 +42,8 @@ pub struct Options<'a, T: Real> {
     /// GPUs have a method that is faster for few visibilities and needs a ratio of 1.25 within the limits.
     /// With A-terms, the ratio is always about 1.25.
     pub oversampling: RangeInclusive<f64>,
-    /// Responses of the stations that depend on direction. They need a GPU for now, and give each
-    /// visibility two or four correlations.
+    /// Responses of the stations that depend on direction. They give each visibility two or four
+    /// correlations.
     pub a_terms: Option<ATerms<'a>>,
     /// Factor for each visibility, applied before gridding and after degridding. Visibilities with
     /// zero weight are not used.
@@ -102,27 +101,14 @@ enum Method {
         kernel: Parameters,
         index: Index,
     },
-    /// Collects visibilities in subgrids, for A-terms or because it is faster.
-    #[cfg(feature = "gpu")]
+    /// Collects visibilities in subgrids, for A-terms or because it is faster. The CPU does so only for A-terms.
     Subgrids {
-        device: wgridrs_gpu::Device,
+        backend: Backend,
         subgrids: Subgrids,
     },
 }
 
 impl<T: Real> Plan<'_, T> {
-    #[cfg(feature = "subgrid-prototype")]
-    pub(crate) fn cpu_engine(&self) -> Option<cpu::Engine<'_, T>> {
-        let work = self.work.as_ref()?;
-        match &work.method {
-            Method::Kernel { kernel, index, .. } => {
-                Some(cpu::Engine::new(self.access(work), index, kernel))
-            }
-            #[cfg(feature = "gpu")]
-            Method::Subgrids { .. } => None,
-        }
-    }
-
     fn access<'p>(&'p self, work: &'p Work) -> Visibilities<'p, T> {
         Visibilities {
             baselines: &self.baselines,
@@ -146,7 +132,6 @@ impl<T: Real> Plan<'_, T> {
         images(self.a_terms.as_ref()) * self.geometry.pixels()
     }
 
-    #[cfg(feature = "gpu")]
     fn responses(&self) -> &[Jones] {
         (self.a_terms.as_ref()).map_or(&[], |a_terms| &a_terms.responses)
     }
@@ -268,7 +253,7 @@ impl Problem {
     /// `epsilon` is the accuracy of subgrids, unless they are not allowed.
     #[cfg_attr(
         not(feature = "gpu"),
-        expect(unused_variables, reason = "only GPUs have subgrids")
+        expect(unused_variables, reason = "only GPUs have subgrids without A-terms")
     )]
     fn without_a_terms<T: Real>(
         &self,
@@ -378,14 +363,13 @@ impl Problem {
         Some(Work {
             layout,
             method: Method::Subgrids {
-                device: device.clone(),
+                backend: Backend::Gpu(device.clone()),
                 subgrids,
             },
         })
     }
 
     /// The layout of a grid without a kernel.
-    #[cfg(feature = "gpu")]
     fn unit_layout(&self, cells: [usize; 2]) -> Layout {
         Layout::new(
             &self.geometry,
@@ -399,14 +383,6 @@ impl Problem {
     }
 
     /// Divides the visibilities for which `selected` is true among subgrids, for A-terms.
-    #[cfg_attr(
-        not(feature = "gpu"),
-        expect(
-            clippy::extra_unused_type_parameters,
-            unused_variables,
-            reason = "only GPUs have A-terms"
-        )
-    )]
     fn with_subgrids<T: Real>(
         &self,
         baselines: &Coordinates<'_>,
@@ -415,37 +391,35 @@ impl Problem {
         epsilon: f64,
         selected: impl Fn(usize) -> bool + Sync,
     ) -> Result<Work, Error> {
-        match Backend::open(self.device)? {
-            Backend::Cpu => Err(Error::ATermDevice),
-            #[cfg(feature = "gpu")]
-            Backend::Gpu(device) => {
-                wgridrs_gpu::Stack::check::<T::Number>(
-                    &device,
-                    raster.cells,
-                    self.geometry.size,
-                    a_terms.polarisation.images(),
-                    wgridrs_gpu::Subgridder::shared_memory::<T::Number>(raster.size),
-                    size_of_val::<[Jones]>(&a_terms.responses),
-                )?;
-                self.check_reach(raster.cells)?;
-                let (subgrids, layout) = Subgrids::new(
-                    baselines,
-                    &self.unit_layout(raster.cells),
-                    a_terms,
-                    raster,
-                    self.extent.w,
-                    Accuracy {
-                        epsilon,
-                        precision: T::PRECISION,
-                    },
-                    selected,
-                )?;
-                Ok(Work {
-                    layout,
-                    method: Method::Subgrids { device, subgrids },
-                })
-            }
+        let backend = Backend::open(self.device)?;
+        #[cfg(feature = "gpu")]
+        if let Backend::Gpu(device) = &backend {
+            wgridrs_gpu::Stack::check::<T::Number>(
+                device,
+                raster.cells,
+                self.geometry.size,
+                a_terms.polarisation.images(),
+                wgridrs_gpu::Subgridder::shared_memory::<T::Number>(raster.size),
+                size_of_val::<[Jones]>(&a_terms.responses),
+            )?;
         }
+        self.check_reach(raster.cells)?;
+        let (subgrids, layout) = Subgrids::new(
+            baselines,
+            &self.unit_layout(raster.cells),
+            a_terms,
+            raster,
+            self.extent.w,
+            Accuracy {
+                epsilon,
+                precision: T::PRECISION,
+            },
+            selected,
+        )?;
+        Ok(Work {
+            layout,
+            method: Method::Subgrids { backend, subgrids },
+        })
     }
 
     /// Checks that no visibility is too far from the origin of the uv-plane to index its cell.
@@ -552,15 +526,30 @@ pub fn grid_from<T: Real>(
                     gpu::Engine::new(device, access, index, kernel).grid(&read, image)
                 })?,
             },
-            #[cfg(feature = "gpu")]
-            Method::Subgrids { device, subgrids } => wgridrs_gpu::with_stream(|| {
-                let engine = gpu::subgrids::Engine::new(device, access, subgrids, plan.responses());
-                match plan.a_terms.as_ref().map(|a_terms| a_terms.polarisation) {
-                    None => engine.grid::<1>(&read, image),
-                    Some(Polarisation::Intensity) => engine.grid::<2>(&read, image),
-                    Some(Polarisation::Full) => engine.grid::<4>(&read, image),
+            Method::Subgrids { backend, subgrids } => {
+                let responses = plan.responses();
+                let polarisation = plan.a_terms.as_ref().map(|a_terms| a_terms.polarisation);
+                match backend {
+                    Backend::Cpu => {
+                        let engine = cpu::subgrids::Engine::new(access, subgrids, responses);
+                        if polarisation == Some(Polarisation::Full) {
+                            engine.grid::<4>(&read, image);
+                        } else {
+                            engine.grid::<2>(&read, image);
+                        }
+                    }
+                    #[cfg(feature = "gpu")]
+                    Backend::Gpu(device) => wgridrs_gpu::with_stream(|| {
+                        let engine =
+                            gpu::subgrids::Engine::new(device, access, subgrids, responses);
+                        match polarisation {
+                            None => engine.grid::<1>(&read, image),
+                            Some(Polarisation::Intensity) => engine.grid::<2>(&read, image),
+                            Some(Polarisation::Full) => engine.grid::<4>(&read, image),
+                        }
+                    })?,
                 }
-            })?,
+            }
         }
     }
     Ok(())
@@ -622,15 +611,32 @@ pub fn degrid_into<T: Real, V: Real>(
                     gpu::Engine::new(device, access, index, kernel).degrid(image, visibilities)
                 })?,
             },
-            #[cfg(feature = "gpu")]
-            Method::Subgrids { device, subgrids } => wgridrs_gpu::with_stream(|| {
-                let engine = gpu::subgrids::Engine::new(device, access, subgrids, plan.responses());
-                match plan.a_terms.as_ref().map(|a_terms| a_terms.polarisation) {
-                    None => engine.degrid::<1, _>(image, visibilities),
-                    Some(Polarisation::Intensity) => engine.degrid::<2, _>(image, visibilities),
-                    Some(Polarisation::Full) => engine.degrid::<4, _>(image, visibilities),
+            Method::Subgrids { backend, subgrids } => {
+                let responses = plan.responses();
+                let polarisation = plan.a_terms.as_ref().map(|a_terms| a_terms.polarisation);
+                match backend {
+                    Backend::Cpu => {
+                        let engine = cpu::subgrids::Engine::new(access, subgrids, responses);
+                        if polarisation == Some(Polarisation::Full) {
+                            engine.degrid::<4, _>(image, visibilities);
+                        } else {
+                            engine.degrid::<2, _>(image, visibilities);
+                        }
+                    }
+                    #[cfg(feature = "gpu")]
+                    Backend::Gpu(device) => wgridrs_gpu::with_stream(|| {
+                        let engine =
+                            gpu::subgrids::Engine::new(device, access, subgrids, responses);
+                        match polarisation {
+                            None => engine.degrid::<1, _>(image, visibilities),
+                            Some(Polarisation::Intensity) => {
+                                engine.degrid::<2, _>(image, visibilities)
+                            }
+                            Some(Polarisation::Full) => engine.degrid::<4, _>(image, visibilities),
+                        }
+                    })?,
                 }
-            })?,
+            }
         }
     }
     Ok(())

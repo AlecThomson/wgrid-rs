@@ -4,9 +4,9 @@
 
 use std::error::Error;
 
-use num_complex::Complex;
+use num_complex::{Complex, Complex32};
 use peak_alloc::PeakAlloc;
-use wgridrs::{Baselines, Image, Options, SPEED_OF_LIGHT, WTerm};
+use wgridrs::{ATerms, Baselines, Image, Options, Polarisation, SPEED_OF_LIGHT, WTerm, raster};
 use wgridrs_testkit::{DEVICE, DOUBLE, Narrow};
 
 #[global_allocator]
@@ -31,6 +31,10 @@ struct Problem {
     /// Range of w relative to that of u and v.
     height: f64,
     w_term: WTerm,
+    /// Applies responses of two stations if set.
+    polarisation: Option<Polarisation>,
+    /// Extent of the responses in wavelengths, which sets the size of the raster.
+    extent: f64,
 }
 
 /// Returns the ratio of the memory used to the estimate.
@@ -42,6 +46,8 @@ fn check<T: Narrow>(problem: &Problem, epsilon: f64) -> Result<f64, Box<dyn Erro
         reach,
         height,
         w_term,
+        polarisation,
+        extent,
     } = problem;
     let pixel_size = 1e-5;
     let longest = reach * 0.5 / pixel_size * SPEED_OF_LIGHT / 1.2e9;
@@ -66,12 +72,29 @@ fn check<T: Narrow>(problem: &Problem, epsilon: f64) -> Result<f64, Box<dyn Erro
         ..Image::default()
     };
     let one = Complex::new(T::narrow(1.0), T::narrow(0.0));
-    let mut visibilities = vec![one; rows * channels];
-    let mut image = vec![T::narrow(0.0); geometry.pixels()];
+    let correlations = polarisation.map_or(1, Polarisation::correlations);
+    let images = polarisation.map_or(1, Polarisation::images);
+    let mut visibilities = vec![one; correlations * rows * channels];
+    let mut image = vec![T::narrow(0.0); images * geometry.pixels()];
+    let unit = [
+        [Complex32::ONE, Complex32::ZERO],
+        [Complex32::ZERO, Complex32::ONE],
+    ];
+    let stations = 2;
+    let responses = vec![unit; stations * raster(&geometry, extent)?.pixels()];
+    let (set_of_row, stations_of_row) = (vec![0; rows], vec![[0, 1]; rows]);
     let options = Options {
         w_term,
         epsilon,
         device: DEVICE,
+        a_terms: polarisation.map(|polarisation| ATerms {
+            responses: (&responses).into(),
+            set_of_row: (&set_of_row).into(),
+            stations_of_row: (&stations_of_row).into(),
+            stations,
+            extent,
+            polarisation,
+        }),
         ..Options::default()
     };
 
@@ -85,7 +108,7 @@ fn check<T: Narrow>(problem: &Problem, epsilon: f64) -> Result<f64, Box<dyn Erro
         wgridrs::degrid_into(&plan, &image, &mut visibilities)
     });
     result?;
-    let bound = memory.fixed + memory.per_visibility * visibilities.len();
+    let bound = memory.fixed + memory.per_visibility * rows * channels;
     Ok(planning.max(transforms) as f64 / bound as f64)
 }
 
@@ -109,6 +132,8 @@ fn estimate_is_an_upper_bound() -> Result<(), Box<dyn Error>> {
                 reach,
                 height,
                 w_term,
+                polarisation: None,
+                extent: 0.0,
             };
             ratios.push(check::<f32>(&problem, 1e-4)?);
             if DOUBLE {
@@ -116,6 +141,42 @@ fn estimate_is_an_upper_bound() -> Result<(), Box<dyn Error>> {
             }
         }
     }
+    let mut with_a_terms = Vec::new();
+    for polarisation in [Polarisation::Intensity, Polarisation::Full] {
+        for (rows, channels, size, extent) in [
+            (1, 1, 256, 10.0),
+            (30_000, 1, 256, 10.0),
+            (500, 100, 1024, 10.0),
+            // Rasters of 160² and 512² pixels, which take more memory than the visibilities. Subgrids of this
+            // size do not fit into the shared memory of a GPU.
+            (100, 1, 256, 1.4e4),
+            (1, 1, 1024, 1.4e4),
+            (100, 1, 1024, 1.4e4),
+        ] {
+            if cfg!(feature = "gpu") && extent > 10.0 {
+                continue;
+            }
+            let problem = Problem {
+                rows,
+                channels,
+                size,
+                reach: 0.9,
+                height: 0.5,
+                w_term: correct,
+                polarisation: Some(polarisation),
+                extent,
+            };
+            with_a_terms.push(check::<f32>(&problem, 1e-4)?);
+            if DOUBLE {
+                with_a_terms.push(check::<f64>(&problem, 1e-5)?);
+            }
+        }
+    }
+    assert!(
+        with_a_terms.iter().all(|&ratio| ratio <= 1.0),
+        "{with_a_terms:.2?}"
+    );
+    eprintln!("{with_a_terms:.2?}");
     assert!(ratios.iter().all(|&ratio| ratio <= 1.0), "{ratios:.2?}");
     // It should also not be far too high. For a GPU, it depends on how many copies are queued, and covers
     // both kernels and subgrids.

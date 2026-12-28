@@ -10,8 +10,12 @@ use rayon::prelude::*;
 use crate::Error;
 use crate::a_terms::{ATerms, Raster};
 use crate::baselines::Coordinates;
-use crate::index::{Entries, Index, Span, selected_runs, split};
-use crate::layout::{Extent, Layout, MAX_CELLS, RowFrame, to_count};
+#[cfg(feature = "gpu")]
+use crate::index::{Entries, Index, split};
+use crate::index::{Span, selected_runs};
+#[cfg(feature = "gpu")]
+use crate::layout::Extent;
+use crate::layout::{Layout, MAX_CELLS, RowFrame, to_count};
 use crate::taper::{Probe, Taper};
 
 /// Largest distance of a visibility from its layer with A-terms, relative to that between layers. It leaves
@@ -20,10 +24,11 @@ const REACH: f64 = 0.75;
 
 /// The least such distance that covers all visibilities. Without A-terms, different baselines share a
 /// subgrid, and each visibility goes to the nearest layer.
+#[cfg(feature = "gpu")]
 const LEAST_REACH: f64 = 0.5;
 
 /// Largest number of visibilities in a patch, which bounds the rounding error in single precision.
-const MAX_VISIBILITIES: usize = 1 << 12;
+pub(crate) const MAX_VISIBILITIES: usize = 1 << 12;
 
 /// Edge length, in cells, of the tiles by which patches are sorted.
 const TILE: i32 = 64;
@@ -36,6 +41,7 @@ pub(crate) struct Accuracy {
 }
 
 /// How to look for the fastest subgrids.
+#[cfg(feature = "gpu")]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Search<'s, F> {
     /// Numbers of cells along each axis of a subgrid to try.
@@ -68,6 +74,16 @@ struct Patches {
     list: Vec<Patch>,
     /// The visibilities of all patches.
     spans: Vec<Span>,
+}
+
+impl Patch {
+    /// Its centre in cells and w-planes, like the position of a [`RowFrame`].
+    pub(crate) fn position(&self, layout: &Layout) -> [f64; 3] {
+        let layer =
+            (layout.w_planes).map_or(0.0, |planes| planes.position(self.layer) / planes.step);
+        let [row, column] = self.centre.map(f64::from);
+        [row, column, layer]
+    }
 }
 
 impl Patches {
@@ -252,6 +268,7 @@ impl Subgrids {
         3 * Self::PER_VISIBILITY + size_of::<Row>();
 
     /// The same while they are divided by position.
+    #[cfg(feature = "gpu")]
     pub(crate) const PEAK_BY_POSITION: usize = {
         let joined = Index::PER_VISIBILITY + Self::PER_VISIBILITY;
         if joined > Index::PEAK_PER_VISIBILITY {
@@ -265,9 +282,20 @@ impl Subgrids {
         &self.patches.list
     }
 
+    /// Patches that share a layer, for one layer after the other.
+    pub(crate) fn layers(&self) -> impl Iterator<Item = &[Patch]> {
+        self.patches().chunk_by(|a, b| a.layer == b.layer)
+    }
+
     /// The visibilities of a patch.
     pub(crate) fn spans(&self, patch: &Patch) -> &[Span] {
         &self.patches.spans[patch.spans.clone()]
+    }
+
+    /// First cell on the grid of a subgrid whose centre is known, along an axis with a number of cells.
+    pub(crate) const fn origin(&self, centre: i32, cells: usize) -> usize {
+        let wrapped = centre.rem_euclid(to_i32(cells)).unsigned_abs() as usize;
+        (wrapped + cells - self.size / 2) % cells
     }
 
     /// Divides the visibilities for which `selected`, given their index, is true.
@@ -323,6 +351,7 @@ impl Subgrids {
     /// way that takes the least time.
     ///
     /// Returns nothing if this is too slow, or if the accuracy is out of reach.
+    #[cfg(feature = "gpu")]
     pub(crate) fn cheapest(
         baselines: &Coordinates<'_>,
         layout: &Layout,
@@ -403,6 +432,7 @@ impl Subgrids {
 
 /// Visibilities that share a tile and a layer. There are more than [`MAX_VISIBILITIES`] only if a row has
 /// more channels than that.
+#[cfg(feature = "gpu")]
 fn blocks(index: &Index) -> impl Iterator<Item = Entries<'_>> {
     (index.planes())
         .flat_map(|entries| entries.chunk_by(|a, b| a.0 == b.0))
@@ -554,6 +584,15 @@ const fn to_u32(x: usize) -> u32 {
 )]
 const fn to_cell(x: f64) -> i32 {
     x.round() as i32
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "plans reject grids whose size does not fit into i32"
+)]
+const fn to_i32(x: usize) -> i32 {
+    x as i32
 }
 
 #[cfg(test)]

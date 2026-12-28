@@ -159,6 +159,7 @@ void test_gpu() {
   wgridrs::grid(plan, visibilities, image);
   check(has_source(image, 4000), "gpu");
 }
+#endif
 
 // The responses of a feed to both polarisations of the sky are next to each other.
 std::array<std::complex<float>, 4> beam(std::size_t, double, double) { return {1, 0, 0, 1}; }
@@ -170,7 +171,6 @@ void test_a_terms() {
   std::vector<std::size_t> stations_of_row;
   for (int row = 0; row < 1000; ++row) stations_of_row.insert(stations_of_row.end(), {0, 1});
   wgridrs::Options options;
-  options.gpu = 0;
   // Begin a-terms
   const double extent = dish_diameter / wavelength;
   const wgridrs::Image raster = wgridrs::raster(geometry, extent);
@@ -202,7 +202,6 @@ void test_a_terms() {
   // End weight image
   check(has_source(image, 1), "a-terms");
 }
-#endif
 
 }  // namespace
 
@@ -218,7 +217,7 @@ int main() {
   test_threads();
 #ifdef TEST_GPU
   test_gpu();
-  test_a_terms();
 #endif
+  test_a_terms();
   return failures == 0 ? 0 : 1;
 }

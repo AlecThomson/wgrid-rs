@@ -86,8 +86,7 @@ def test_gpu() -> None:
     assert wgridrs.grid(plan, visibilities)[300, 200] == SUM
 
 
-@pytest.mark.skipif("TEST_GPU" not in os.environ, reason="needs a GPU")
-def test_a_terms_on_gpu() -> None:
+def test_a_terms() -> None:
     def beam(_station: int, l: Array, m: Array) -> Array:  # noqa: E741
         return np.broadcast_to(np.eye(2), (*np.broadcast_shapes(l.shape, m.shape), 2, 2))
 
@@ -104,7 +103,7 @@ def test_a_terms_on_gpu() -> None:
     # One set of responses for all rows, for example because they are close in time.
     responses = np.stack([beam(station, l[:, None], m) for station in range(2)])[None]
     a_terms = wgridrs.ATerms(responses, set_of_row, stations_of_row, extent)
-    plan = wgridrs.plan(baselines, geometry, a_terms=a_terms, gpu=0)
+    plan = wgridrs.plan(baselines, geometry, a_terms=a_terms)
     # End a-terms
     both = np.stack([visibilities, visibilities], axis=-1)
     # Begin weight image

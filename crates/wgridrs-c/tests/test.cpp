@@ -279,7 +279,6 @@ struct Beams {
   }
 };
 
-#ifdef TEST_GPU
 void test_a_terms(const Observation &observation) {
   const Beams beams(observation);
   const wgridrs::ATerms a_terms = beams.a_terms();
@@ -353,7 +352,6 @@ void test_a_terms(const Observation &observation) {
   images.resize(plan.pixels);
   check(error(images, expected_image) < options.epsilon, "gridding all correlations");
 }
-#endif
 
 template <typename F>
 std::string message_of(F f) {
@@ -485,11 +483,6 @@ void test_errors(const Observation &observation) {
   check(message.find("GPU with index 1000") != std::string::npos, "message for a missing GPU");
 
   const Beams beams(observation);
-  const wgridrs::ATerms a_terms = beams.a_terms();
-  options.gpu = -1;
-  options.a_terms = &a_terms;
-  message = message_of([&] { wgridrs::plan<float>(baselines, observation.geometry, options); });
-  check(message.find("need a GPU") != std::string::npos, "message for A-terms on the CPU");
   message = message_of([&] { wgridrs::raster(observation.geometry, -1); });
   check(message.find("extent -1") != std::string::npos, "message for a negative extent");
 
@@ -517,6 +510,7 @@ int main() {
   test_results<float>(observation, 1e-4, true, "single");
   test_results<double>(observation, 1e-9, false, "double");
   test_mixed_precision(observation);
+  test_a_terms(observation);
   test_weight_image(observation);
   test_memory(observation);
   test_sizes(observation);

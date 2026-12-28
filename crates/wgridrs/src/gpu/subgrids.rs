@@ -17,8 +17,9 @@ use crate::shared::Chunks;
 use crate::visibilities::{OUTPUT_CHUNK, Source, Visibilities};
 use crate::{Error, Real};
 
-/// Number of pixels of all images of the subgrids that are worked on at a time.
-const BATCH_PIXELS: usize = 1 << 23;
+/// Memory in bytes of all images of the subgrids that are worked on at a time. The correlations take up to
+/// twice as much, and some devices have no larger buffers than that.
+const BATCH_BYTES: usize = 1 << 26;
 
 /// Number of patches that a thread prepares at least.
 const JOB: usize = 16;
@@ -64,10 +65,10 @@ impl<'p, T: Real> Engine<'p, T> {
             self.occupied_rows(),
             image_count(C),
         );
-        for layer in self.layers() {
+        for layer in self.subgrids.layers() {
             // Layers on which all visibilities are zero do not have to be transformed.
             let mut is_empty = true;
-            for batch in split(layer, self.subgrids.size, image_count(C)) {
+            for batch in split(layer, image_count(C) * self.image_bytes()) {
                 let (samples, is_zero) = self.samples::<C>(batch, Some(source));
                 if !is_zero {
                     is_empty = false;
@@ -97,9 +98,9 @@ impl<'p, T: Real> Engine<'p, T> {
         );
         let sink = Chunks::new(visibilities, OUTPUT_CHUNK);
         let mut finished = VecDeque::new();
-        for layer in self.layers() {
+        for layer in self.subgrids.layers() {
             canvas.transform::<T>(layer[0].layer);
-            for batch in split(layer, self.subgrids.size, image_count(C)) {
+            for batch in split(layer, image_count(C) * self.image_bytes()) {
                 let (samples, _) = self.samples::<C>(batch, None);
                 let values = subgridder.degrid::<T::Number, C>(canvas.stack(), samples);
                 finished.push_back((batch, values));
@@ -116,9 +117,9 @@ impl<'p, T: Real> Engine<'p, T> {
         Ok(())
     }
 
-    /// Subgrids that share a layer.
-    fn layers(&self) -> impl Iterator<Item = &'p [Patch]> {
-        self.subgrids.patches().chunk_by(|a, b| a.layer == b.layer)
+    /// Memory for the image of a subgrid, in bytes.
+    const fn image_bytes(&self) -> usize {
+        self.subgrids.size * self.subgrids.size * size_of::<Complex<T>>()
     }
 
     fn subgridder(&self) -> Subgridder {
@@ -147,15 +148,9 @@ impl<'p, T: Real> Engine<'p, T> {
             [low.min(row), high.max(row)]
         });
         Window {
-            first: self.origin(low, cells),
+            first: self.subgrids.origin(low, cells),
             count: (low.abs_diff(high) as usize + self.subgrids.size).min(cells),
         }
-    }
-
-    /// First cell of a subgrid along an axis.
-    const fn origin(&self, centre: i32, cells: usize) -> usize {
-        let wrapped = centre.rem_euclid(to_i32(cells)).unsigned_abs() as usize;
-        (wrapped + cells - self.subgrids.size / 2) % cells
     }
 
     /// Prepares the visibilities of patches for the device. Without a source, there are no values.
@@ -185,8 +180,8 @@ impl<'p, T: Real> Engine<'p, T> {
                 end: to_u32(end),
                 responses: patch.responses,
                 origin: [
-                    to_u32(self.origin(patch.centre[0], layout.rows.cells)),
-                    to_u32(self.origin(patch.centre[1], layout.columns.cells)),
+                    to_u32(self.subgrids.origin(patch.centre[0], layout.rows.cells)),
+                    to_u32(self.subgrids.origin(patch.centre[1], layout.columns.cells)),
                 ],
             });
             jobs.push((
@@ -226,9 +221,7 @@ impl<'p, T: Real> Engine<'p, T> {
         positions: &mut [[T; 4]],
         values: &mut [[Complex<T>; C]],
     ) {
-        let planes = self.visibilities.layout.w_planes;
-        let layer = planes.map_or(0.0, |planes| planes.position(patch.layer) / planes.step);
-        let [row, column] = patch.centre.map(f64::from);
+        let [row, column, layer] = patch.position(self.visibilities.layout);
         values.fill([Complex::ZERO; C]);
         let mut start = 0;
         for span in self.subgrids.spans(patch) {
@@ -280,9 +273,9 @@ const fn image_count(correlations: usize) -> usize {
     if correlations == 4 { 4 } else { 1 }
 }
 
-/// Splits patches into parts that the device works on at a time.
-fn split(patches: &[Patch], size: usize, images: usize) -> impl Iterator<Item = &[Patch]> {
-    let limit = (BATCH_PIXELS / (images * size * size)).max(1);
+/// Splits patches into parts that the device works on at a time. The images of a patch take `bytes`.
+fn split(patches: &[Patch], bytes: usize) -> impl Iterator<Item = &[Patch]> {
+    let limit = (BATCH_BYTES / bytes).max(1);
     let mut rest = patches;
     std::iter::from_fn(move || {
         let mut sum = 0;
@@ -307,13 +300,4 @@ pub(crate) const fn fixed_memory(responses: &[Jones]) -> usize {
 pub(crate) const fn per_visibility<T: Real>(correlations: usize) -> usize {
     // Its position and values.
     super::COPIES * (4 + 2 * correlations) * size_of::<T>()
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    reason = "plans reject grids whose size does not fit into i32"
-)]
-const fn to_i32(x: usize) -> i32 {
-    x as i32
 }

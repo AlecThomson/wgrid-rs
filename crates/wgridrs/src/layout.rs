@@ -182,7 +182,6 @@ pub(crate) struct Placement {
     pub(crate) local: [f64; 3],
 }
 
-#[cfg(feature = "gpu")]
 impl RowFrame {
     /// Position in grid cells and multiples of the distance between w-planes, from the origin of the
     /// uvw-space.
@@ -236,7 +235,6 @@ impl Layout {
     }
 
     /// The layout with `count` w-planes, each in the middle of an equal part of a range of w.
-    #[cfg(feature = "gpu")]
     pub(crate) fn layered(&self, w_extent: [f64; 2], count: usize) -> Self {
         let layers = self.w_planes.map(|planes| {
             let step = (w_extent[1] - w_extent[0]) / count as f64;

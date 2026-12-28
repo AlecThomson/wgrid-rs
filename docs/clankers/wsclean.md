@@ -18,8 +18,7 @@ The branch `wgridrs` adds these commits:
   `-DENABLE_WGRIDRS=ON`.
 - The third moves the code that makes and stores beams out of the IDG gridder. The images of IDG are the same.
 - The fourth adds the class `WgridrsATermGridder`, for `-grid-with-beam` and `-aterm-config` on a GPU.
-- The fifth lets it make images of all Stokes parameters with `-pol iquv`. It is on the branch `aterms-stokes` until the
-  maintainer accepts it.
+- The fifth lets it make images of all Stokes parameters with `-pol iquv`.
 
 WSClean sets visibilities to zero that are flagged, or that do not fit on the grid of the image. The gridder
 leaves them out with a mask, as ducc does by itself. Without it, an image of 8000² pixels needed about 16

@@ -19,7 +19,6 @@ cubecl.workspace = true
 ducc.workspace = true
 peak_alloc.workspace = true
 ska-sdp-func.workspace = true
-wgridrs = { workspace = true, features = ["subgrid-prototype"] }
 
 [features]
 # Tests the gridder on the first GPU instead of the CPU.

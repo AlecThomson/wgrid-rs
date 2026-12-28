@@ -22,10 +22,10 @@ loop over w-planes: gridding, FFT and w-screen.
 - Phase 4 works on an H100 with real data, but only in our copy of WSClean. See [WSClean](wsclean.md).
 - Phase 5: releases are on PyPI, crates.io, GitHub and ghcr.io. The backend is not chosen
   automatically.
-- Phases 6 and 7 share their code. What remains of them, in this order:
-  1. Phase 6: subgrids without A-terms, where they are faster.
-  2. Phase 7: A-terms for all polarisations. Done in the library, and in WSClean for `-pol i` and `-pol iquv`.
-  3. Phase 7: A-terms on the CPU. They need a GPU so far.
+- Phases 6 and 7 share their code. Their parts, in this order:
+  1. Phase 6: subgrids without A-terms, where they are faster. Done for GPUs.
+  2. Phase 7: A-terms for all polarisations, in the library and in WSClean. Done.
+  3. Phase 7: A-terms on the CPU. Done in the library. WSClean still asks for a GPU.
   4. Benchmarks of all of this, with a comparison with IDG in WSClean on real data.
 
 ## Phases
@@ -90,7 +90,7 @@ After the first release:
 ## A-terms
 
 The gridder divides each baseline into patches that share their A-terms and fit into a subgrid of 32² cells.
-The GPU adds the visibilities of a patch directly to the pixels of its subgrid, multiplies these by the
+It adds the visibilities of a patch directly to the pixels of its subgrid, multiplies these by the
 A-terms, and transforms them to cells of the main grid. A subgrid also covers a range of w, which leaves fewer
 w-planes for the main grid.
 
@@ -104,15 +104,26 @@ Seconds on an H100, for 8192² pixels and 2.2 × 10⁶ simulated visibilities of
 
 With A-terms, each visibility has two correlations. Errors against direct sums are below 10⁻⁶.
 
+Seconds on four threads of an Intel Xeon with AVX-512, for 2048² pixels and 24 antennas in 40 integrations, with 4 × 10⁵
+visibilities:
+
+| | Gridding | Degridding |
+|---|---|---|
+| Without A-terms | 0.5 | 0.5 |
+| A-terms for every 30 integrations | 0.21 | 0.18 |
+| A-terms for every integration | 0.24 | 0.20 |
+
 - The grid is 1.25 times as large as the image, whatever the accuracy, so that `raster` needs only the image and the
   extent. The taper at the edge of the image is then so low that dividing by it amplifies rounding errors. `Taper`
   limits this to a share of the accuracy, which leaves about 5 × 10⁻⁵ in single precision.
-- In single precision, `Stack` also adds up what rounding takes from each sum in the grid. Without this, the error
+- In single precision, both devices also add up what rounding takes from each sum in the grid. Without this, the error
   grows with the number of subgrids that cover a cell, and reached 6 × 10⁻⁴ for 10⁴ of them.
 - Bounds for the margins that hold for any response are too large to be fast. `Probe` instead computes the error
   for the responses of 16 rows. For a pair of 12 m dishes at 1.4 GHz and a field of 5.7°, this gives a margin of 12
   of the 32 cells and four w-planes between the layers.
 - The extent only sets the size of the raster.
+- Responses have single precision. If they vary, their rounding errors seem to limit the accuracy that `Probe` finds to
+  about 10⁻⁵, also for `f64`. The same responses for all directions allow 10⁻⁷.
 - The kernels keep a subgrid in memory that a workgroup shares. NVIDIA GPUs have 48 KB of it, enough for
   64² cells in single precision and 48² in double precision.
 - All responses are on the GPU at once, 64 KB for each station and set with 32² pixels.
@@ -120,6 +131,10 @@ With A-terms, each visibility has two correlations. Errors against direct sums a
   are grouped by position instead of baseline, and `cost.rs` estimates whether this is faster than a kernel. Its
   constants for subgrids come from the times above and from counting operations. The benchmarks have to check them:
   `examples/a_terms.rs` times both methods.
+- The CPU uses subgrids only with A-terms. The times above suggest that they are also faster without. The benchmarks
+  have to show for which images, and on CPUs without AVX-512, before `cost.rs` can choose.
+- The CPU computes a sine and a cosine for each visibility and pixel. Small kernels and a transform for each patch would
+  take fewer operations for patches with more than about 40 visibilities, but are more complex. This can still be added.
 
 Decisions for what is still to do:
 

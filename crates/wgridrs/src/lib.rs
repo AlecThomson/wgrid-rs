@@ -56,7 +56,6 @@ mod index;
 mod kernel;
 mod layout;
 mod memory;
-#[cfg(feature = "gpu")]
 mod patches;
 mod phasor;
 mod plan;
@@ -68,9 +67,6 @@ mod weight_image;
 
 pub use a_terms::{ATerms, Polarisation, raster};
 pub use baselines::{Bands, Baselines, SPEED_OF_LIGHT};
-#[cfg(feature = "subgrid-prototype")]
-#[doc(hidden)]
-pub use cpu::subgrid;
 pub use device::Device;
 pub use error::Error;
 pub use image::{Image, WTerm, n_minus_one};

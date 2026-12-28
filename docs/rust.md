@@ -103,7 +103,7 @@ Run on a GPU, here the first one. If there is none, making the plan fails:
 :dedent:
 ```
 
-Apply the [responses of the stations](conventions.md#a-terms), which needs a GPU. Here `beam` is your
+Apply the [responses of the stations](conventions.md#a-terms). Here `beam` is your
 function for the 2 × 2 response of a station in a direction:
 
 ```{literalinclude} ../crates/wgridrs/tests/guide.rs

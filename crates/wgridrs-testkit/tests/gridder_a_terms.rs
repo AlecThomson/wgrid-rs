@@ -1,6 +1,4 @@
-//! Checks gridding with A-terms on GPUs against direct sums.
-
-#![cfg(feature = "gpu")]
+//! Checks gridding with A-terms against direct sums.
 
 use std::error::Error;
 
@@ -312,6 +310,23 @@ fn double_precision_matches_the_direct_sums() -> TestResult {
         epsilon: 1e-5,
         ..CASE
     })
+}
+
+/// Responses have single precision. If they vary, this limits the accuracy to about 10⁻⁵, so that others test
+/// the arithmetic better.
+#[test]
+#[cfg_attr(feature = "metal", ignore = "needs double precision")]
+fn the_finest_accuracy_matches_the_direct_sums() -> TestResult {
+    for polarisation in [Polarisation::Intensity, Polarisation::Full] {
+        check::<f64>(&Case {
+            response: flat,
+            extent: 0.0,
+            polarisation,
+            epsilon: 1e-7,
+            ..CASE
+        })?;
+    }
+    Ok(())
 }
 
 /// Most subgrids cover the same cells. If rounding errors added up, the error would be 2·10⁻⁴.
