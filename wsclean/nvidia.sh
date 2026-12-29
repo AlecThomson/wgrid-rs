@@ -85,11 +85,10 @@ wsclean() {
     bash "$OURS" bash "$scripts/aterms-build.sh" "$logs/library" "$commit"
 }
 
-# Gains that change about every five minutes, and at every integration.
+# gains <name> <integrations per gain> <pixels>. EveryBeam takes the nearest pixel, so with 128 instead of 512, beams are
+# 1.6% too wide.
 gains() {
-    local aterms=(env "MAMBA_ROOT_PREFIX=$PWD/conda" bin/micromamba run -n aterms python "$scripts/aterms.py")
-    [ -e run/slow.conf ] || "${aterms[@]}" images "$MS" run/slow 7 30 512
-    [ -e run/fast.conf ] || "${aterms[@]}" images "$MS" run/fast 7 1 256
+    MAMBA_ROOT_PREFIX=$PWD/conda bin/micromamba run -n aterms python "$scripts/aterms.py" images "$MS" "run/$1" 7 "$2" "$3"
 }
 
 # The first two integrations have zero coordinates, for which IDG drops visibilities without a warning.
@@ -109,7 +108,9 @@ compare() {
 
 gpu() {
     export MODE=gpu
-    gains
+    # About every five minutes, and at every integration.
+    gains slow 30 512
+    gains fast 1 256
     failed=0
     local channels=(-channels-out 8 -join-channels -nmiter 2)
     compare i-slow slow -pol i "${channels[@]}"
@@ -118,12 +119,13 @@ gpu() {
     return $failed
 }
 
-# One of the eight channels, because this is slower.
+# One of the eight channels, because this is slower. Natural weights, because those of Briggs differ between versions of
+# WSClean, which hides how well the gridders agree.
 cpu() {
     export MODE=cpu
-    gains
+    gains slow 30 512
     failed=0
-    local channels=(-channel-range 0 36 -nmiter 1)
+    local channels=(-channel-range 0 36 -nmiter 1 -weight natural)
     compare cpu-i-slow slow -pol i "${channels[@]}"
     compare cpu-iquv-slow slow -pol iquv -join-polarizations "${channels[@]}"
     return $failed

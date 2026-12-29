@@ -17,7 +17,7 @@ wgridrs() {
         -gridder wgridrs "${common[@]}" "$@"
 }
 idg() {
-    apptainer exec --bind "$PWD" --pwd "$PWD" --env OMP_PROC_BIND=false "$SIF" wsclean -gridder idg -idg-mode cpu \
+    apptainer exec --nv --bind "$PWD" --pwd "$PWD" --env OMP_PROC_BIND=false "$SIF" wsclean -gridder idg -idg-mode cpu \
         "${common[@]}" "$@"
 }
 ls -l run/slow.fits run/slow.conf
