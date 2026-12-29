@@ -14,7 +14,7 @@ archive.extract("bin/micromamba", filter="data")
 EOF
 bin/micromamba create -y -q -n wsclean -c conda-forge --override-channels casacore=3.9.0 \
     libboost-devel gsl hdf5 cfitsio fftw pybind11 liblapack libblas cmake ninja cxx-compiler git \
-    astropy curl tar bzip2
+    astropy curl wget tar bzip2
 eval "$(bin/micromamba shell hook -s bash)"
 set +u; micromamba activate wsclean; set -u
 

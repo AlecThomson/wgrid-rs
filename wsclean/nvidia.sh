@@ -23,6 +23,8 @@ THREADS=${THREADS:-16}
 scripts=$(dirname "$(realpath "$0")")
 logs=$PWD/nvidia
 export SIF CHECK THREADS CUDA_DEVICE_ORDER=PCI_BUS_ID
+# That of a login can disappear when it ends, which stops micromamba.
+export TMPDIR=/tmp
 if [ -z "${CUDA_VISIBLE_DEVICES:-}" ]; then
     CUDA_VISIBLE_DEVICES=$(nvidia-smi --query-gpu=memory.free,index --format=csv,noheader,nounits |
         sort -rn | head -n 1 | cut -d, -f2 | tr -d ' ')

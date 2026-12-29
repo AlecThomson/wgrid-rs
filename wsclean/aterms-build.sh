@@ -15,6 +15,9 @@ fetch() {
     run git -C "$1" submodule --quiet update --init --recursive --depth 1
 }
 
+# EveryBeam does not configure without it.
+[ -x conda/envs/wsclean/bin/wget ] || bin/micromamba install -y -q -n wsclean -c conda-forge --override-channels wget
+
 fetch aterms/everybeam-source https://git.astron.nl/RD/EveryBeam.git 92528c01d6da746f69fd881749ed0a6f46dce48c
 run cmake -S aterms/everybeam-source -B aterms/everybeam-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$PWD/aterms/everybeam" -DCMAKE_PREFIX_PATH="$PWD/conda/envs/wsclean"
