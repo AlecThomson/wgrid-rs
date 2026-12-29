@@ -17,7 +17,9 @@ logged() {
     "$@" > "$log" 2>&1 || { tail -n 5 "$log"; return 1; }
 }
 common=(-pol i -no-min-grid-resolution -j "${THREADS:-16}" -temp-dir run "$@")
-ours() { bash "$OURS" bin/micromamba run -n wsclean aterms/build/wsclean "${common[@]}" "$@"; }
+ours() {
+    bash "$OURS" env OPENBLAS_NUM_THREADS=1 bin/micromamba run -n wsclean aterms/build/wsclean "${common[@]}" "$@"
+}
 idg() {
     apptainer exec --nv --bind "$PWD" --bind "$library:/opt/astron/lib/libidg-cuda.so:ro" --pwd "$PWD" \
         --env OMP_PROC_BIND=false "$SIF" wsclean "${common[@]}" "$@"
