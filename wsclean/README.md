@@ -33,3 +33,4 @@ image into facets for `-facet-regions`.
 `nvidia.sh` runs the tests of the library on a GPU from NVIDIA. It then builds WSClean with A-terms, and compares its
 images, times and errors with those of IDG on the GPU and the CPU. The first lines of the script say what it needs.
 `aterms-run.sh`, `idg.sh`, `aterms-error.sh` and `aterms-compare.py` do the parts of the comparison.
+`aterms-beam.sh` compares the average beams with that of the gains.

@@ -6,6 +6,7 @@
     aterms.py check <ms> <name> [<integrations per A-term>]
     aterms.py clear <ms>
     aterms.py zeros <ms>
+    aterms.py same <name of the gains> <name of others>
     aterms.py beam <ms> <name of the gains> <first integration> <end> <channels> <beam.fits> ...
 
 `images` writes <name>.fits and <name>.conf, for -aterm-config. The gains are Gaussian beams of 1.3 degrees that
@@ -13,7 +14,7 @@ differ between antennas and drift. With `exact`, EveryBeam does not smooth them,
 `small` copies some integrations. `model` puts a few sources into a model image with the header of
 <name>-dirty.fits, and `check` compares what WSClean predicted from it with a direct sum. `clear` removes
 predictions, and `zeros` prints how many visibilities WSClean predicted, by channel, time and length of the baseline.
-`beam` compares average beams with that of the gains, for the first <channels> and several weights of the baselines.
+`same` compares two files of gains. `beam` compares average beams with that of the gains, for the first <channels> and several weights of the baselines.
 """
 
 import sys
@@ -168,6 +169,16 @@ def zeros(ms):
         print(f"  by {label:8}{shares}")
 
 
+def same(*names):
+    files = [fits.open(f"{name}.fits", memmap=True)[0] for name in names]
+    for name, file in zip(names, files):
+        axes = range(1, file.header["NAXIS"] + 1)
+        print(name, *(tuple(file.header[f"{key}{i}"] for key in ("NAXIS", "CRVAL", "CDELT", "CRPIX")) for i in axes))
+    if files[0].data.shape == files[1].data.shape:
+        difference = max(abs(a.astype(float) - b).max() for a, b in zip(files[0].data, files[1].data))
+        print(f"largest difference {difference:.3g}")
+
+
 def beam(ms, name, first, end, channels, *paths):
     table = ct.table(ms, ack=False)
     p, q, time = (table.getcol(c) for c in ("ANTENNA1", "ANTENNA2", "TIME"))
@@ -236,6 +247,8 @@ if __name__ == "__main__":
         clear(*arguments)
     elif command == "zeros":
         zeros(*arguments)
+    elif command == "same":
+        same(*arguments)
     elif command == "beam":
         beam(*arguments[:2], *map(int, arguments[2:5]), *arguments[5:])
     else:
