@@ -6,12 +6,14 @@
     aterms.py check <ms> <name> [<integrations per A-term>]
     aterms.py clear <ms>
     aterms.py zeros <ms>
+    aterms.py beam <ms> <name of the gains> <first integration> <end> <channels> <beam.fits> ...
 
 `images` writes <name>.fits and <name>.conf, for -aterm-config. The gains are Gaussian beams of 1.3 degrees that
 differ between antennas and drift. With `exact`, EveryBeam does not smooth them, and takes the nearest pixel.
 `small` copies some integrations. `model` puts a few sources into a model image with the header of
 <name>-dirty.fits, and `check` compares what WSClean predicted from it with a direct sum. `clear` removes
 predictions, and `zeros` prints how many visibilities WSClean predicted, by channel, time and length of the baseline.
+`beam` compares average beams with that of the gains, for the first <channels> and several weights of the baselines.
 """
 
 import sys
@@ -166,6 +168,62 @@ def zeros(ms):
         print(f"  by {label:8}{shares}")
 
 
+def beam(ms, name, first, end, channels, *paths):
+    table = ct.table(ms, ack=False)
+    p, q, time = (table.getcol(c) for c in ("ANTENNA1", "ANTENNA2", "TIME"))
+    times = integrations(ms)[0]
+    chosen = (time > times[first] - 0.01) & (time < times[min(end, len(times)) - 1] + 0.01)
+    good = ~table.getcolslice("FLAG", [0, 0], [channels - 1, -1])
+    count = good[..., [0, -1]].sum((1, 2)) * chosen
+    weight = table.getcol("WEIGHT")[:, [0, -1]].mean(1)
+    length = np.linalg.norm(table.getcol("UVW")[:, :2], axis=1)
+    cross = p != q
+    used = np.zeros(max(q) + 1)
+    np.add.at(used, np.r_[p[cross], q[cross]], np.r_[count[cross], count[cross]])
+    print("unflagged by antenna / %:", *(np.round(100 * used / max(used.max(), 1)).astype(int)))
+    weights = {
+        "count": count * cross,
+        "count * WEIGHT": count * cross * weight,
+        "count * length": count * cross * length,
+        "all baselines": chosen * cross,
+        "with autocorrelations": count,
+    }
+
+    with fits.open(f"{name}.fits", memmap=True) as hdus:
+        header, cube = hdus[0].header, hdus[0].data
+        step = max(header["NAXIS1"] // 128, 1)
+        x, y = (np.arange(0, header[f"NAXIS{i}"], step) for i in (1, 2))
+        power = np.stack(
+            [np.square(part[0, :, :2, ::step, ::step].astype(float)).sum(1) for part in cube]
+        )
+    l = header["CDELT1"] * (x + 1 - header["CRPIX1"])
+    m = header["CDELT2"] * (y + 1 - header["CRPIX2"])
+    interval = np.rint((time - header["CRVAL6"]) / header["CDELT6"]).astype(int)
+    interval = interval.clip(0, len(power) - 1)
+    antennas = power.shape[1]
+    known = {}
+    for label, weight in weights.items():
+        sums = np.zeros((len(power), antennas, antennas))
+        np.add.at(sums, (interval, p, q), weight)
+        average = np.einsum("tpq,tpyx,tqyx->yx", sums, power, power, optimize=True)
+        known[label] = np.sqrt(average / average[len(y) // 2, len(x) // 2])
+    levels = [(0.9, 0.7), (0.55, 0.45), (0.33, 0.27), (0.22, 0.18), (0.12, 0.09)]
+    print("mean ratio to the known beam, and its scatter, where that is", *levels)
+    for path in paths:
+        with fits.open(path) as hdus:
+            header, data = hdus[0].header, np.squeeze(hdus[0].data)
+        column = np.rint(l / header["CDELT1"] + header["CRPIX1"] - 1).astype(int)
+        row = np.rint(m / header["CDELT2"] + header["CRPIX2"] - 1).astype(int)
+        inside = [(k >= 0) & (k < size) for k, size in ((row, len(data)), (column, len(data[0])))]
+        image = data[np.ix_(row[inside[0]], column[inside[1]])]
+        print(path)
+        for label, values in known.items():
+            values = values[np.ix_(*inside)]
+            ratios = [(image / values)[(values < high) & (values > low)] for high, low in levels]
+            text = " ".join(f"{r.mean():.3f}±{r.std():.3f}" if r.size else "-" for r in ratios)
+            print(f"  {label:22}{text}")
+
+
 if __name__ == "__main__":
     command, *arguments = sys.argv[1:]
     if command == "images":
@@ -178,5 +236,7 @@ if __name__ == "__main__":
         clear(*arguments)
     elif command == "zeros":
         zeros(*arguments)
+    elif command == "beam":
+        beam(*arguments[:2], *map(int, arguments[2:5]), *arguments[5:])
     else:
         check(arguments[0], arguments[1], *map(int, arguments[2:]))
