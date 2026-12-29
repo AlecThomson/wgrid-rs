@@ -33,9 +33,11 @@ export CUDA_VISIBLE_DEVICES
 mkdir -p "$logs" run "$TARGET"
 
 # Runs a command in REPO, in the container with CUDA and compilers.
+# The downloads of cargo are not in the home directory, where the number of files can be limited.
 cuda() {
     env -u OMP_NUM_THREADS -u CC -u CXX apptainer exec --nv --bind "$REPO,$TARGET,$PWD" --pwd "$REPO" \
-        --env "CARGO_TARGET_DIR=$TARGET" "$CUDA_SIF" bash -c 'PATH=$HOME/.cargo/bin:$PATH; "$@"' bash "$@"
+        --env "CARGO_TARGET_DIR=$TARGET,CARGO_HOME=$logs/cargo" "$CUDA_SIF" \
+        bash -c 'PATH=$HOME/.cargo/bin:$PATH; "$@"' bash "$@"
 }
 
 # Runs a command in the container of our WSClean.
