@@ -1,20 +1,24 @@
 """Makes A-terms for WSClean, and checks its predictions with them against direct sums.
 
-    aterms.py images <ms> <name> <degrees> <integrations per A-term> [<pixels>] [exact]
+    aterms.py images <ms> <name> <degrees> <integrations per A-term> [<pixels>] [exact] [polarised]
     aterms.py small <ms> <copy> <integrations> [<first integration>]
-    aterms.py model <name>
-    aterms.py check <ms> <name> [<integrations per A-term>]
+    aterms.py model <name> [polarised]
+    aterms.py check <ms> <name> [<integrations per A-term or none>] [polarised]
     aterms.py clear <ms>
+    aterms.py flags <ms>
     aterms.py zeros <ms>
     aterms.py same <name of the gains> <name of others>
     aterms.py beam <ms> <name of the gains> <first integration> <end> <channels> <beam.fits> ...
 
 `images` writes <name>.fits and <name>.conf, for -aterm-config. The gains are Gaussian beams of 1.3 degrees that
-differ between antennas and drift. With `exact`, EveryBeam does not smooth them, and takes the nearest pixel.
+differ between antennas and drift. With `exact`, EveryBeam does not smooth them, and takes the nearest pixel. With
+`polarised`, the gains of X and Y differ, and sources have all Stokes parameters.
 `small` copies some integrations. `model` puts a few sources into a model image with the header of
 <name>-dirty.fits, and `check` compares what WSClean predicted from it with a direct sum. `clear` removes
-predictions, and `zeros` prints how many visibilities WSClean predicted, by channel, time and length of the baseline.
-`same` compares two files of gains. `beam` compares average beams with that of the gains, for the first <channels> and several weights of the baselines.
+predictions. `flags` flags all correlations where one is flagged, and prints how many were flagged before.
+`zeros` prints how many visibilities WSClean predicted, by channel, time and length of the baseline. `same`
+compares two files of gains. `beam` compares average beams with that of the gains, for the first <channels> and
+several weights of the baselines.
 """
 
 import sys
@@ -38,6 +42,13 @@ def gains(l, m, antenna, seconds):
     return np.exp(-((l + dl) ** 2 + (m + dm) ** 2) / (2 * width**2) + 1j * phase)
 
 
+def feeds(l, m, antenna, seconds, polarised):
+    """Gains of X and Y. If they differ, the beams are ellipses at right angles."""
+    if not polarised:
+        return [gains(l, m, antenna, seconds)] * 2
+    return [gains(a * l, b * m, antenna, seconds) for a, b in ((1.03, 0.97), (0.97, 1.03))]
+
+
 def integrations(ms):
     times = np.unique(ct.table(ms, ack=False).getcol("TIME"))
     return times, np.median(np.diff(times))
@@ -51,7 +62,7 @@ def centres(times, step, each):
     return times[0] + step * (each * np.arange(count) + (each - 1) / 2)
 
 
-def images(ms, name, degrees, each, size=128, *exact):
+def images(ms, name, degrees, each, size=128, *options):
     times, step = integrations(ms)
     middle = centres(times, step, each)
     antennas = ct.table(f"{ms}::ANTENNA", ack=False).nrows()
@@ -64,8 +75,8 @@ def images(ms, name, degrees, each, size=128, *exact):
     cube = np.empty((len(middle), 1, antennas, 4, size, size), np.float32)
     for i, time in enumerate(middle):
         for a in range(antennas):
-            g = gains(l, m, a, time - times[0])
-            cube[i, 0, a] = g.real, g.imag, g.real, g.imag
+            x_gain, y_gain = feeds(l, m, a, time - times[0], "polarised" in options)
+            cube[i, 0, a] = x_gain.real, x_gain.imag, y_gain.real, y_gain.imag
     header = fits.Header()
     interval = each * step or 1e6
     axes = [
@@ -86,7 +97,7 @@ def images(ms, name, degrees, each, size=128, *exact):
     fits.writeto(f"{name}.fits", cube, header, overwrite=True)
     with open(f"{name}.conf", "w") as config:
         config.write(f"aterms = [ diagonal ]\ndiagonal.images = [ {name}.fits ]\n")
-        if exact:
+        if "exact" in options:
             config.write("diagonal.downsample = false\n")
     print(f"{name}: {len(middle)} times, {antennas} antennas, every {interval:.0f} s")
 
@@ -97,15 +108,19 @@ def small(ms, copy, count, first=0):
     table.query(f"TIME >= {times[0] - 0.01} && TIME <= {times[-1] + 0.01}").copy(copy, deep=True)
 
 
-def model(name):
-    with fits.open(f"{name}-dirty.fits") as hdus:
-        header, data = hdus[0].header, np.zeros_like(hdus[0].data)
+def model(name, *polarised):
+    stokes = [f"{x}-" for x in "IQUV"] if polarised else [""]
+    with fits.open(f"{name}-{stokes[0]}dirty.fits") as hdus:
+        header, data = hdus[0].header, np.zeros((len(stokes), *hdus[0].data.shape), hdus[0].data.dtype)
     size = data.shape[-1]
     rng = np.random.default_rng(1)
     for x, y in rng.integers(size // 50, size - size // 50, (12, 2)):
-        data[..., y, x] = rng.uniform(0.5, 1.5)
-    for suffix in ("model", "model-pb", "model-fpb"):
-        fits.writeto(f"{name}-{suffix}.fits", data, header, overwrite=True)
+        data[0, ..., y, x] = rng.uniform(0.5, 1.5)
+        for part in data[1:]:
+            part[..., y, x] = rng.uniform(-0.3, 0.3)
+    for prefix, part in zip(stokes, data):
+        for suffix in ("model", "model-pb", "model-fpb"):
+            fits.writeto(f"{name}-{prefix}{suffix}.fits", part, header, overwrite=True)
 
 
 def prediction(table):
@@ -118,37 +133,59 @@ def prediction(table):
     return values
 
 
-def check(ms, name, each=None):
-    with fits.open(f"{name}-model.fits") as hdus:
-        header, data = hdus[0].header, np.squeeze(hdus[0].data)
-    y, x = np.nonzero(data)
+def check(ms, name, each=None, *polarised):
+    sky = []
+    for prefix in [f"{x}-" for x in "IQUV"] if polarised else [""]:
+        with fits.open(f"{name}-{prefix}model.fits") as hdus:
+            header, data = hdus[0].header, np.squeeze(hdus[0].data)
+        if not sky:
+            y, x = np.nonzero(data)
+        sky.append(data[y, x])
+    i, q, u, v = sky if polarised else (sky[0], 0, 0, 0)
     l = np.radians(header["CDELT1"]) * (x + 1 - header["CRPIX1"])
     m = np.radians(header["CDELT2"]) * (y + 1 - header["CRPIX2"])
     n = np.sqrt(1 - l**2 - m**2)
     table = ct.table(ms, ack=False)
-    predicted = prediction(table)
-    predicted = (predicted[..., 0] + predicted[..., -1]) / 2
-    p, q, time = (table.getcol(c) for c in ("ANTENNA1", "ANTENNA2", "TIME"))
+    first, second, time = (table.getcol(c) for c in ("ANTENNA1", "ANTENNA2", "TIME"))
     frequencies = ct.table(f"{ms}::SPECTRAL_WINDOW", ack=False).getcol("CHAN_FREQ")[0]
     path = table.getcol("UVW") @ np.stack([l, m, n - 1])
-    sky = np.broadcast_to(data[y, x], path.shape)
-    if each is not None:
+    of_first = of_second = np.ones((2, 1, 1))
+    if each not in (None, "none"):
         times, step = integrations(ms)
-        middle = centres(times, step, each)
+        middle = centres(times, step, int(each))
         t = middle[abs(time[:, None] - middle).argmin(1)][:, None] - times[0]
-        sky = sky * gains(l, m, p[:, None], t) * gains(l, m, q[:, None], t).conj()
-    exact = np.stack(
-        [np.sum(sky * np.exp(2j * np.pi * f / LIGHT * path), 1) for f in frequencies], 1
-    )
-    used = (p != q)[:, None] & ~table.getcol("FLAG")[..., 0] & (predicted != 0)
-    error = np.linalg.norm((predicted - exact)[used]) / np.linalg.norm(exact[used])
-    print(f"{name}: error {error:.1e}, {used.mean():.0%} of the visibilities")
+        of_first, of_second = (feeds(l, m, k[:, None], t, polarised) for k in (first, second))
+    predicted = prediction(table)
+    chosen = (first != second)[:, None] & ~table.getcol("FLAG")[..., 0] & (predicted[..., 0] != 0)
+    phases = [np.exp(2j * np.pi * f / LIGHT * path) for f in frequencies]
+    correlations = {"XX": (0, 0, i + q), "XY": (0, 1, u + 1j * v), "YX": (1, 0, u - 1j * v), "YY": (1, 1, i - q)}
+    if not polarised:
+        correlations = {key: correlations[key] for key in ("XX", "YY")}
+    errors, norms = {}, {}
+    for key, (a, b, brightness) in correlations.items():
+        seen = brightness * of_first[a] * np.conj(of_second[b])
+        exact = np.stack([np.sum(seen * phase, 1) for phase in phases], 1)
+        found = predicted[..., 0 if key == "XX" else -1 if key == "YY" else 1 + a]
+        errors[key] = np.linalg.norm((found - exact)[chosen])
+        norms[key] = np.linalg.norm(exact[chosen])
+    total = np.linalg.norm([*errors.values()]) / np.linalg.norm([*norms.values()])
+    each_one = ", ".join(f"{key} {error / norms['XX']:.1e}" for key, error in errors.items())
+    print(f"{name.split('/')[-1]}: error {total:.1e} ({each_one}), {chosen.mean():.0%} of the visibilities")
 
 
 def clear(ms):
     table = ct.table(ms, readonly=False, ack=False)
     if "MODEL_DATA" in table.colnames():
         table.removecols("MODEL_DATA")
+
+
+def flags(ms):
+    table = ct.table(ms, readonly=False, ack=False)
+    flag = table.getcol("FLAG")
+    before = ", ".join(f"{share:.2%}" for share in flag.mean((0, 1)))
+    flag[:] = flag.any(2, keepdims=True)
+    table.putcol("FLAG", flag)
+    print(f"Flagged in each correlation: {before}. In any: {flag.mean():.2%}, which are now flagged in all")
 
 
 def zeros(ms):
@@ -245,6 +282,8 @@ if __name__ == "__main__":
         model(*arguments)
     elif command == "clear":
         clear(*arguments)
+    elif command == "flags":
+        flags(*arguments)
     elif command == "zeros":
         zeros(*arguments)
     elif command == "same":
@@ -252,4 +291,4 @@ if __name__ == "__main__":
     elif command == "beam":
         beam(*arguments[:2], *map(int, arguments[2:5]), *arguments[5:])
     else:
-        check(arguments[0], arguments[1], *map(int, arguments[2:]))
+        check(*arguments)

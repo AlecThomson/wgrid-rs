@@ -34,3 +34,6 @@ image into facets for `-facet-regions`.
 images, times and errors with those of IDG on the GPU and the CPU. The first lines of the script say what it needs.
 `aterms-run.sh`, `idg.sh`, `aterms-error.sh` and `aterms-compare.py` do the parts of the comparison.
 `aterms-beam.sh` compares the average beams with that of the gains.
+
+`iquv.sh` compares images of all Stokes parameters, their times and their errors, between wgridrs and IDG on a GPU. It is
+meant for a Slurm job with a node of its own, and uses what `nvidia.sh` built.
