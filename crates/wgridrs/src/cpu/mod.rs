@@ -83,7 +83,7 @@ impl<'p, T: Real> Engine<'p, T> {
                 }
                 let columns_used = active.iter().zip(&used).filter(|(_, used)| **used);
                 let occupied = self.occupied_rows(columns_used.map(|(column, _)| column));
-                transform.add_to_image(plane, &mut grid, &occupied, image);
+                transform.add_to_images(plane, &mut grid, &occupied, image);
                 grid.par_chunks_exact_mut(columns.cells)
                     .zip(&occupied)
                     .filter(|(_, occupied)| **occupied)
@@ -109,7 +109,7 @@ impl<'p, T: Real> Engine<'p, T> {
         for plane in 0..self.layout.plane_count() {
             self.activate(&mut active, plane);
             let occupied = self.occupied_rows(active.iter());
-            transform.fill_from_image(plane, &image, &mut grid, &occupied);
+            transform.fill_from_images(plane, &image, &mut grid, &occupied);
             active.par_iter_mut().for_each_init(
                 || Scratch::new(self.layout.support),
                 |scratch, column| column.degrid(self, &sink, plane, scratch, &grid),

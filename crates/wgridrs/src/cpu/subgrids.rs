@@ -10,7 +10,7 @@ use rustfft::{Fft, FftDirection, FftPlanner};
 
 use super::pixels::{self, Raster, Sample};
 use super::transform::{self, Transform};
-use super::{transpose, transposed};
+use super::transpose;
 use crate::Real;
 use crate::a_terms::{self, Jones, Polarisation};
 use crate::correct::{Attenuation, correct};
@@ -132,11 +132,7 @@ impl<'p, T: Real> Engine<'p, T> {
                         *cell += std::mem::replace(remainder, Complex::ZERO);
                     }
                 });
-            for (grid, image) in
-                (grids.chunks_exact_mut(area)).zip(internal.chunks_exact_mut(pixels))
-            {
-                transform.add_to_image(layer[0].layer, grid, &occupied, image);
-            }
+            transform.add_to_images(layer[0].layer, &mut grids, &occupied, &mut internal);
             grids
                 .par_chunks_exact_mut(columns.cells)
                 .enumerate()
@@ -165,26 +161,26 @@ impl<'p, T: Real> Engine<'p, T> {
         let area = rows.cells * columns.cells;
         let transform = Transform::new(self.level, self.layout, FftDirection::Forward);
         let fft = FftPlanner::new().plan_fft_inverse(self.subgrids.size);
-        let images: Vec<Vec<T>> = (images.chunks_exact(rows.pixels * columns.pixels))
-            .map(|image| {
-                let mut image = transposed(image, columns.pixels);
-                correct(
-                    self.layout,
-                    Attenuation::Taper(self.subgrids.taper),
-                    &mut image,
-                );
-                image
-            })
-            .collect();
-        let mut grids = vec![Complex::ZERO; images.len() * area];
+        let pixels = rows.pixels * columns.pixels;
+        let count = images.len() / pixels;
+        let mut internal = vec![T::ZERO; images.len()];
+        for (image, internal) in
+            (images.chunks_exact(pixels)).zip(internal.chunks_exact_mut(pixels))
+        {
+            transpose(image, columns.pixels, internal);
+            correct(
+                self.layout,
+                Attenuation::Taper(self.subgrids.taper),
+                internal,
+            );
+        }
+        let mut grids = vec![Complex::ZERO; count * area];
         let sink = Chunks::new(visibilities, OUTPUT_CHUNK);
         for layer in self.subgrids.layers() {
             let occupied = self.occupied_rows(layer.iter());
-            for (grid, image) in grids.chunks_exact_mut(area).zip(&images) {
-                transform.fill_from_image(layer[0].layer, image, grid, &occupied);
-            }
+            transform.fill_from_images(layer[0].layer, &internal, &mut grids, &occupied);
             layer.par_iter().for_each_init(
-                || Scratch::<T, C>::new(self.subgrids.size, images.len(), &*fft),
+                || Scratch::<T, C>::new(self.subgrids.size, count, &*fft),
                 |scratch, patch| self.degrid_patch(patch, &grids, &*fft, scratch, &sink),
             );
         }
