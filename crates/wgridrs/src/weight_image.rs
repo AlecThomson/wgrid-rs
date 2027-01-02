@@ -2,6 +2,7 @@
 
 use std::f64::consts::PI;
 
+use fearless_simd::{Level, dispatch};
 use num_complex::Complex;
 use rayon::prelude::*;
 
@@ -11,6 +12,9 @@ use crate::{Error, Image, Real};
 
 /// Number of directions for which a thread adds up the baselines at a time.
 const JOB: usize = 1 << 5;
+
+/// Number of pixels to interpolate at a time, whose sums fit into registers.
+const PIXELS: usize = 1 << 5;
 
 /// Computes the sum of weights of each pixel for images with A-terms.
 ///
@@ -76,27 +80,53 @@ fn interpolate<T: Real, const N: usize>(
 ) -> Vec<T> {
     let [rows, columns] =
         std::array::from_fn(|i| interpolation(image.size[i], raster.cells[i], raster.size));
-    // By raster columns, so that the innermost loop runs along the image.
-    let columns: Vec<T> = (0..raster.size)
-        .flat_map(|i| columns.iter().skip(i).step_by(raster.size))
-        .map(|&factor| T::from_f64_lossy(factor))
+    // Blocks of pixels, each with the factors of all its pixels for one raster column after the other.
+    let columns: Vec<[T; PIXELS]> = columns
+        .chunks(PIXELS * raster.size)
+        .flat_map(|block| {
+            (0..raster.size).map(|i| {
+                let mut factors = [T::ZERO; PIXELS];
+                for (factor, &value) in factors
+                    .iter_mut()
+                    .zip(block[i..].iter().step_by(raster.size))
+                {
+                    *factor = T::from_f64_lossy(value);
+                }
+                factors
+            })
+        })
         .collect();
+    let level = Level::new();
     let mut result = vec![T::ZERO; N * image.pixels()];
     let images = result.par_chunks_exact_mut(image.pixels());
     images.enumerate().for_each(|(element, result)| {
         (result.par_chunks_exact_mut(image.size[1]))
             .zip(rows.par_chunks_exact(raster.size))
             .for_each(|(pixels, factors)| {
-                for (i, column) in columns.chunks_exact(image.size[1]).enumerate() {
-                    let values = coarse[i..].iter().step_by(raster.size);
-                    let value = (factors.iter().zip(values))
-                        .map(|(factor, value)| factor * value[element])
-                        .sum();
-                    let value = T::from_f64_lossy(value);
-                    for (pixel, &factor) in pixels.iter_mut().zip(column) {
-                        *pixel += value * factor;
+                let values: Vec<T> = (0..raster.size)
+                    .map(|i| {
+                        let values = coarse[i..].iter().step_by(raster.size);
+                        let products = factors.iter().zip(values);
+                        T::from_f64_lossy(
+                            products
+                                .map(|(factor, value)| factor * value[element])
+                                .sum(),
+                        )
+                    })
+                    .collect();
+                dispatch!(level, _ => {
+                    for (pixels, columns) in
+                        pixels.chunks_mut(PIXELS).zip(columns.chunks_exact(raster.size))
+                    {
+                        let mut sums = [T::ZERO; PIXELS];
+                        for (&value, factors) in values.iter().zip(columns) {
+                            for (sum, &factor) in sums.iter_mut().zip(factors) {
+                                *sum += value * factor;
+                            }
+                        }
+                        pixels.copy_from_slice(&sums[..pixels.len()]);
                     }
-                }
+                });
                 // The interpolation can overshoot next to zeros.
                 if N == 1 {
                     for pixel in pixels {

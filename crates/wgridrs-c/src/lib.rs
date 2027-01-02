@@ -11,6 +11,7 @@ use std::fmt::Display;
 use std::sync::LazyLock;
 
 use num_complex::Complex;
+use rayon::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuildError, ThreadPoolBuilder};
 use wgridrs::{Bands, Device, Memory, Plan, Polarisation, Real, Run, WTerm};
 
@@ -224,6 +225,9 @@ unsafe fn read_options<T: Real>(options: &Options) -> Result<wgridrs::Options<'s
     })
 }
 
+/// Number of pixels that a thread copies at a time.
+const COPY: usize = 1 << 16;
+
 /// # Safety
 ///
 /// The arrays of the A-terms, the weights and the result must have the documented lengths.
@@ -242,7 +246,10 @@ unsafe fn weight_image<T: Real>(
         wgridrs::weight_image(&image, &a_terms, weight_of_row)?
     };
     // SAFETY: guaranteed by the caller.
-    unsafe { slice_mut(result, weights.len()) }.copy_from_slice(&weights);
+    let result = unsafe { slice_mut(result, weights.len()) };
+    (result.par_chunks_mut(COPY))
+        .zip(weights.par_chunks(COPY))
+        .for_each(|(result, weights)| result.copy_from_slice(weights));
     Ok(())
 }
 
