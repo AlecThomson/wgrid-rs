@@ -144,7 +144,8 @@ fn estimate_is_an_upper_bound() -> Result<(), Box<dyn Error>> {
                 extent: 0.0,
             };
             ratios.push(check::<f32>(&problem, 1e-4)?);
-            if DOUBLE {
+            // On these smaller grids, the kernel for 1e-9 does not fit into the shared memory of every GPU.
+            if DOUBLE && !(cfg!(feature = "gpu") && highest < 2.0) {
                 ratios.push(check::<f64>(&problem, 1e-9)?);
             }
         }
