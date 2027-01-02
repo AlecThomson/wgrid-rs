@@ -333,7 +333,8 @@ def plan(
         Relative accuracy, as the root mean square error over the result.
     oversampling
         Limits to the ratio of grid to image size. Lower values save memory. One method is faster
-        for few visibilities and needs a ratio of 1.25 within the limits. Has no effect with A-terms.
+        for few visibilities and needs a ratio of 1.25 within the limits. Has no effect with
+        A-terms.
     a_terms
         Responses of the stations that depend on direction.
     weights
