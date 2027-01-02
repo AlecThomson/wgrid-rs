@@ -589,7 +589,7 @@ fn accuracies_beyond_single_precision_are_rejected() {
         other => panic!("{other:?}"),
     };
     for epsilon in [1e-6, 0.0, f64::NAN] {
-        assert!((1e-5..1e-4).contains(&reachable(epsilon)));
+        assert!((1e-5..2e-4).contains(&reachable(epsilon)));
     }
 }
 

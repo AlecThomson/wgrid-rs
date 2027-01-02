@@ -117,7 +117,8 @@ visibilities:
 
 - The grid is 1.25 times as large as the image, whatever the accuracy, so that `raster` needs only the image and the
   extent. The taper at the edge of the image is then so low that dividing by it amplifies rounding errors. `Taper`
-  limits this to a share of the accuracy, which leaves about 5 × 10⁻⁵ in single precision.
+  limits this to a share of the accuracy. A weaker taper adds errors between the pixels of a subgrid, which
+  `Probe::least_error` counts. In single precision, this leaves about 10⁻⁴, and less for larger subgrids.
 - In single precision, both devices also add up what rounding takes from each sum in the grid. Without this, the error
   grows with the number of subgrids that cover a cell, and reached 6 × 10⁻⁴ for 10⁴ of them.
 - Bounds for the margins that hold for any response are too large to be fast. `Probe` instead computes the error
@@ -183,3 +184,6 @@ for larger images up to higher numbers.
 The constants in `cost.rs` were fitted to times like these. In 56 cases with both precisions, they choose the slower
 method twice, which then takes up to 12 % longer. The size of the subgrids costs up to 21 % more than the best one. They
 have not been checked on other CPUs.
+
+The grid for subgrids has at most 2¹⁶ cells along each axis, so the gridder always uses a kernel for images wider than
+52 428 pixels. In single precision, it also does for accuracies below about 3 × 10⁻⁵.

@@ -210,6 +210,28 @@ fn uses_subgrids_for_many_planes() -> TestResult {
     Ok(())
 }
 
+/// Subgrids barely reach these accuracies in single precision, because their taper has to be weak.
+#[test]
+fn keeps_the_accuracy_with_a_weak_taper() -> TestResult {
+    let array = Array {
+        stations: 5,
+        radius: 1.5e3,
+        latitude: -0.5,
+        seed: 1,
+    };
+    let observation = array.observe(-0.7, 1, vec![1.0e9]);
+    for size in [100, 160, 222, 298] {
+        let geometry = observation.geometry(size);
+        check(
+            &observation.baselines(),
+            &geometry,
+            &[],
+            &[1e-4, 7e-5, 5e-5, 3e-5],
+        )?;
+    }
+    Ok(())
+}
+
 #[test]
 fn handles_shifted_images() -> TestResult {
     let observation = observation();

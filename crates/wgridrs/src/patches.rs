@@ -180,6 +180,11 @@ impl Division {
         // Rounding and the size of the subgrids have the same share in the error.
         let limit = epsilon * std::f64::consts::FRAC_1_SQRT_2;
         let taper = Taper::new(layout, epsilon, limit, precision);
+        let least = probe.least_error(taper, layout);
+        if least > limit {
+            return None;
+        }
+        let limit = (limit * limit - least * least).sqrt();
         let pixels = taper.pixels(layout, probe.size);
         let offsets: Vec<f64> = (0..STEPS)
             .map(|i| FARTHEST * 0.5_f64.powf(0.5 * f64::from(i)))

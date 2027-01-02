@@ -68,11 +68,14 @@ pub fn memory<T: Real>(image: &Image, options: &Options<'_, T>) -> Result<Memory
         memory.fixed = memory.fixed.max(fixed);
         memory.per_visibility = memory.per_visibility.max(per_visibility);
     }
-    if options.oversampling.contains(&Raster::OVERSAMPLING) {
+    let cells = Raster::cells(image);
+    if options.oversampling.contains(&Raster::OVERSAMPLING)
+        && cells.iter().all(|&cells| cells as f64 <= MAX_CELLS)
+    {
         let (fixed, per_visibility) = match options.device {
             Device::Cpu => {
                 let raster = Raster {
-                    cells: Raster::cells(image),
+                    cells,
                     size: Subgrids::SIZES[Subgrids::SIZES.len() - 1],
                 };
                 (
@@ -135,4 +138,23 @@ fn with_a_terms<T: Real>(
         fixed: copy + fixed.max(Probe::fixed_memory(&raster)),
         per_visibility: (Subgrids::PER_VISIBILITY + per_visibility).max(Subgrids::PEAK_BY_BASELINE),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The grid for subgrids has at most 2¹⁶ cells along each axis.
+    #[test]
+    fn images_can_be_too_large_for_subgrids() -> Result<(), Error> {
+        let image = |size| Image {
+            size: [size, 64],
+            pixel_size: [1e-6; 2],
+            ..Image::default()
+        };
+        let options = Options::<f32>::default();
+        let [smaller, larger] = [52_428, 52_430].map(|size| memory(&image(size), &options));
+        assert!(smaller?.fixed < 2 * larger?.fixed);
+        Ok(())
+    }
 }
