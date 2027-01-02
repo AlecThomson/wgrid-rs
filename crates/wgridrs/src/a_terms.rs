@@ -113,7 +113,7 @@ pub struct ATerms<'a> {
 /// They are the pixels of a coarse image that is about 1.25 times as wide as `image`. `extent` is the
 /// largest distance on the uv-plane, in wavelengths, by which the responses of two stations spread a
 /// visibility. For dishes, it is their diameter. In double precision, a larger value than that allows for
-/// higher accuracies. In single precision, the limit is about 5 × 10⁻⁵.
+/// higher accuracies. In single precision, the limit is about 10⁻⁴.
 ///
 /// # Errors
 ///
