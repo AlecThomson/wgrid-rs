@@ -43,7 +43,8 @@ library checks the accuracy with the responses themselves.
 
 EveryBeam takes gains from the nearest pixel of a FITS image. By default, it also smooths them to the size of the kernel,
 which costs about 5 × 10⁻³ in accuracy. The test turns this off with `downsample = false`, and its images have pixels
-in all directions that the library asks for.
+in all directions that the library asks for. Give the FITS images fine pixels. With 128² pixels for 7°, rounding to the
+nearest pixel made the average beam of wgridrs 1.6% too wide, and that of IDG wrong by about 5%.
 
 Relative errors on LOFAR data against direct sums, on the CPU with a Vulkan driver, and with an accuracy of 10⁻⁴:
 
@@ -125,6 +126,60 @@ them. With it, only the first two calls compile, which takes 2.4 s.
 
 These times are from before `0.1.2`. With it, the best cases for the H100 took 17.2 s without facets and 26.1 s
 with them.
+
+## A-terms on real data
+
+The same beam of RACS, on an H100 and on 16 threads with AVX-512, against WSClean 3.8 with IDG 1.3.0, whose oversized
+buffer was fixed. The images have 8192² pixels, and the A-terms are Gaussian beams that change every 5 minutes, or
+every 10 seconds if they are fast. The first two integrations are left out, because of their zero coordinates.
+
+Seconds for all jobs of a kind, and for all of WSClean. Reading data, evaluating A-terms and WSClean's own work are
+included. On the GPU, there were 8 channels and two rounds of cleaning, and on the CPU one of these channels and one
+round. Others used the machine and its GPUs at the same time, so differences of 10% mean little:
+
+| Case | Images, wgridrs | Images, IDG | Predictions, wgridrs | Predictions, IDG | All, wgridrs | All, IDG |
+|---|---|---|---|---|---|---|
+| GPU, I | 132 | 109 | 55 | 91 | 281 | 383 |
+| GPU, I, fast A-terms | 150 | 103 | 65 | 81 | 310 | 364 |
+| GPU, I, Q, U, V | 598 | 219 | 213 | 130 | 1102 | 762 |
+| CPU, I | 11.6 | 24.5 | 3.9 | 3.8 | 28 | 53 |
+| CPU, I, Q, U, V | 54 | 38 | 14.2 | 5.9 | 101 | 84 |
+
+So the target of phase 7 is not met: IDG is faster for all Stokes parameters, and makes images of Stokes I faster on the
+GPU. CPUs without AVX-512 were not tested.
+
+Relative errors of predictions for Stokes I against direct sums, on the GPU. Those on the CPU are nearly the same:
+
+| A-terms | wgridrs | IDG |
+|---|---|---|
+| None | 7 × 10⁻⁶ | 1.1 × 10⁻⁴ |
+| Every 100 s, smoothed by EveryBeam | 5.2 × 10⁻³ | 6.9 × 10⁻³ |
+| Every 10 s, smoothed by EveryBeam | 7.7 × 10⁻³ | 8.0 × 10⁻³ |
+| Every 100 s, not smoothed | 1.0 × 10⁻⁵ | 4.5 × 10⁻³ |
+
+In the last row, the images of the A-terms have pixels in all directions that wgridrs asks for, but not in those of IDG.
+Rounding to the nearest pixel explains about 2 × 10⁻³ of its error.
+
+Without smoothing, the average beam of wgridrs is within 0.3% of the one calculated from the A-terms, wherever that is
+above 0.1, and with smoothing within about 1%.
+
+On the CPU, dirty images of I, Q, U and V differ from those of IDG by 1 to 5% of the noise, and are up to 0.5% brighter.
+Part of this comes from visibilities where only some correlations are flagged. IDG 3.8 uses the others, and wgridrs leaves
+them all out, like WSClean's other gridders.
+
+At the time of these measurements, `-pol i` with wgridrs used them too, as if Stokes Q were zero. This leaked some of Q
+into I where the flags of X and Y differ, and changed I by 4% of the noise. Now it leaves them out, and agrees with
+`-pol iquv`. With Briggs weights and such flags, they still differ by about 2.5% of the noise, because WSClean counts the
+visibilities that are left out when it calculates the weights. With equal flags, small images agree with IDG to about 0.2%
+of the noise.
+
+All Stokes parameters were slow because of the work around the gridder, which used one thread: adding up images, and
+solving for the Stokes parameters in each pixel. It took about 60% of the time of an image with 4096² pixels on four
+threads. It now uses all threads, and such an image takes 4.6 instead of 10.1 s. The times in the table are from before
+this.
+
+Compare images with natural weights. Versions of WSClean after 3.8 calculate Briggs weights in another way, which changes
+the images by about a quarter of the noise, also with IDG alone.
 
 ## Beam corrections
 

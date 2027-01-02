@@ -19,8 +19,8 @@ of the wgridder in [ducc](https://gitlab.mpcdf.mpg.de/mtr/ducc)
 ([Arras et al. 2021](https://arxiv.org/abs/2010.10122),
 [Ye et al. 2021](https://arxiv.org/abs/2101.11172)).
 
-The gridder works on CPUs and GPUs, from Rust, C, C++ and Python. The GPU backend is new and still being
-tuned. See its [features and performance].
+The gridder works on CPUs and GPUs, from Rust, C, C++ and Python, and can apply A-terms. The GPU backend is new and
+still being tuned. See its [features and performance].
 
 | | Install |
 |---|---|
