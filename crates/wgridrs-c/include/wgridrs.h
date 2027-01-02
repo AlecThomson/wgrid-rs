@@ -252,7 +252,7 @@ typedef struct {
   /* Index of the first visibility in an array of all visibilities. */
   size_t index;
 
-  /* Number of visibilities: one for each channel, or two with A-terms. */
+  /* Number of visibilities: one for each channel, or two or four with A-terms. */
   size_t count;
 } wgridrs_run;
 

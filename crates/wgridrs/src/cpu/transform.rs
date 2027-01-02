@@ -3,6 +3,9 @@
 //! Only grid rows that hold visibilities are transformed along the columns, and only image
 //! columns along the rows. The second pass works on a few image rows at a time, so that the
 //! w-screen is applied while they are in cache.
+//!
+//! There can be several images, each with a grid of its own. They follow one another and share their
+//! w-screens.
 
 use std::sync::Arc;
 
@@ -32,8 +35,9 @@ const MIN_JOB: usize = 1 << 14;
 
 /// Upper bound to the memory of [`Buffers`] and of a thread's share of the twiddle factors.
 pub(super) fn memory_per_thread<T: Real>(cells: [usize; 2]) -> usize {
-    // The transforms need scratch space and twiddle factors of a few times their length.
-    (batch::<T>() + 8) * cells[0].max(cells[1]) * size_of::<Complex<T>>()
+    // The lines and their phasors. The transforms also need scratch space and twiddle factors of a few
+    // times their length.
+    (2 * batch::<T>() + 8) * cells[0].max(cells[1]) * size_of::<Complex<T>>()
 }
 
 pub(super) struct Transform<'p, T> {
@@ -47,6 +51,7 @@ pub(super) struct Transform<'p, T> {
 struct Buffers<T> {
     lines: Vec<Complex<T>>,
     scratch: Vec<Complex<T>>,
+    /// The w-screen of a batch.
     phasors: Vec<Complex<T>>,
 }
 
@@ -62,27 +67,40 @@ impl<'p, T: Real> Transform<'p, T> {
     }
 
     fn buffers(&self) -> Buffers<T> {
+        let rows = &self.layout.rows;
+        let screened = (self.layout.w_planes).map_or(0, |_| batch::<T>() * rows.pixels);
         Buffers {
-            lines: vec![Complex::ZERO; batch::<T>() * self.layout.rows.cells],
+            lines: vec![Complex::ZERO; batch::<T>() * rows.cells],
             scratch: vec![Complex::ZERO; self.along_rows.get_inplace_scratch_len()],
-            phasors: vec![Complex::ZERO; self.layout.rows.pixels],
+            phasors: vec![Complex::ZERO; screened],
         }
+    }
+
+    /// Number of batches that an image is divided into.
+    const fn batches(&self) -> usize {
+        self.layout.columns.pixels.div_ceil(batch::<T>())
+    }
+
+    /// Number of batches that are worth handing to another thread.
+    const fn min_batches(&self) -> usize {
+        MIN_JOB / (batch::<T>() * self.layout.rows.cells) + 1
     }
 
     /// Transforms the occupied grid rows in place.
     fn transform_rows(
         &self,
-        grid: &mut [Complex<T>],
+        grids: &mut [Complex<T>],
         occupied: &[bool],
         prepare: impl Fn(&mut [Complex<T>]) + Sync,
     ) {
-        grid.par_chunks_exact_mut(self.layout.columns.cells)
-            .zip(occupied)
+        grids
+            .par_chunks_exact_mut(self.layout.columns.cells)
+            .enumerate()
             .with_min_len(MIN_JOB / self.layout.columns.cells + 1)
-            .filter(|(_, occupied)| **occupied)
+            .filter(|&(row, _)| occupied[row % occupied.len()])
             .for_each_init(
                 || vec![Complex::ZERO; self.along_columns.get_inplace_scratch_len()],
-                |scratch, (row, _)| {
+                |scratch, (_, row)| {
                     prepare(row);
                     self.along_columns.process_with_scratch(row, scratch);
                 },
@@ -98,43 +116,57 @@ impl<'p, T: Real> Transform<'p, T> {
         })
     }
 
-    /// Adds the transform of `grid` to `image`. Overwrites the occupied rows of the grid.
-    pub(super) fn add_to_image(
+    /// Adds the transforms of `grids` to `images`. Overwrites the occupied rows of the grids.
+    pub(super) fn add_to_images(
         &self,
         plane: usize,
-        grid: &mut [Complex<T>],
+        grids: &mut [Complex<T>],
         occupied: &[bool],
-        image: &mut [T],
+        images: &mut [T],
     ) {
-        self.transform_rows(grid, occupied, |_| ());
-        let grid = &*grid;
+        self.transform_rows(grids, occupied, |_| ());
         let Layout { rows, columns, .. } = self.layout;
-        let occupied_rows = || {
-            grid.chunks_exact(columns.cells)
+        let grids = &*grids;
+        let occupied_rows = |grid: usize| {
+            grids[grid * rows.cells * columns.cells..]
+                .chunks_exact(columns.cells)
+                .zip(occupied)
                 .enumerate()
-                .filter(|&(row, _)| occupied[row])
+                .filter_map(|(row, (cells, occupied))| occupied.then_some((row, cells)))
         };
-        image
-            .par_chunks_mut(batch::<T>() * rows.pixels)
-            .with_min_len(MIN_JOB / (batch::<T>() * rows.cells) + 1)
+        // The same batch of all images.
+        let mut batches: Vec<Vec<&mut [T]>> = Vec::new();
+        batches.resize_with(self.batches(), Vec::new);
+        for image in images.chunks_exact_mut(rows.pixels * columns.pixels) {
+            for (batch, part) in
+                (batches.iter_mut()).zip(image.chunks_mut(batch::<T>() * rows.pixels))
+            {
+                batch.push(part);
+            }
+        }
+        batches
+            .into_par_iter()
+            .with_min_len(self.min_batches())
             .enumerate()
             .for_each_init(
                 || self.buffers(),
-                |buffers, (index, image)| {
+                |buffers, (index, images)| {
                     let first = index * batch::<T>();
-                    if self.layout.w_planes.is_some() {
-                        self.add_screened(plane, first, occupied_rows(), buffers, image);
-                    } else {
-                        self.add_pairs(first, occupied_rows(), buffers, image);
+                    self.w_screens(plane, first, &mut buffers.phasors);
+                    for (grid, image) in images.into_iter().enumerate() {
+                        if self.layout.w_planes.is_some() {
+                            self.add_screened(first, occupied_rows(grid), buffers, image);
+                        } else {
+                            self.add_pairs(first, occupied_rows(grid), buffers, image);
+                        }
                     }
                 },
             );
     }
 
-    /// Adds a batch of image rows, starting at `first`, with a w-screen.
+    /// Adds a batch of image rows, starting at `first`, with the w-screen in the buffers.
     fn add_screened<'g>(
         &self,
-        plane: usize,
         first: usize,
         grid: impl Iterator<Item = (usize, &'g [Complex<T>])>,
         buffers: &mut Buffers<T>,
@@ -151,15 +183,14 @@ impl<'p, T: Real> Transform<'p, T> {
         }
         self.along_rows
             .process_with_scratch(lines, &mut buffers.scratch);
-        for (i, (line, image)) in lines
+        for ((line, image), phasors) in lines
             .chunks_exact(rows.cells)
             .zip(image.chunks_exact_mut(rows.pixels))
-            .enumerate()
+            .zip(buffers.phasors.chunks_exact(rows.pixels))
         {
-            self.w_screen(plane, first + i, &mut buffers.phasors);
             let half = rows.pixels / 2;
             let (low, high) = image.split_at_mut(half);
-            let phasors = buffers.phasors.split_at(half);
+            let phasors = phasors.split_at(half);
             dispatch!(self.level, _ => {
                 add_real_product(low, &line[rows.cells - half..], phasors.0);
                 add_real_product(high, line, phasors.1);
@@ -207,54 +238,61 @@ impl<'p, T: Real> Transform<'p, T> {
         }
     }
 
-    /// Overwrites the occupied rows of `grid` with the transform of `image`.
-    pub(super) fn fill_from_image(
+    /// Overwrites the occupied rows of `grids` with the transforms of `images`.
+    pub(super) fn fill_from_images(
         &self,
         plane: usize,
-        image: &[T],
-        grid: &mut [Complex<T>],
+        images: &[T],
+        grids: &mut [Complex<T>],
         occupied: &[bool],
     ) {
         let Layout { rows, columns, .. } = self.layout;
-        let bands = Chunks::new(grid, TILE * columns.cells);
-        image
-            .par_chunks(batch::<T>() * rows.pixels)
-            .with_min_len(MIN_JOB / (batch::<T>() * rows.cells) + 1)
-            .enumerate()
+        let bands: Vec<_> = (grids.chunks_exact_mut(rows.cells * columns.cells))
+            .map(|grid| Chunks::new(grid, TILE * columns.cells))
+            .collect();
+        (0..self.batches())
+            .into_par_iter()
+            .with_min_len(self.min_batches())
             .for_each_init(
                 || self.buffers(),
-                |buffers, (index, image)| {
+                |buffers, index| {
                     let first = index * batch::<T>();
-                    if self.layout.w_planes.is_some() {
-                        self.read_screened(plane, first, image, buffers);
-                        self.scatter(first, &buffers.lines, occupied, &bands);
-                    } else {
-                        self.read_pairs(image, buffers);
-                        self.scatter_pairs(first, &buffers.lines, occupied, &bands);
+                    self.w_screens(plane, first, &mut buffers.phasors);
+                    let range = first * rows.pixels..(first + self.batch_len(first)) * rows.pixels;
+                    for (image, bands) in
+                        (images.chunks_exact(rows.pixels * columns.pixels)).zip(&bands)
+                    {
+                        let image = &image[range.clone()];
+                        if self.layout.w_planes.is_some() {
+                            self.read_screened(image, buffers);
+                            self.scatter(first, &buffers.lines, occupied, bands);
+                        } else {
+                            self.read_pairs(image, buffers);
+                            self.scatter_pairs(first, &buffers.lines, occupied, bands);
+                        }
                     }
                 },
             );
         drop(bands);
         let half = columns.pixels / 2;
-        self.transform_rows(grid, occupied, |row| {
+        self.transform_rows(grids, occupied, |row| {
             row[half..columns.cells - half].fill(Complex::ZERO);
         });
     }
 
-    /// Transforms a batch of image rows, starting at `first`, after applying a w-screen.
-    fn read_screened(&self, plane: usize, first: usize, image: &[T], buffers: &mut Buffers<T>) {
+    /// Transforms a batch of image rows after applying the w-screen in the buffers.
+    fn read_screened(&self, image: &[T], buffers: &mut Buffers<T>) {
         let rows = &self.layout.rows;
         let lines = &mut buffers.lines[..image.len() / rows.pixels * rows.cells];
         lines.fill(Complex::ZERO);
-        for (i, (line, image)) in lines
+        for ((line, image), phasors) in lines
             .chunks_exact_mut(rows.cells)
             .zip(image.chunks_exact(rows.pixels))
-            .enumerate()
+            .zip(buffers.phasors.chunks_exact(rows.pixels))
         {
-            self.w_screen(plane, first + i, &mut buffers.phasors);
             let half = rows.pixels / 2;
             let (low, high) = image.split_at(half);
-            let phasors = buffers.phasors.split_at(half);
+            let phasors = phasors.split_at(half);
             dispatch!(self.level, _ => {
                 set_conjugate_product(&mut line[rows.cells - half..], low, phasors.0);
                 set_conjugate_product(line, high, phasors.1);
@@ -282,23 +320,27 @@ impl<'p, T: Real> Transform<'p, T> {
             .process_with_scratch(lines, &mut buffers.scratch);
     }
 
-    /// Calls `write` with each occupied grid row and its index.
+    /// Calls `write` with each occupied grid row and its index. The threads start at different rows, so
+    /// that they rarely wait for each other.
     fn for_occupied_rows(
         &self,
         occupied: &[bool],
         bands: &Chunks<'_, Complex<T>>,
         mut write: impl FnMut(usize, &mut [Complex<T>]),
     ) {
-        for (band, occupied) in occupied.chunks(TILE).enumerate() {
-            if occupied.contains(&true) {
-                let mut grid = bands.lock(band);
-                for (i, row) in grid
-                    .chunks_exact_mut(self.layout.columns.cells)
-                    .enumerate()
-                    .filter(|&(i, _)| occupied[i])
-                {
-                    write(band * TILE + i, row);
-                }
+        let used: Vec<_> = (occupied.chunks(TILE).enumerate())
+            .filter(|(_, occupied)| occupied.contains(&true))
+            .collect();
+        let thread = rayon::current_thread_index().unwrap_or(0);
+        let (last, first) = used.split_at(thread * used.len() / rayon::current_num_threads());
+        for &(band, occupied) in first.iter().chain(last) {
+            let mut grid = bands.lock(band);
+            for (i, row) in grid
+                .chunks_exact_mut(self.layout.columns.cells)
+                .enumerate()
+                .filter(|&(i, _)| occupied[i])
+            {
+                write(band * TILE + i, row);
             }
         }
     }
@@ -345,6 +387,14 @@ impl<'p, T: Real> Transform<'p, T> {
     /// Number of image rows in the batch that starts at `first`.
     fn batch_len(&self, first: usize) -> usize {
         batch::<T>().min(self.layout.columns.pixels - first)
+    }
+
+    /// Computes the w-screen of the batch of image rows that starts at `first`.
+    fn w_screens(&self, plane: usize, first: usize, phasors: &mut [Complex<T>]) {
+        let phasors = phasors.chunks_exact_mut(self.layout.rows.pixels);
+        for (pixel, phasors) in (first..first + self.batch_len(first)).zip(phasors) {
+            self.w_screen(plane, pixel, phasors);
+        }
     }
 
     /// Computes `exp(−2πi w (n − 1))` along an image row, with the tilt and shift of the
