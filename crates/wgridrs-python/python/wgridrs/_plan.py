@@ -161,9 +161,8 @@ def raster(image: Image, extent: float) -> Image:
     return Image(*_core.raster(image.size, image.pixel_size, image.centre, extent))
 
 
-# The overloads would only overlap for a type that is both float32 and float64.
 @overload
-def weight_image(  # type: ignore[overload-overlap]
+def weight_image(
     image: Image, a_terms: ATerms, weight_of_row: ArrayLike, *, dtype: type[np.float64]
 ) -> NDArray[np.float64]: ...
 
@@ -262,9 +261,8 @@ def memory(
     return Memory(fixed, per_visibility)
 
 
-# The overloads would only overlap for a type that is both float32 and float64.
 @overload
-def plan(  # type: ignore[overload-overlap]
+def plan(
     baselines: Baselines,
     image: Image,
     *,
@@ -398,7 +396,7 @@ def plan(
         oversampling=oversampling,
         a_terms=None if a_terms is None else _convert_a_terms(a_terms, image, len(uvw)),
         weights=None if weights is None else _convert("weights", weights, precision.real, shape),
-        mask=None if mask is None else _convert("mask", np.not_equal(mask, 0), np.bool, shape),
+        mask=None if mask is None else _convert("mask", np.asarray(mask) != 0, np.bool, shape),
         threads=threads,
         gpu=gpu,
     )
@@ -444,7 +442,7 @@ def degrid[R: np.floating, C: np.complexfloating](
 
 
 @overload
-def degrid[R: np.floating, C: np.complexfloating, V: (np.complex64, np.complex128)](
+def degrid[R: np.floating, C: np.complexfloating, V: np.complexfloating](
     plan: Plan[R, C], image: ArrayLike, out: NDArray[V]
 ) -> NDArray[V]: ...
 
