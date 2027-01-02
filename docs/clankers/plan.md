@@ -26,7 +26,9 @@ loop over w-planes: gridding, FFT and w-screen.
   1. Phase 6: subgrids without A-terms, where they are faster. Done for GPUs.
   2. Phase 7: A-terms for all polarisations, in the library and in WSClean. Done.
   3. Phase 7: A-terms on the CPU, in the library and in WSClean. Done.
-  4. Benchmarks of all of this, with a comparison with IDG in WSClean on real data.
+  4. Benchmarks of all of this, with a comparison with IDG in WSClean on real data. That
+     [comparison](wsclean.md#a-terms-on-real-data) misses the target of phase 7: IDG is faster for I, Q, U and V, and
+     makes images of Stokes I faster on a GPU. This was before the work around the gridder used all threads.
 
 ## Phases
 

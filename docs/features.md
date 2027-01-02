@@ -10,7 +10,7 @@
 - Weights, masks and shifted images
 - Rows with different channels, from baseline-dependent averaging
 - Python functions with the same arguments as those of `ducc0.wgridder`
-- [A-terms](conventions.md#a-terms), for Stokes I or for I, Q, U and V
+- [A-terms](conventions.md#a-terms), for Stokes I or for I, Q, U and V, on CPUs and GPUs
 
 To do: w-towers on CPUs.
 
