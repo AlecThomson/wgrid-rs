@@ -153,7 +153,8 @@ type Matrix<V> = [[Pair<V>; 2]; 2];
 
 /// Corrects gridded correlations for the responses `[p, q]` of the two stations, and applies the taper.
 ///
-/// This gives an image of Stokes I for two correlations, and of I, Q, U and V for four.
+/// This gives an image of Stokes I for two correlations, and of I, Q, U and V for four. One correlation has no
+/// responses.
 pub(super) fn respond_adjoint<T: Real, const C: usize>(
     level: Level,
     pixels: &[T],
@@ -168,7 +169,7 @@ pub(super) fn respond_adjoint<T: Real, const C: usize>(
 
 /// Applies the taper and the responses `[p, q]` of the two stations to images of Stokes I, or of I, Q, U and V.
 ///
-/// This gives two or four correlations.
+/// This gives two or four correlations. One correlation has no responses.
 pub(super) fn respond<T: Real, const C: usize>(
     level: Level,
     images: &[Complex<T>],
@@ -191,6 +192,13 @@ fn respond_adjoint_simd<S: Simd, T: Real, const C: usize>(
 ) {
     let area = taper.len();
     for start in (0..area).step_by(T::Vector::<S>::LEN) {
+        if C == 1 {
+            let scale = load::<S, T>(simd, taper, start);
+            let re = load::<S, T>(simd, pixels, start) * scale;
+            let im = load::<S, T>(simd, pixels, area + start) * scale;
+            store_complex::<S, T>([re, im], images, start);
+            continue;
+        }
         let p = load_responses::<S, T>(simd, p, start);
         let q = load_responses::<S, T>(simd, q, start);
         // Images are averages of correlations.
@@ -228,6 +236,13 @@ fn respond_simd<S: Simd, T: Real, const C: usize>(
     let lanes = T::Vector::<S>::LEN;
     let area = taper.len();
     for start in (0..area).step_by(lanes) {
+        if C == 1 {
+            let scale = load::<S, T>(simd, taper, start);
+            let [re, im] = load_complex::<S, T>(simd, images, start);
+            (re * scale).store_slice(&mut pixels[start..start + lanes]);
+            (im * scale).store_slice(&mut pixels[area + start..area + start + lanes]);
+            continue;
+        }
         let p = load_responses::<S, T>(simd, p, start);
         let q = load_responses::<S, T>(simd, q, start);
         let scale = load::<S, T>(simd, taper, start);
@@ -442,8 +457,10 @@ mod tests {
 
     #[test]
     fn all_instruction_sets_agree() {
+        check::<f32, 1>(1e-5);
         check::<f32, 2>(1e-5);
         check::<f32, 4>(1e-5);
+        check::<f64, 1>(1e-13);
         check::<f64, 2>(1e-13);
         check::<f64, 4>(1e-13);
     }

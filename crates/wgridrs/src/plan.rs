@@ -14,9 +14,7 @@ use crate::image::{Image, WTerm};
 use crate::index::{Index, split_cell};
 use crate::kernel::{self, Parameters};
 use crate::layout::{Curvature, Extent, Layout, MAX_CELLS};
-#[cfg(feature = "gpu")]
-use crate::patches::Search;
-use crate::patches::{Accuracy, Subgrids};
+use crate::patches::{Accuracy, Search, Subgrids};
 use crate::real::convert;
 use crate::visibilities::{Selection, Visibilities};
 use crate::{Error, Real, cpu};
@@ -39,7 +37,7 @@ pub struct Options<'a, T: Real> {
     /// Relative accuracy, as the root mean square error over the result. 10⁻⁴ by default.
     pub epsilon: f64,
     /// Limits to the ratio of grid to image size. Lower values save memory. 1.1 to 2.6 by default.
-    /// GPUs have a method that is faster for few visibilities and needs a ratio of 1.25 within the limits.
+    /// One method is faster for few visibilities and needs a ratio of 1.25 within the limits.
     /// With A-terms, the ratio is always about 1.25.
     pub oversampling: RangeInclusive<f64>,
     /// Responses of the stations that depend on direction. They give each visibility two or four
@@ -101,7 +99,7 @@ enum Method {
         kernel: Parameters,
         index: Index,
     },
-    /// Collects visibilities in subgrids, for A-terms or because it is faster. The CPU does so only for A-terms.
+    /// Collects visibilities in subgrids, for A-terms or because it is faster.
     Subgrids {
         backend: Backend,
         subgrids: Subgrids,
@@ -259,10 +257,6 @@ impl Problem {
     /// Chooses a method, and sorts the visibilities for which `selected` is true.
     ///
     /// `epsilon` is the accuracy of subgrids, unless they are not allowed.
-    #[cfg_attr(
-        not(feature = "gpu"),
-        expect(unused_variables, reason = "only GPUs have subgrids without A-terms")
-    )]
     fn without_a_terms<T: Real>(
         &self,
         baselines: &Coordinates<'_>,
@@ -286,17 +280,10 @@ impl Problem {
             }
             backend.check::<T>(choice.cells, geometry.size, choice.kernel.support)
         });
-        #[cfg(feature = "gpu")]
-        if let Backend::Gpu(device) = &backend
-            && let Some(epsilon) = epsilon
-        {
-            let accuracy = Accuracy {
-                epsilon,
-                precision: T::PRECISION,
-            };
+        if let Some(epsilon) = epsilon {
             let limit = (choice.as_ref()).map_or(f64::INFINITY, |choice| workload.time(choice));
             if let Some(work) =
-                self.with_tiles::<T>(device, baselines, &workload, accuracy, limit, &selected)
+                self.with_tiles::<T>(&backend, baselines, &workload, epsilon, limit, &selected)
             {
                 return Ok(work);
             }
@@ -325,35 +312,35 @@ impl Problem {
 
     /// Divides the visibilities for which `selected` is true among subgrids without A-terms, if this is
     /// possible and its estimated run time is below `limit`.
-    #[cfg(feature = "gpu")]
     fn with_tiles<T: Real>(
         &self,
-        device: &wgridrs_gpu::Device,
+        backend: &Backend,
         baselines: &Coordinates<'_>,
         workload: &Workload,
-        accuracy: Accuracy,
+        epsilon: f64,
         limit: f64,
         selected: impl Fn(usize) -> bool + Sync,
     ) -> Option<Work> {
-        /// Sizes of the subgrids. Larger ones need fewer w-planes.
-        const SIZES: [usize; 3] = [32, 48, 64];
         let cells = Raster::cells(&self.geometry);
         if cells.iter().any(|&cells| cells as f64 > MAX_CELLS) || self.check_reach(cells).is_err() {
             return None;
         }
-        let sizes: Vec<usize> = (SIZES.into_iter())
+        let sizes: Vec<usize> = (Subgrids::SIZES.into_iter())
             .filter(|size| {
-                let shared = wgridrs_gpu::Subgridder::shared_memory::<T::Number>(*size);
-                cells.iter().all(|cells| size <= cells)
-                    && wgridrs_gpu::Stack::check::<T::Number>(
+                let fits = match backend {
+                    Backend::Cpu => true,
+                    #[cfg(feature = "gpu")]
+                    Backend::Gpu(device) => wgridrs_gpu::Stack::check::<T::Number>(
                         device,
                         cells,
                         self.geometry.size,
                         1,
-                        shared,
+                        wgridrs_gpu::Subgridder::shared_memory::<T::Number>(*size),
                         0,
                     )
-                    .is_ok()
+                    .is_ok(),
+                };
+                fits && cells.iter().all(|cells| size <= cells)
             })
             .collect();
         let (subgrids, layout) = Subgrids::cheapest(
@@ -362,7 +349,10 @@ impl Problem {
             &self.extent,
             Search {
                 sizes: &sizes,
-                accuracy,
+                accuracy: Accuracy {
+                    epsilon,
+                    precision: T::PRECISION,
+                },
                 time: |layers, size, subgrids| workload.subgrid_time(cells, layers, size, subgrids),
                 limit,
             },
@@ -371,7 +361,7 @@ impl Problem {
         Some(Work {
             layout,
             method: Method::Subgrids {
-                backend: Backend::Gpu(device.clone()),
+                backend: backend.clone(),
                 subgrids,
             },
         })
@@ -540,10 +530,10 @@ pub fn grid_from<T: Real>(
                 match backend {
                     Backend::Cpu => {
                         let engine = cpu::subgrids::Engine::new(access, subgrids, responses);
-                        if polarisation == Some(Polarisation::Full) {
-                            engine.grid::<4>(&read, image);
-                        } else {
-                            engine.grid::<2>(&read, image);
+                        match polarisation {
+                            None => engine.grid::<1>(&read, image),
+                            Some(Polarisation::Intensity) => engine.grid::<2>(&read, image),
+                            Some(Polarisation::Full) => engine.grid::<4>(&read, image),
                         }
                     }
                     #[cfg(feature = "gpu")]
@@ -625,10 +615,12 @@ pub fn degrid_into<T: Real, V: Real>(
                 match backend {
                     Backend::Cpu => {
                         let engine = cpu::subgrids::Engine::new(access, subgrids, responses);
-                        if polarisation == Some(Polarisation::Full) {
-                            engine.degrid::<4, _>(image, visibilities);
-                        } else {
-                            engine.degrid::<2, _>(image, visibilities);
+                        match polarisation {
+                            None => engine.degrid::<1, _>(image, visibilities),
+                            Some(Polarisation::Intensity) => {
+                                engine.degrid::<2, _>(image, visibilities);
+                            }
+                            Some(Polarisation::Full) => engine.degrid::<4, _>(image, visibilities),
                         }
                     }
                     #[cfg(feature = "gpu")]

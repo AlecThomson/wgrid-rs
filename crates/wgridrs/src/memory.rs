@@ -68,9 +68,25 @@ pub fn memory<T: Real>(image: &Image, options: &Options<'_, T>) -> Result<Memory
         memory.fixed = memory.fixed.max(fixed);
         memory.per_visibility = memory.per_visibility.max(per_visibility);
     }
-    #[cfg(feature = "gpu")]
-    if options.device != Device::Cpu && options.oversampling.contains(&Raster::OVERSAMPLING) {
-        let per_visibility = Subgrids::PER_VISIBILITY + gpu::subgrids::per_visibility::<T>(1);
+    if options.oversampling.contains(&Raster::OVERSAMPLING) {
+        let (fixed, per_visibility) = match options.device {
+            Device::Cpu => {
+                let raster = Raster {
+                    cells: Raster::cells(image),
+                    size: Subgrids::SIZES[Subgrids::SIZES.len() - 1],
+                };
+                (
+                    cpu::subgrids::fixed_memory::<T>(image.size, &raster, 1, 1),
+                    0,
+                )
+            }
+            #[cfg(feature = "gpu")]
+            Device::Gpu(_) => (0, gpu::subgrids::per_visibility::<T>(1)),
+            #[cfg(not(feature = "gpu"))]
+            Device::Gpu(index) => return Err(Error::NoDevice(index)),
+        };
+        let per_visibility = Subgrids::PER_VISIBILITY + per_visibility;
+        memory.fixed = memory.fixed.max(fixed);
         memory.per_visibility = (memory.per_visibility)
             .max(per_visibility)
             .max(Subgrids::PEAK_BY_POSITION);
@@ -87,7 +103,12 @@ fn with_a_terms<T: Real>(
     let polarisation = a_terms.polarisation;
     let (fixed, per_visibility) = match device {
         Device::Cpu => (
-            cpu::subgrids::fixed_memory::<T>(image.size, &raster, polarisation),
+            cpu::subgrids::fixed_memory::<T>(
+                image.size,
+                &raster,
+                polarisation.correlations(),
+                polarisation.images(),
+            ),
             0,
         ),
         #[cfg(feature = "gpu")]
