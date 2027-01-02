@@ -259,13 +259,21 @@ fn transposed<T: Real>(image: &[T], width: usize) -> Vec<T> {
 
 /// Like [`transposed`], but overwrites `result`.
 fn transpose<T: Real>(image: &[T], width: usize, result: &mut [T]) {
+    /// Edge length of the blocks. Their cache lines do not evict each other.
+    const BLOCK: usize = 16;
     let height = image.len() / width;
     result
-        .par_chunks_exact_mut(height)
+        .par_chunks_mut(BLOCK * height)
         .enumerate()
-        .for_each(|(column, result)| {
-            for (value, row) in result.iter_mut().zip(image.chunks_exact(width)) {
-                *value = row[column];
+        .for_each(|(block, result)| {
+            let first = block * BLOCK;
+            for (i, rows) in image.chunks(BLOCK * width).enumerate() {
+                for (column, result) in result.chunks_exact_mut(height).enumerate() {
+                    let values = result[i * BLOCK..].iter_mut();
+                    for (value, row) in values.zip(rows.chunks_exact(width)) {
+                        *value = row[first + column];
+                    }
+                }
             }
         });
 }
