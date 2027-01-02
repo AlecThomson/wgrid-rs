@@ -185,7 +185,6 @@ fn handles_thousands_of_planes() -> TestResult {
 }
 
 /// Subgrids are faster for a few visibilities with a large range of w.
-#[cfg(feature = "gpu")]
 #[test]
 fn uses_subgrids_for_many_planes() -> TestResult {
     let array = Array {
@@ -207,6 +206,28 @@ fn uses_subgrids_for_many_planes() -> TestResult {
             assert!(uses_subgrids(&plan), "the method");
         }
         check(&baselines, geometry, &[1e-3, 1e-6], &[1e-2, 1e-4])?;
+    }
+    Ok(())
+}
+
+/// Subgrids barely reach these accuracies in single precision, because their taper has to be weak.
+#[test]
+fn keeps_the_accuracy_with_a_weak_taper() -> TestResult {
+    let array = Array {
+        stations: 5,
+        radius: 1.5e3,
+        latitude: -0.5,
+        seed: 1,
+    };
+    let observation = array.observe(-0.7, 1, vec![1.0e9]);
+    for size in [100, 160, 222, 298] {
+        let geometry = observation.geometry(size);
+        check(
+            &observation.baselines(),
+            &geometry,
+            &[],
+            &[1e-4, 7e-5, 5e-5, 3e-5],
+        )?;
     }
     Ok(())
 }
@@ -346,6 +367,11 @@ fn handles_dense_coverage() -> TestResult {
         pixel_size: [2.2e-2, 1.8e-2],
         ..Image::default()
     };
+    let reference = Reference::new(&baselines, &geometry, FULL);
+    assert!(
+        cfg!(feature = "gpu") || !uses_subgrids(&reference.plan::<f32>(1e-4, 1.1..=2.6)?),
+        "a kernel is faster for many visibilities"
+    );
     check(&baselines, &geometry, &[1e-9], &[1e-4])
 }
 
@@ -411,18 +437,6 @@ fn applies_weights_and_masks() -> TestResult {
         .zip(&mask)
         .map(|(&weight, &keep)| if keep { weight } else { 0.0 })
         .collect();
-    let plan = wgridrs::plan(
-        baselines.clone(),
-        &geometry,
-        Options {
-            w_term: FULL,
-            epsilon: 1e-10,
-            weights: Some((&weights).into()),
-            mask: Some((&mask).into()),
-            ..options()
-        },
-    )?;
-
     let mut visibilities = random_phasors(count, 7);
     let weighted: Vec<Complex64> = visibilities
         .iter()
@@ -435,23 +449,37 @@ fn applies_weights_and_masks() -> TestResult {
             *visibility = Complex64::new(f64::NAN, f64::INFINITY);
         }
     }
-    let expected = direct::grid(&baselines, &geometry, FULL, &weighted);
-    assert!(relative_l2(&wgridrs::grid(&plan, &visibilities)?, &expected) < 1e-10);
-
+    let gridded = direct::grid(&baselines, &geometry, FULL, &weighted);
     let image = random_image(&geometry);
-    let expected: Vec<Complex64> = direct::degrid(&baselines, &geometry, FULL, &image)
+    let degridded: Vec<Complex64> = direct::degrid(&baselines, &geometry, FULL, &image)
         .iter()
         .zip(&combined)
         .map(|(v, w)| v * w)
         .collect();
-    let actual = wgridrs::degrid(&plan, &image)?;
-    assert!(relative_l2(&actual, &expected) < 1e-10);
-    assert!(
-        actual
-            .iter()
-            .zip(&combined)
-            .all(|(v, &w)| w != 0.0 || *v == Complex64::ZERO)
-    );
+    // Subgrids only reach the lower accuracy.
+    for (epsilon, subgrids) in [(1e-10, false), (1e-5, true)] {
+        let plan = wgridrs::plan(
+            baselines.clone(),
+            &geometry,
+            Options {
+                w_term: FULL,
+                epsilon,
+                weights: Some((&weights).into()),
+                mask: Some((&mask).into()),
+                ..options()
+            },
+        )?;
+        assert_eq!(uses_subgrids(&plan), subgrids, "{epsilon:e}");
+        assert!(relative_l2(&wgridrs::grid(&plan, &visibilities)?, &gridded) < epsilon);
+        let actual = wgridrs::degrid(&plan, &image)?;
+        assert!(relative_l2(&actual, &degridded) < epsilon);
+        assert!(
+            actual
+                .iter()
+                .zip(&combined)
+                .all(|(v, &w)| w != 0.0 || *v == Complex64::ZERO)
+        );
+    }
     Ok(())
 }
 

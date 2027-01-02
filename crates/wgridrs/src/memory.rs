@@ -68,9 +68,28 @@ pub fn memory<T: Real>(image: &Image, options: &Options<'_, T>) -> Result<Memory
         memory.fixed = memory.fixed.max(fixed);
         memory.per_visibility = memory.per_visibility.max(per_visibility);
     }
-    #[cfg(feature = "gpu")]
-    if options.device != Device::Cpu && options.oversampling.contains(&Raster::OVERSAMPLING) {
-        let per_visibility = Subgrids::PER_VISIBILITY + gpu::subgrids::per_visibility::<T>(1);
+    let cells = Raster::cells(image);
+    if options.oversampling.contains(&Raster::OVERSAMPLING)
+        && cells.iter().all(|&cells| cells as f64 <= MAX_CELLS)
+    {
+        let (fixed, per_visibility) = match options.device {
+            Device::Cpu => {
+                let raster = Raster {
+                    cells,
+                    size: Subgrids::SIZES[Subgrids::SIZES.len() - 1],
+                };
+                (
+                    cpu::subgrids::fixed_memory::<T>(image.size, &raster, 1, 1),
+                    0,
+                )
+            }
+            #[cfg(feature = "gpu")]
+            Device::Gpu(_) => (0, gpu::subgrids::per_visibility::<T>(1)),
+            #[cfg(not(feature = "gpu"))]
+            Device::Gpu(index) => return Err(Error::NoDevice(index)),
+        };
+        let per_visibility = Subgrids::PER_VISIBILITY + per_visibility;
+        memory.fixed = memory.fixed.max(fixed);
         memory.per_visibility = (memory.per_visibility)
             .max(per_visibility)
             .max(Subgrids::PEAK_BY_POSITION);
@@ -87,7 +106,12 @@ fn with_a_terms<T: Real>(
     let polarisation = a_terms.polarisation;
     let (fixed, per_visibility) = match device {
         Device::Cpu => (
-            cpu::subgrids::fixed_memory::<T>(image.size, &raster, polarisation),
+            cpu::subgrids::fixed_memory::<T>(
+                image.size,
+                &raster,
+                polarisation.correlations(),
+                polarisation.images(),
+            ),
             0,
         ),
         #[cfg(feature = "gpu")]
@@ -114,4 +138,23 @@ fn with_a_terms<T: Real>(
         fixed: copy + fixed.max(Probe::fixed_memory(&raster)),
         per_visibility: (Subgrids::PER_VISIBILITY + per_visibility).max(Subgrids::PEAK_BY_BASELINE),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The grid for subgrids has at most 2¹⁶ cells along each axis.
+    #[test]
+    fn images_can_be_too_large_for_subgrids() -> Result<(), Error> {
+        let image = |size| Image {
+            size: [size, 64],
+            pixel_size: [1e-6; 2],
+            ..Image::default()
+        };
+        let options = Options::<f32>::default();
+        let [smaller, larger] = [52_428, 52_430].map(|size| memory(&image(size), &options));
+        assert!(smaller?.fixed < 2 * larger?.fixed);
+        Ok(())
+    }
 }

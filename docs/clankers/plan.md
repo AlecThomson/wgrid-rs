@@ -23,7 +23,7 @@ loop over w-planes: gridding, FFT and w-screen.
 - Phase 5: releases are on PyPI, crates.io, GitHub and ghcr.io. The backend is not chosen
   automatically.
 - Phases 6 and 7 share their code. Their parts, in this order:
-  1. Phase 6: subgrids without A-terms, where they are faster. Done for GPUs.
+  1. Phase 6: subgrids without A-terms, where they are faster. Done.
   2. Phase 7: A-terms for all polarisations, in the library and in WSClean. Done.
   3. Phase 7: A-terms on the CPU, in the library and in WSClean. Done.
   4. Benchmarks of all of this, with a comparison with IDG in WSClean on real data. That
@@ -117,7 +117,8 @@ visibilities:
 
 - The grid is 1.25 times as large as the image, whatever the accuracy, so that `raster` needs only the image and the
   extent. The taper at the edge of the image is then so low that dividing by it amplifies rounding errors. `Taper`
-  limits this to a share of the accuracy, which leaves about 5 × 10⁻⁵ in single precision.
+  limits this to a share of the accuracy. A weaker taper adds errors between the pixels of a subgrid, which
+  `Probe::least_error` counts. In single precision, this leaves about 10⁻⁴, and less for larger subgrids.
 - In single precision, both devices also add up what rounding takes from each sum in the grid. Without this, the error
   grows with the number of subgrids that cover a cell, and reached 6 × 10⁻⁴ for 10⁴ of them.
 - Bounds for the margins that hold for any response are too large to be fast. `Probe` instead computes the error
@@ -135,8 +136,7 @@ visibilities:
   are grouped by position instead of baseline, and `cost.rs` estimates whether this is faster than a kernel. Its
   constants for subgrids come from the times above and from counting operations. The benchmarks have to check them:
   `examples/a_terms.rs` times both methods.
-- The CPU uses subgrids only with A-terms. The times above suggest that they are also faster without. The benchmarks
-  have to show for which images, and on CPUs without AVX-512, before `cost.rs` can choose.
+- On the CPU, `cost.rs` chooses in the same way. See [subgrids on the CPU](#subgrids-on-the-cpu) for the times.
 - The CPU computes a sine and a cosine for each visibility and pixel. Small kernels and a transform for each patch would
   take fewer operations for patches with more than about 40 visibilities, but are more complex. This can still be added.
 
@@ -157,3 +157,35 @@ Decisions for what is still to do:
 - In WSClean, each new time at which EveryBeam's `Calculate` returns true becomes a set. EveryBeam takes the raster as
   its size, pixel size and shift, and stores m before l.
 - Responses do not vary within a band. WSClean uses one frequency for each output channel, too.
+
+### Subgrids on the CPU
+
+Without A-terms, a kernel costs less for each visibility, and subgrids need fewer transforms of a smaller grid. Seconds
+for gridding and degridding on four threads of a 2.1 GHz Intel Xeon, in single precision with an accuracy of 10⁻⁴, for 64
+antennas that the image samples 2.5 times per fringe:
+
+| Pixels | Visibilities | Kernel | Subgrids | Kernel, AVX2 | Subgrids, AVX2 |
+|---|---|---|---|---|---|
+| 1024² | 0.1 × 10⁶ | 0.04, 0.04 | 0.02, 0.02 | 0.04, 0.04 | 0.03, 0.03 |
+| 1024² | 0.4 × 10⁶ | 0.05, 0.05 | 0.06, 0.06 | 0.06, 0.06 | 0.10, 0.09 |
+| 1024² | 1.6 × 10⁶ | 0.08, 0.08 | 0.19, 0.21 | 0.08, 0.08 | 0.34, 0.33 |
+| 1024² | 6.5 × 10⁶ | 0.17, 0.18 | 0.70, 0.79 | 0.19, 0.20 | 1.30, 1.31 |
+| 2048² | 0.1 × 10⁶ | 0.22, 0.21 | 0.06, 0.05 | 0.25, 0.23 | 0.08, 0.06 |
+| 2048² | 0.4 × 10⁶ | 0.26, 0.24 | 0.12, 0.10 | 0.29, 0.26 | 0.15, 0.13 |
+| 2048² | 1.6 × 10⁶ | 0.30, 0.29 | 0.25, 0.26 | 0.33, 0.31 | 0.41, 0.39 |
+| 2048² | 6.5 × 10⁶ | 0.44, 0.43 | 0.81, 0.86 | 0.48, 0.46 | 1.44, 1.38 |
+| 4096² | 0.1 × 10⁶ | 1.92, 1.65 | 0.38, 0.29 | 2.01, 1.78 | 0.43, 0.32 |
+| 4096² | 0.4 × 10⁶ | 2.18, 1.97 | 0.53, 0.43 | 2.33, 2.05 | 0.63, 0.51 |
+| 4096² | 1.6 × 10⁶ | 2.44, 2.28 | 0.98, 0.78 | 2.44, 2.12 | 1.05, 0.85 |
+| 4096² | 6.5 × 10⁶ | 2.63, 2.31 | 1.52, 1.41 | 2.65, 2.39 | 2.16, 1.84 |
+
+The machine was shared, so these are processor times divided by four. In double precision with an accuracy of 10⁻⁶, the
+gain is smaller. For 1024² pixels, subgrids win below about 0.3 visibilities per pixel with AVX-512 and 0.2 with AVX2, and
+for larger images up to higher numbers.
+
+The constants in `cost.rs` were fitted to times like these. In 56 cases with both precisions, they choose the slower
+method twice, which then takes up to 12 % longer. The size of the subgrids costs up to 21 % more than the best one. They
+have not been checked on other CPUs.
+
+The grid for subgrids has at most 2¹⁶ cells along each axis, so the gridder always uses a kernel for images wider than
+52 428 pixels. In single precision, it also does for accuracies below about 3 × 10⁻⁵.

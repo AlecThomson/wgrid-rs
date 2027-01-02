@@ -117,9 +117,46 @@ impl Workload {
         choice.planes.mul_add(cells, samples)
     }
 
-    /// In the units of [`Self::gpu_time`], for a number of subgrids with `size` cells along each axis.
-    #[cfg(feature = "gpu")]
+    /// The same for a number of subgrids with `size` cells along each axis.
     pub(crate) fn subgrid_time(
+        &self,
+        cells: [usize; 2],
+        layers: usize,
+        size: usize,
+        subgrids: usize,
+    ) -> f64 {
+        match self.device {
+            Device::Cpu => self.cpu_subgrid_time(cells, layers, size, subgrids),
+            Device::Gpu(_) => self.gpu_subgrid_time(cells, layers, size, subgrids),
+        }
+    }
+
+    /// In the units of [`Self::cpu_time`]. The constants were fitted to timings on a 2.1 GHz Xeon, with AVX-512
+    /// and with AVX2.
+    fn cpu_subgrid_time(
+        &self,
+        cells: [usize; 2],
+        layers: usize,
+        size: usize,
+        subgrids: usize,
+    ) -> f64 {
+        const PER_VISIBILITY: f64 = 7.0e-8;
+        /// For a visibility and a vector of pixels. Phasors take longer in double precision.
+        const PER_VECTOR: [f64; 2] = [6.3e-9, 8.6e-9];
+        /// For a byte of a real number in each pixel, to transform a subgrid and to add it to the grid.
+        const PER_BYTE: f64 = 1.0e-9;
+        let per_vector = PER_VECTOR[usize::from(self.bytes == size_of::<f64>())];
+        let vectors = size * size.div_ceil(self.lanes);
+        let visibilities =
+            self.extent.visibilities as f64 * (PER_VISIBILITY + per_vector * vectors as f64);
+        let transforms = PER_BYTE * (subgrids * size * size * self.bytes) as f64;
+        // The grid is stored along u.
+        let layers = layers as f64 * self.transform_time(cells, 0);
+        (visibilities + transforms + layers) / self.threads as f64
+    }
+
+    /// In the units of [`Self::gpu_time`].
+    fn gpu_subgrid_time(
         &self,
         cells: [usize; 2],
         layers: usize,

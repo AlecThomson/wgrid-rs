@@ -1,4 +1,4 @@
-//! Gridding through subgrids, for A-terms.
+//! Gridding through subgrids.
 
 use std::array::from_fn;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -12,7 +12,7 @@ use super::pixels::{self, Raster, Sample};
 use super::transform::{self, Transform};
 use super::transpose;
 use crate::Real;
-use crate::a_terms::{self, Jones, Polarisation};
+use crate::a_terms::{self, Jones};
 use crate::correct::{Attenuation, correct};
 use crate::index::TILE;
 use crate::layout::Layout;
@@ -21,9 +21,9 @@ use crate::shared::Chunks;
 use crate::taper::transform as transform_square;
 use crate::visibilities::{OUTPUT_CHUNK, Source, Visibilities};
 
-/// Grids and degrids on the CPU with A-terms, using the current `rayon` thread pool.
+/// Grids and degrids on the CPU through subgrids, using the current `rayon` thread pool.
 ///
-/// The number of correlations `C` is two or four.
+/// The number of correlations `C` is one without A-terms, and two or four with them.
 #[derive(Debug)]
 pub(crate) struct Engine<'p, T> {
     visibilities: Visibilities<'p, T>,
@@ -326,8 +326,11 @@ impl<'p, T: Real> Engine<'p, T> {
         }
     }
 
-    /// The responses of the two stations of a patch.
+    /// The responses of the two stations of a patch. They are empty without A-terms.
     fn responses(&self, patch: &Patch) -> [&'p [Jones]; 2] {
+        if self.responses.is_empty() {
+            return [&[]; 2];
+        }
         let area = self.taper.len();
         patch
             .responses
@@ -443,9 +446,9 @@ const fn has_remainders<T: Real>() -> bool {
 pub(crate) fn fixed_memory<T: Real>(
     pixels: [usize; 2],
     raster: &a_terms::Raster,
-    polarisation: Polarisation,
+    correlations: usize,
+    images: usize,
 ) -> usize {
-    let (correlations, images) = (polarisation.correlations(), polarisation.images());
     let (cells, area) = (raster.cells, raster.area());
     let complex = size_of::<Complex<T>>();
     let copies = if has_remainders::<T>() { 2 } else { 1 };

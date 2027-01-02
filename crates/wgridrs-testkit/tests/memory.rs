@@ -3,6 +3,7 @@
 //! This is the only test in the file, because others would allocate at the same time.
 
 use std::error::Error;
+use std::ops::RangeInclusive;
 
 use num_complex::{Complex, Complex32};
 use peak_alloc::PeakAlloc;
@@ -22,6 +23,7 @@ fn peak<R>(f: impl FnOnce() -> R) -> (R, usize) {
     (result, ALLOCATOR.peak_usage() - before)
 }
 
+#[derive(Clone)]
 struct Problem {
     rows: usize,
     channels: usize,
@@ -31,6 +33,7 @@ struct Problem {
     /// Range of w relative to that of u and v.
     height: f64,
     w_term: WTerm,
+    oversampling: RangeInclusive<f64>,
     /// Applies responses of two stations if set.
     polarisation: Option<Polarisation>,
     /// Extent of the responses in wavelengths, which sets the size of the raster.
@@ -39,16 +42,17 @@ struct Problem {
 
 /// Returns the ratio of the memory used to the estimate.
 fn check<T: Narrow>(problem: &Problem, epsilon: f64) -> Result<f64, Box<dyn Error>> {
-    let &Problem {
+    let Problem {
         rows,
         channels,
         size,
         reach,
         height,
         w_term,
+        oversampling,
         polarisation,
         extent,
-    } = problem;
+    } = problem.clone();
     let pixel_size = 1e-5;
     let longest = reach * 0.5 / pixel_size * SPEED_OF_LIGHT / 1.2e9;
     let uvw: Vec<[f64; 3]> = (0..rows)
@@ -86,6 +90,7 @@ fn check<T: Narrow>(problem: &Problem, epsilon: f64) -> Result<f64, Box<dyn Erro
     let options = Options {
         w_term,
         epsilon,
+        oversampling,
         device: DEVICE,
         a_terms: polarisation.map(|polarisation| ATerms {
             responses: (&responses).into(),
@@ -117,13 +122,15 @@ fn estimate_is_an_upper_bound() -> Result<(), Box<dyn Error>> {
     let correct = WTerm::Correct { divide_by_n: false };
     let mut ratios = Vec::new();
     for (rows, channels) in [(1, 1), (300_000, 1), (30_000, 10), (3_000, 500)] {
-        for (size, reach, height, w_term) in [
-            (256, 0.9, 0.5, correct),
-            (256, 0.9, 0.0, correct),
-            (256, 0.1, 0.5, correct),
-            (256, 0.9, 0.0, WTerm::Neglect),
-            (1024, 0.9, 0.5, correct),
-            (1024, 0.9, 0.0, WTerm::Neglect),
+        for (size, reach, height, w_term, highest) in [
+            (256, 0.9, 0.5, correct, 2.6),
+            (256, 0.9, 0.0, correct, 2.6),
+            (256, 0.1, 0.5, correct, 2.6),
+            (256, 0.9, 0.0, WTerm::Neglect, 2.6),
+            (1024, 0.9, 0.5, correct, 2.6),
+            (1024, 0.9, 0.0, WTerm::Neglect, 2.6),
+            // Subgrids take more memory than the smallest grids for a kernel.
+            (1024, 0.9, 0.5, correct, 1.6),
         ] {
             let problem = Problem {
                 rows,
@@ -132,11 +139,13 @@ fn estimate_is_an_upper_bound() -> Result<(), Box<dyn Error>> {
                 reach,
                 height,
                 w_term,
+                oversampling: 1.1..=highest,
                 polarisation: None,
                 extent: 0.0,
             };
             ratios.push(check::<f32>(&problem, 1e-4)?);
-            if DOUBLE {
+            // On these smaller grids, the kernel for 1e-9 does not fit into the shared memory of every GPU.
+            if DOUBLE && !(cfg!(feature = "gpu") && highest < 2.0) {
                 ratios.push(check::<f64>(&problem, 1e-9)?);
             }
         }
@@ -163,6 +172,7 @@ fn estimate_is_an_upper_bound() -> Result<(), Box<dyn Error>> {
                 reach: 0.9,
                 height: 0.5,
                 w_term: correct,
+                oversampling: 1.1..=2.6,
                 polarisation: Some(polarisation),
                 extent,
             };

@@ -44,6 +44,7 @@ per beam.
 
 `epsilon` bounds the root mean square error relative to that of an exact sum. The default of 10⁻⁴ is
 well below the noise and calibration errors of most observations. Lower values take longer.
+The error can be larger if the terms of a sum nearly cancel, for example when predicting only a few visibilities.
 
 Single precision reaches about 10⁻⁶. Ask for double precision if you need more. Making a plan
 fails if the accuracy is out of reach.
@@ -98,7 +99,7 @@ few more, about 1.25 times as wide as yours. Its argument `extent` is the larges
 the responses of two stations spread a visibility. For dishes, it is their diameter.
 
 Making a plan measures how much some of the responses spread, and fails if the result would miss the
-accuracy. A larger extent then helps. In single precision, the limit is about 5 × 10⁻⁵.
+accuracy. A larger extent then helps. In single precision, the limit is about 10⁻⁴.
 
 Without A-terms, dividing an image by the sum of weights gives the intensity. With them, each pixel has its own
 sum of weights, which `weight_image` computes. Other packages call this the average beam. Dividing by its

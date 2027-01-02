@@ -138,13 +138,11 @@ impl Index {
     }
 
     /// Number of spans.
-    #[cfg(feature = "gpu")]
     pub(crate) const fn len(&self) -> usize {
         self.entries.len()
     }
 
     /// The entries of each w-plane.
-    #[cfg(feature = "gpu")]
     pub(crate) fn planes(&self) -> impl Iterator<Item = Entries<'_>> {
         (0..self.planes.len() - 1).map(|plane| self.plane(plane))
     }

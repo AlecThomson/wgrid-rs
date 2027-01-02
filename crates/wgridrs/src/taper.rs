@@ -23,7 +23,7 @@ impl Taper {
     /// Rounding adds noise of the same strength to all cells of a subgrid, and thus to all pixels of its
     /// image. The final division amplifies it at the edge.
     pub(crate) fn new(layout: &Layout, epsilon: f64, limit: f64, precision: f64) -> Self {
-        /// Noise in units of the precision. Measurements gave 0.7 to 1.4.
+        /// Noise in units of the precision. Measurements gave 0.7 to 1.4 on the CPU. This is too low for Vulkan.
         const NOISE: f64 = 2.0;
         const STEP: f64 = 0.25;
         let mut taper = Self::unlimited(layout, epsilon);
@@ -64,6 +64,40 @@ impl Taper {
             (noise * mean_square(0.5, &|x| self.evaluate(x))).sqrt()
         };
         along(&layout.rows) * along(&layout.columns)
+    }
+
+    /// Error of the image between the pixels of a coarse image with `size` pixels, for each axis.
+    ///
+    /// The taper ends with a cusp of height exp(−β), whose transform falls slowly and wraps around the subgrid.
+    /// This matters for a weak taper, wherever the visibility is in the subgrid.
+    fn cusp(self, layout: &Layout, size: usize) -> [f64; 2] {
+        let mut planner = FftPlanner::new();
+        let mut values: Vec<Complex64> = (0..size)
+            .map(|i| self.evaluate(i as f64 / size as f64 - 0.5).into())
+            .collect();
+        planner.plan_fft_forward(size).process(&mut values);
+        // Moves the image by half a pixel, to where the interpolation is worst.
+        for (cell, value) in values.iter_mut().enumerate() {
+            let distance = if cell < size / 2 {
+                cell as f64
+            } else {
+                cell as f64 - size as f64
+            };
+            *value *= Complex64::cis(0.5 * TAU * distance / size as f64) / size as f64;
+        }
+        planner.plan_fft_inverse(size).process(&mut values);
+        [layout.rows, layout.columns].map(|axis| {
+            let edge = 0.5 * axis.pixels as f64 / axis.cells as f64;
+            let (sum, count) = (values.iter().enumerate())
+                .map(|(i, value)| ((i as f64 + 0.5) / size as f64 - 0.5, value))
+                .filter(|(x, _)| x.abs() <= edge)
+                .fold((0.0, 0.0), |(sum, count), (x, value)| {
+                    let taper = self.evaluate(x);
+                    (sum + ((value - taper) / taper).norm_sqr(), count + 1.0)
+                });
+            // The error is a wave that is zero on the pixels.
+            (0.5 * sum / f64::max(count, 1.0)).sqrt()
+        })
     }
 
     /// The pixels of a coarse image with `size` pixels along each axis, by rows.
@@ -111,6 +145,8 @@ pub(crate) struct Probe {
     products: Vec<Vec<Complex64>>,
     /// The sum of its squares over the image and all products.
     power: f64,
+    /// Its root mean square at the ends of each axis, relative to that over the image.
+    ends: [f64; 2],
     forward: Arc<dyn Fft<f64>>,
     inverse: Arc<dyn Fft<f64>>,
 }
@@ -180,20 +216,43 @@ impl Probe {
 
     fn new(products: Vec<Vec<Complex64>>, size: usize, layout: &Layout) -> Self {
         let pixels = Taper::unlimited(layout, 1.0).pixels(layout, size);
-        let power = (products
+        let power: f64 = (products
             .iter()
             .flat_map(|product| product.iter().zip(&pixels)))
         .filter(|(_, pixel)| pixel.inside)
         .map(|(value, _)| value.norm_sqr())
         .sum();
+        let inside = pixels.iter().filter(|pixel| pixel.inside).count();
+        // `along` and `across` are the distances between pixels along an axis and the other one.
+        let ends = [(size, 1), (1, size)].map(|(along, across)| {
+            let line = (0..size).filter(|i| pixels[along * (size / 2) + across * i].inside);
+            let (sum, count) = line.fold((0.0, 0), |(sum, count), i| {
+                let first = across * i;
+                let values = products
+                    .iter()
+                    .flat_map(|product| [product[first], product[first + along * (size - 1)]]);
+                (
+                    sum + values.map(|value| value.norm_sqr()).sum::<f64>(),
+                    count + 2,
+                )
+            });
+            (sum * inside as f64 / (power * f64::from(count))).sqrt()
+        });
         let mut planner = FftPlanner::new();
         Self {
             size,
             products,
             power,
+            ends,
             forward: planner.plan_fft_forward(size),
             inverse: planner.plan_fft_inverse(size),
         }
+    }
+
+    /// Relative error of the image that does not depend on where the visibilities are.
+    pub(crate) fn least_error(&self, taper: Taper, layout: &Layout) -> f64 {
+        let [row, column] = taper.cusp(layout, self.size);
+        (self.ends[0] * row).hypot(self.ends[1] * column)
     }
 
     /// Relative error of the image with the taper of `pixels`, if the visibilities are `margin` cells from the edge of their subgrids
