@@ -83,7 +83,7 @@ impl<'p, T: Real> Engine<'p, T> {
                 }
                 let columns_used = active.iter().zip(&used).filter(|(_, used)| **used);
                 let occupied = self.occupied_rows(columns_used.map(|(column, _)| column));
-                transform.add_to_image(plane, &mut grid, &occupied, image);
+                transform.add_to_images(plane, &mut grid, &occupied, image);
                 grid.par_chunks_exact_mut(columns.cells)
                     .zip(&occupied)
                     .filter(|(_, occupied)| **occupied)
@@ -109,7 +109,7 @@ impl<'p, T: Real> Engine<'p, T> {
         for plane in 0..self.layout.plane_count() {
             self.activate(&mut active, plane);
             let occupied = self.occupied_rows(active.iter());
-            transform.fill_from_image(plane, &image, &mut grid, &occupied);
+            transform.fill_from_images(plane, &image, &mut grid, &occupied);
             active.par_iter_mut().for_each_init(
                 || Scratch::new(self.layout.support),
                 |scratch, column| column.degrid(self, &sink, plane, scratch, &grid),
@@ -259,13 +259,21 @@ fn transposed<T: Real>(image: &[T], width: usize) -> Vec<T> {
 
 /// Like [`transposed`], but overwrites `result`.
 fn transpose<T: Real>(image: &[T], width: usize, result: &mut [T]) {
+    /// Edge length of the blocks. Their cache lines do not evict each other.
+    const BLOCK: usize = 16;
     let height = image.len() / width;
     result
-        .par_chunks_exact_mut(height)
+        .par_chunks_mut(BLOCK * height)
         .enumerate()
-        .for_each(|(column, result)| {
-            for (value, row) in result.iter_mut().zip(image.chunks_exact(width)) {
-                *value = row[column];
+        .for_each(|(block, result)| {
+            let first = block * BLOCK;
+            for (i, rows) in image.chunks(BLOCK * width).enumerate() {
+                for (column, result) in result.chunks_exact_mut(height).enumerate() {
+                    let values = result[i * BLOCK..].iter_mut();
+                    for (value, row) in values.zip(rows.chunks_exact(width)) {
+                        *value = row[first + column];
+                    }
+                }
             }
         });
 }

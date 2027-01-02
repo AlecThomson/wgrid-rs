@@ -124,6 +124,8 @@ visibilities:
   for the responses of 16 rows. For a pair of 12 m dishes at 1.4 GHz and a field of 5.7°, this gives a margin of 12
   of the 32 cells and four w-planes between the layers.
 - The extent only sets the size of the raster.
+- On the CPU, the images of all Stokes parameters share their w-screens. Degridding then takes 18 to 19 % less time on
+  four threads. Stokes I has nothing to share, and degridding it takes about 3.5 % longer on one thread for 4096² pixels.
 - Responses have single precision. If they vary, their rounding errors seem to limit the accuracy that `Probe` finds to
   about 10⁻⁵, also for `f64`. The same responses for all directions allow 10⁻⁷.
 - The kernels keep a subgrid in memory that a workgroup shares. NVIDIA GPUs have 48 KB of it, enough for
